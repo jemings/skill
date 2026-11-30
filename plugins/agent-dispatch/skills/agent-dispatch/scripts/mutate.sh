@@ -38,7 +38,10 @@ done
 [ "$from" != "$to" ] || die "--from 과 --to 가 같다"
 [ $# -gt 0 ] || die "-- 뒤에 시험 명령을 줘라"
 
-drop_bytecode() { rm -f "$(dirname "$file")/__pycache__/$(basename "${file%.*}")".*.pyc; }
+drop_bytecode() {
+  local base; base=$(basename "$file")
+  rm -f "$(dirname "$file")/__pycache__/${base%.*}".*.pyc
+}
 export PYTHONDONTWRITEBYTECODE=1
 
 n=$(FROM=$from perl -0777 -ne '$c = () = /\Q$ENV{FROM}\E/g; print $c' "$file") || die "perl 이 실패했다"
