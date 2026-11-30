@@ -484,15 +484,22 @@ t_mut_pyc_false_killed() { # 앞 변이의 .pyc 가 같은 길이의 다음 변�
 t_mut_pyc_env() { # 시험은 PYTHONDONTWRITEBYTECODE=1 로 돈다
   mut_py_setup || return 0
   printf 'cd "%s" && python3 -c "import m" && [ "$PYTHONDONTWRITEBYTECODE" = 1 ]\n' "$T/py" > "$T/pyd.sh"
+  local had=${PYTHONDONTWRITEBYTECODE+x} old=${PYTHONDONTWRITEBYTECODE-}; unset PYTHONDONTWRITEBYTECODE
   RUN_DIR=$T run mutate.sh --file "$T/py/m.py" --from 'X = 90' --to 'X = 91' -- sh "$T/pyd.sh"
-  RUN_DIR=''; expect_rc 1; expect_last "SURVIVED"; }
+  RUN_DIR=''; [ -z "$had" ] || export PYTHONDONTWRITEBYTECODE=$old
+  expect_rc 1; expect_last "SURVIVED"; }
 t_mut_pyc_stem() { # 점이 든 디렉터리의 확장자 없는 대상: 대상의 캐시만 지우고 다른 모듈의 캐시는 둔다
   mut_setup; mkdir -p "$T/a.b/__pycache__"; printf 'x=1\n' > "$T/a.b/prog"
   : > "$T/a.b/__pycache__/a.cpython-99.pyc"; : > "$T/a.b/__pycache__/prog.cpython-99.pyc"
   RUN_DIR=$T run mutate.sh --no-baseline --file "$T/a.b/prog" --from 'x=1' --to 'x=2' -- true
   RUN_DIR=''; expect_rc 1
   [ -f "$T/a.b/__pycache__/a.cpython-99.pyc" ] || bad "다른 모듈의 캐시를 지웠다"
-  [ ! -e "$T/a.b/__pycache__/prog.cpython-99.pyc" ] || bad "대상의 캐시가 남았다"; }
+  [ ! -e "$T/a.b/__pycache__/prog.cpython-99.pyc" ] || bad "대상의 캐시가 남았다"
+  printf 'y=1\n' > "$T/a.b/prog.js"; : > "$T/a.b/__pycache__/other.cpython-99.pyc"; : > "$T/a.b/__pycache__/prog.cpython-99.pyc"
+  RUN_DIR=$T run mutate.sh --no-baseline --file "$T/a.b/prog.js" --from 'y=1' --to 'y=2' -- true
+  RUN_DIR=''; expect_rc 1
+  [ -f "$T/a.b/__pycache__/other.cpython-99.pyc" ] || bad "확장자 있는 대상: 다른 캐시를 지웠다"
+  [ ! -e "$T/a.b/__pycache__/prog.cpython-99.pyc" ] || bad "확장자 있는 대상: 대상의 캐시가 남았다"; }
 
 # ---- frontier.sh
 t_frontier_map() {
