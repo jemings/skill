@@ -2,11 +2,10 @@
 name: agent-dispatch
 license: Apache-2.0
 description: >-
-  여러 이슈로 쪼개진 큰 작업의 지도 이슈(umbrella, map, sub-issue 트리)에서, 또는 지도
-  대신 조건(라벨, 작성자 등)으로 준 이슈 집합에서 지금 착수 가능한 needs-triage 이슈를
-  서브에이전트로 grilling 해 ready-for-agent 계약서로 만들고, 구현 서브에이전트에 맡기고,
-  적대적 리뷰와 기계 검사로 검수해 깨끗하면 바로 병합한 뒤 다음 frontier 로 이어 가
-  범위가 끝날 때까지 돈다.
+  여러 이슈로 쪼개진 큰 작업의 지도 이슈(umbrella, map, sub-issue 트리)나 조건(라벨,
+  작성자 등)으로 준 이슈 집합에서 착수 가능한 needs-triage 이슈를 grilling 해
+  ready-for-agent 계약서로 만들고, 서브에이전트 구현, 적대적 리뷰, 병합까지 frontier 를
+  범위 끝까지 돌린다.
   사용자가 "#N 에서 착수 가능한 이슈 전부 grilling 해서 ready-for-agent 로", "지도
   이슈의 frontier 를 돌려", "착수 가능한 이슈 다 진행해", "지도 끝까지 진행해",
   "<조건> 인 이슈 전부 진행해" 를 암시하면 트리거.
@@ -77,7 +76,7 @@ description: >-
     이어 하기(Fix 등)는 `SendMessage` 가 agent 를 다시 깨우고, 깨어난 agent 의 다음 리포트에서 이 규칙이 새로 시작된다.
     근거: 하네스 알림 본문은 리포트 전이면 `This agent has not reported yet: it is waiting on its own background work`,
     리포트 뒤면 `This agent's report was delivered to you as a message from "<id>"` 에 `stopped with background work of
-    its own still running` 이 붙는다(2026-11 로컬 기록 사후 분석).
+    its own still running` 이 붙는다.
   - **깨운다**: 감시가 `STALLED` 로 끝나면 이 차례로 한다.
     1. `SendMessage` 를 보내기 **직전에** `date +%s` 로 깨움 시각을 재어 진행 목록 그 줄에 `깨움 <epoch>` 으로 적는다.
        보낸 뒤에 재면 그사이에 온 응답을 놓친다.
