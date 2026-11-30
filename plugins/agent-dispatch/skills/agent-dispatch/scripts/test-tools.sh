@@ -463,6 +463,44 @@ t_mut_literal() { # 정규식 특수문자도 글자 그대로 바꾼다
   mut_setup; printf 'x = a.b(c)*$d\n' > "$T/h"; RUN_DIR=$T run mutate.sh --no-baseline --file "$T/h" --from 'a.b(c)*$d' --to 'q' -- grep -q 'a.b' "$T/h"
   RUN_DIR=''; expect_rc 0; [ "$(cat "$T/h")" = 'x = a.b(c)*$d' ] || bad "되돌리지 않았다"; }
 
+mut_py_cmd() { # mut_py_cmd <스크립트> <조건> -- mtime 을 고정하고 .pyc 를 직접 쓰는 시험 명령을 만든다
+  printf '#!/bin/sh\ncd "%s" || exit 9\ntouch -d "2026-01-01 00:00:00" m.py || exit 9\nenv -u PYTHONDONTWRITEBYTECODE python3 -c "import m, sys; sys.exit(0 if %s else 1)"\n' "$T/py" "$2" > "$1"
+}
+mut_py_setup() {
+  command -v python3 >/dev/null || { echo "SKIP python3 없음: $CASE"; return 1; }
+  mut_setup; mkdir "$T/py"; printf 'X = 90\n' > "$T/py/m.py"
+}
+t_mut_pyc_stale() { # 같은 mtime, 같은 크기의 낡은 .pyc 가 있어도 변이 내용으로 돌고, 되돌린 뒤 .pyc 가 남지 않는다
+  mut_py_setup || return 0; mut_py_cmd "$T/pys.sh" 'm.X == 90'
+  RUN_DIR=$T run mutate.sh --file "$T/py/m.py" --from 'X = 90' --to 'X = 91' -- sh "$T/pys.sh"
+  RUN_DIR=''; expect_rc 0; expect_last "KILLED rc=1"
+  ls "$T/py/__pycache__"/m.*.pyc >/dev/null 2>&1 && bad "되돌린 뒤 대상의 .pyc 가 남았다"; }
+t_mut_pyc_false_killed() { # 앞 변이의 .pyc 가 같은 길이의 다음 변이를 가리지 않는다
+  mut_py_setup || return 0; mut_py_cmd "$T/pys.sh" 'm.X in (90, 92)'
+  RUN_DIR=$T run mutate.sh --no-baseline --file "$T/py/m.py" --from 'X = 90' --to 'X = 91' -- sh "$T/pys.sh"
+  RUN_DIR=''; expect_rc 0; expect_last "KILLED rc=1"
+  RUN_DIR=$T run mutate.sh --no-baseline --file "$T/py/m.py" --from 'X = 90' --to 'X = 92' -- sh "$T/pys.sh"
+  RUN_DIR=''; expect_rc 1; expect_last "SURVIVED"; }
+t_mut_pyc_env() { # 시험은 PYTHONDONTWRITEBYTECODE=1 로 돈다
+  mut_py_setup || return 0
+  printf 'cd "%s" && python3 -c "import m" && [ "$PYTHONDONTWRITEBYTECODE" = 1 ]\n' "$T/py" > "$T/pyd.sh"
+  local had=${PYTHONDONTWRITEBYTECODE+x} old=${PYTHONDONTWRITEBYTECODE-}; unset PYTHONDONTWRITEBYTECODE
+  RUN_DIR=$T run mutate.sh --file "$T/py/m.py" --from 'X = 90' --to 'X = 91' -- sh "$T/pyd.sh"
+  RUN_DIR=''; [ -z "$had" ] || export PYTHONDONTWRITEBYTECODE=$old
+  expect_rc 1; expect_last "SURVIVED"; }
+t_mut_pyc_stem() { # 점이 든 디렉터리의 확장자 없는 대상: 대상의 캐시만 지우고 다른 모듈의 캐시는 둔다
+  mut_setup; mkdir -p "$T/a.b/__pycache__"; printf 'x=1\n' > "$T/a.b/prog"
+  : > "$T/a.b/__pycache__/a.cpython-99.pyc"; : > "$T/a.b/__pycache__/prog.cpython-99.pyc"
+  RUN_DIR=$T run mutate.sh --no-baseline --file "$T/a.b/prog" --from 'x=1' --to 'x=2' -- true
+  RUN_DIR=''; expect_rc 1
+  [ -f "$T/a.b/__pycache__/a.cpython-99.pyc" ] || bad "다른 모듈의 캐시를 지웠다"
+  [ ! -e "$T/a.b/__pycache__/prog.cpython-99.pyc" ] || bad "대상의 캐시가 남았다"
+  printf 'y=1\n' > "$T/a.b/prog.js"; : > "$T/a.b/__pycache__/other.cpython-99.pyc"; : > "$T/a.b/__pycache__/prog.cpython-99.pyc"
+  RUN_DIR=$T run mutate.sh --no-baseline --file "$T/a.b/prog.js" --from 'y=1' --to 'y=2' -- true
+  RUN_DIR=''; expect_rc 1
+  [ -f "$T/a.b/__pycache__/other.cpython-99.pyc" ] || bad "확장자 있는 대상: 다른 캐시를 지웠다"
+  [ ! -e "$T/a.b/__pycache__/prog.cpython-99.pyc" ] || bad "확장자 있는 대상: 대상의 캐시가 남았다"; }
+
 # ---- frontier.sh
 t_frontier_map() {
   T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
@@ -933,7 +971,7 @@ check_ok check_fails check_forbid_rename check_closes_body check_unknown check_a
 check_verdict_ok check_verdict_short_sha check_verdict_old_sha check_verdict_no_placeholder check_verdict_newline check_verdict_labels
 check_carry_same_tree check_carry_allowed check_carry_outside check_carry_rebased check_carry_bad_sha
 check_carry_ref check_carry_wide_ere check_carry_bad_ere check_carry_rename check_carry_nonascii check_carry_two tree_roundtrip tree_refuses
-mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal frontier_map frontier_query
+mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem frontier_map frontier_query
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_fail missing_case_fn'
 ran=0

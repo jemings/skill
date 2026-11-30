@@ -11,6 +11,7 @@
 # 출력(마지막 줄): "KILLED rc=<시험의 exit>" exit 0 / "SURVIVED" exit 1 / 오류는 stderr 에 내고 exit 2.
 # 시험 출력은 stderr 로 흘린다. 변이가 언어 문법을 깨면 시험이 그 때문에 빨개지니, 변이 뒤의 파일이 유효한지는 부르는 쪽이 본다.
 # 헤더 규칙: 도움말(-h)은 2행부터 첫 비주석 줄 직전까지 낸다.
+# 시험은 PYTHONDONTWRITEBYTECODE=1 로 돌리고, 대상의 __pycache__/<이름>.*.pyc 를 변이를 쓴 뒤와 되돌린 뒤에 지운다(낡은 .pyc 로 거짓 판정이 나지 않게).
 # 필요한 것: bash, perl.
 set -uo pipefail
 
@@ -37,6 +38,12 @@ done
 [ "$from" != "$to" ] || die "--from 과 --to 가 같다"
 [ $# -gt 0 ] || die "-- 뒤에 시험 명령을 줘라"
 
+drop_bytecode() {
+  local base; base=$(basename "$file")
+  rm -f "$(dirname "$file")/__pycache__/${base%.*}".*.pyc
+}
+export PYTHONDONTWRITEBYTECODE=1
+
 n=$(FROM=$from perl -0777 -ne '$c = () = /\Q$ENV{FROM}\E/g; print $c' "$file") || die "perl 이 실패했다"
 [ "$n" = 1 ] || die "$file 에서 --from 이 $n 번 나온다(정확히 한 번이어야 한다)"
 
@@ -46,9 +53,10 @@ fi
 
 backup=$(mktemp)
 cp -p "$file" "$backup"
-trap 'cp -p "$backup" "$file"; rm -f "$backup"' EXIT INT TERM
+trap 'cp -p "$backup" "$file"; drop_bytecode; rm -f "$backup"' EXIT INT TERM
 FROM=$from TO=$to perl -0777 -pe 's/\Q$ENV{FROM}\E/$ENV{TO}/' "$backup" > "$file" || die "변이를 쓰지 못했다"
 cmp -s "$backup" "$file" && die "변이가 파일을 바꾸지 않았다"
+drop_bytecode
 
 "$@" >&2
 rc=$?
