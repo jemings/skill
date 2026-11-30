@@ -449,9 +449,9 @@ t_tree_refuses() {
 }
 
 # ---- mutate.sh
-mut_setup() { T=$(mktemp -d "$ROOT/m.XXXX"); printf 'limit=3\nother=1\n' > "$T/f"; printf '#!/bin/sh\ngrep -q "limit=3" %s\n' "$T/f" > "$T/t.sh"; }
-t_mut_killed() { mut_setup; RUN_DIR=$T run mutate.sh --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/t.sh"
-  RUN_DIR=''; expect_rc 0; expect_last "KILLED rc=1"; grep -q 'limit=3' "$T/f" || bad "되돌리지 않았다"; }
+mut_setup() { T=$(mktemp -d "$ROOT/m.XXXX"); mkdir "$T/tmp"; printf 'limit=3\nother=1\n' > "$T/f"; printf '#!/bin/sh\ngrep -q "limit=3" %s\n' "$T/f" > "$T/t.sh"; }
+t_mut_killed() { mut_setup; TMPDIR=$T/tmp RUN_DIR=$T run mutate.sh --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/t.sh"
+  RUN_DIR=''; expect_rc 0; expect_last "KILLED rc=1"; grep -q 'limit=3' "$T/f" || bad "되돌리지 않았다"; mut_no_leftover; }
 t_mut_survived() { mut_setup; RUN_DIR=$T run mutate.sh --file "$T/f" --from 'other=1' --to 'other=2' -- sh "$T/t.sh"
   RUN_DIR=''; expect_rc 1; expect_last "SURVIVED"; grep -q 'other=1' "$T/f" || bad "되돌리지 않았다"; }
 t_mut_baseline_red() { mut_setup; RUN_DIR=$T run mutate.sh --file "$T/f" --from 'other=1' --to 'other=2' -- false
@@ -500,6 +500,31 @@ t_mut_pyc_stem() { # 점이 든 디렉터리의 확장자 없는 대상: 대상�
   RUN_DIR=''; expect_rc 1
   [ -f "$T/a.b/__pycache__/other.cpython-99.pyc" ] || bad "확장자 있는 대상: 다른 캐시를 지웠다"
   [ ! -e "$T/a.b/__pycache__/prog.cpython-99.pyc" ] || bad "확장자 있는 대상: 대상의 캐시가 남았다"; }
+
+mut_sig_cmd() { # mut_sig_cmd <신호> -- 부모 mutate.sh 에 신호를 보내고 오래 자는 시험 명령을 만든다
+  printf '#!/bin/sh\necho ran >&2\nkill -%s $PPID\nsleep 1\ngrep -q "limit=3" %s\n' "$1" "$T/f" > "$T/sig.sh"
+}
+mut_sig_check() { # mut_sig_check <기대 exit> -- 중단된 실행은 판정 줄 없이 끝나고, 파일은 원본이고, 되돌리기는 한 번만 돈다
+  RUN_DIR=''; expect_rc "$1"
+  case $(printf '%s\n' "$OUT" | tail -1) in KILLED*|SURVIVED*) bad "중단됐는데 판정을 냈다: $OUT" ;; esac
+  [ "$(cat "$T/f")" = $'limit=3\nother=1' ] || bad "파일이 원본이 아니다"
+  case $ERR in *"cp:"*) bad "되돌리기가 두 번 돌았다: $ERR" ;; esac
+  mut_no_leftover
+}
+mut_no_leftover() { [ -z "$(ls -A "$T/tmp")" ] || bad "백업이 남았다: $(ls -A "$T/tmp")"; }
+t_mut_term() { mut_setup; mut_sig_cmd TERM; TMPDIR=$T/tmp RUN_DIR=$T run mutate.sh --no-baseline --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/sig.sh"; mut_sig_check 143; }
+t_mut_int() {
+  case $(trap -p INT) in *"''"*) echo "SKIP INT 무시된 환경: $CASE"; return 0 ;; esac
+  mut_setup; mut_sig_cmd INT; TMPDIR=$T/tmp RUN_DIR=$T run mutate.sh --no-baseline --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/sig.sh"; mut_sig_check 130; }
+t_mut_dash_path() { # -로 시작하는 대상도 변이를 걸고 되돌리고, 그 대상의 캐시를 지운다
+  mut_setup; mkdir -p "$T/-d/__pycache__"; printf 'X=1\n' > "$T/-d/m.py"
+  : > "$T/-d/__pycache__/m.cpython-99.pyc"; : > "$T/-d/__pycache__/other.cpython-99.pyc"
+  printf '#!/bin/sh\ngrep -q "X=1" "%s"\n' "$T/-d/m.py" > "$T/dash.sh"
+  RUN_DIR=$T run mutate.sh --file -d/m.py --from 'X=1' --to 'X=2' -- sh "$T/dash.sh"
+  RUN_DIR=''; expect_rc 0; expect_last "KILLED rc=1"
+  [ "$(cat "$T/-d/m.py")" = 'X=1' ] || bad "되돌리지 않았다"
+  [ ! -e "$T/-d/__pycache__/m.cpython-99.pyc" ] || bad "대상의 캐시가 남았다"
+  [ -f "$T/-d/__pycache__/other.cpython-99.pyc" ] || bad "다른 모듈의 캐시를 지웠다"; }
 
 # ---- frontier.sh
 t_frontier_map() {
@@ -971,7 +996,7 @@ check_ok check_fails check_forbid_rename check_closes_body check_unknown check_a
 check_verdict_ok check_verdict_short_sha check_verdict_old_sha check_verdict_no_placeholder check_verdict_newline check_verdict_labels
 check_carry_same_tree check_carry_allowed check_carry_outside check_carry_rebased check_carry_bad_sha
 check_carry_ref check_carry_wide_ere check_carry_bad_ere check_carry_rename check_carry_nonascii check_carry_two tree_roundtrip tree_refuses
-mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem frontier_map frontier_query
+mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_fail missing_case_fn'
 ran=0
