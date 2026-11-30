@@ -449,9 +449,9 @@ t_tree_refuses() {
 }
 
 # ---- mutate.sh
-mut_setup() { T=$(mktemp -d "$ROOT/m.XXXX"); printf 'limit=3\nother=1\n' > "$T/f"; printf '#!/bin/sh\ngrep -q "limit=3" %s\n' "$T/f" > "$T/t.sh"; }
-t_mut_killed() { mut_setup; RUN_DIR=$T run mutate.sh --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/t.sh"
-  RUN_DIR=''; expect_rc 0; expect_last "KILLED rc=1"; grep -q 'limit=3' "$T/f" || bad "되돌리지 않았다"; }
+mut_setup() { T=$(mktemp -d "$ROOT/m.XXXX"); mkdir "$T/tmp"; printf 'limit=3\nother=1\n' > "$T/f"; printf '#!/bin/sh\ngrep -q "limit=3" %s\n' "$T/f" > "$T/t.sh"; }
+t_mut_killed() { mut_setup; TMPDIR=$T/tmp RUN_DIR=$T run mutate.sh --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/t.sh"
+  RUN_DIR=''; expect_rc 0; expect_last "KILLED rc=1"; grep -q 'limit=3' "$T/f" || bad "되돌리지 않았다"; mut_no_leftover; }
 t_mut_survived() { mut_setup; RUN_DIR=$T run mutate.sh --file "$T/f" --from 'other=1' --to 'other=2' -- sh "$T/t.sh"
   RUN_DIR=''; expect_rc 1; expect_last "SURVIVED"; grep -q 'other=1' "$T/f" || bad "되돌리지 않았다"; }
 t_mut_baseline_red() { mut_setup; RUN_DIR=$T run mutate.sh --file "$T/f" --from 'other=1' --to 'other=2' -- false
@@ -509,9 +509,13 @@ mut_sig_check() { # mut_sig_check <기대 exit> -- 중단된 실행은 판정 �
   case $(printf '%s\n' "$OUT" | tail -1) in KILLED*|SURVIVED*) bad "중단됐는데 판정을 냈다: $OUT" ;; esac
   [ "$(cat "$T/f")" = $'limit=3\nother=1' ] || bad "파일이 원본이 아니다"
   case $ERR in *"cp:"*) bad "되돌리기가 두 번 돌았다: $ERR" ;; esac
+  mut_no_leftover
 }
-t_mut_term() { mut_setup; mut_sig_cmd TERM; RUN_DIR=$T run mutate.sh --no-baseline --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/sig.sh"; mut_sig_check 143; }
-t_mut_int() { mut_setup; mut_sig_cmd INT; RUN_DIR=$T run mutate.sh --no-baseline --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/sig.sh"; mut_sig_check 130; }
+mut_no_leftover() { [ -z "$(ls -A "$T/tmp")" ] || bad "백업이 남았다: $(ls -A "$T/tmp")"; }
+t_mut_term() { mut_setup; mut_sig_cmd TERM; TMPDIR=$T/tmp RUN_DIR=$T run mutate.sh --no-baseline --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/sig.sh"; mut_sig_check 143; }
+t_mut_int() {
+  case $(trap -p INT) in *"''"*) echo "SKIP INT 무시된 환경: $CASE"; return 0 ;; esac
+  mut_setup; mut_sig_cmd INT; TMPDIR=$T/tmp RUN_DIR=$T run mutate.sh --no-baseline --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/sig.sh"; mut_sig_check 130; }
 t_mut_dash_path() { # -로 시작하는 대상도 변이를 걸고 되돌리고, 그 대상의 캐시를 지운다
   mut_setup; mkdir -p "$T/-d/__pycache__"; printf 'X=1\n' > "$T/-d/m.py"
   : > "$T/-d/__pycache__/m.cpython-99.pyc"; : > "$T/-d/__pycache__/other.cpython-99.pyc"
@@ -522,6 +526,7 @@ t_mut_dash_path() { # -로 시작하는 대상도 변이를 걸고 되돌리고,
   [ ! -e "$T/-d/__pycache__/m.cpython-99.pyc" ] || bad "대상의 캐시가 남았다"
   [ -f "$T/-d/__pycache__/other.cpython-99.pyc" ] || bad "다른 모듈의 캐시를 지웠다"; }
 
+# ---- frontier.sh
 t_frontier_map() {
   T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
   cat > "$ST/sub_issues.json" <<'J'
