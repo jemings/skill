@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # wait-prs.sh, in-flight.sh 의 시험 하네스. 네트워크를 쓰지 않고, gh 는 PATH 의 스텁으로 갈음한다.
-# SKILL.md 와 references/ 의 정적 검사(스크립트 호출, 지시문의 정책 문장, 규율 카드, 조회 예시, land.sh 판정 줄의 8단계 행)도 여기서 돈다.
+# SKILL.md 와 references/ 의 정적 검사(스크립트 호출, 지시문의 정책 문장, 규율 카드, 조회 예시, land.sh 판정 줄의 착륙 결과 표 행)도 여기서 돈다.
 # 그래서 SKILL.md, references/ 만 고쳐도 이 하네스를 돌린다.
 #
 # 실행:
@@ -1429,9 +1429,9 @@ item_in() { # <파일> <절 머리 ERE> <항목 첫 줄 ERE> -- 그 절 안의 �
   awk -v s="$2" -v i="$3" '/^## / { in_s = ($0 ~ s); f = 0 } in_s && !f && $0 ~ i { f = 1; print; next } f && /^- \*\*/ { f = 0 } f' "$1"
 }
 case_merge_method_static() { # 병합 방식: 0단계 우선순위, 상태 블록, 7단계 --closes-body, 재리뷰와 예외 (iii), 8단계 --method, BLOCKED 행, 두 지시문, 용어
-  local dir=$SCRIPTS/.. sk ib rb wt dc f sec all
+  local dir=$SCRIPTS/.. sk ib rb wt dc lr f sec all
   sk=$dir/SKILL.md ib=$dir/references/implement-brief.md rb=$dir/references/review-brief.md
-  wt=$dir/references/watching.md dc=$dir/references/disciplines.md
+  wt=$dir/references/watching.md dc=$dir/references/disciplines.md lr=$dir/references/landing-results.md
   local land_item=(
     '- **착륙**: 규칙이 정한 착륙 명령이 하나로 묶여 있으면 그것(`land.sh --via '\''<명령>'\''`), 검사와 병합 전 단계로 나뉘어 있으면'
     '  저장소 명령(`--check '\''<검사 명령>'\''`, `--pre-merge '\''<병합 전 명령>'\''`, push 에만 줄 env 가 있으면 `--push-env K=V`)으로 준다.'
@@ -1500,22 +1500,22 @@ case_merge_method_static() { # 병합 방식: 0단계 우선순위, 상태 블�
   for f in '--evidence <기록 파일> (--method <0단계 병합> | --via '\''<착륙 명령>'\'')' '`--method` 는 언제나 0단계 `병합` 값을 준다'; do
     case $sec in *"$f"*) ;; *) bad "(e) 8단계 2항에 '$f' 가 없다" ;; esac
   done
-  f=$(grep -E '^\| `BLOCKED \.\.\. 저장소가 <방식> 병합을 허용하지 않는다` \|' "$sk" || true)
-  [ -n "$f" ] || bad "(e) 8단계 표에 '저장소가 <방식> 병합을 허용하지 않는다' 행이 없다"
+  f=$(grep -E '^\| `BLOCKED \.\.\. 저장소가 <방식> 병합을 허용하지 않는다` \|' "$lr" || true)
+  [ -n "$f" ] || bad "(e) 착륙 결과 표에 '저장소가 <방식> 병합을 허용하지 않는다' 행이 없다"
   case $f in *'0단계 `병합`'*'사람에게 묻'*) ;; *) bad "(e) 새 BLOCKED 행의 처리에 0단계 병합 방식 고치기나 사람에게 묻기가 없다: $f" ;; esac
-  # 패치가 달라졌다 행은 8단계 표에 하나이고 통째로 같다. 옛 문구와 squash 고리 모드를 사람에게 넘기던 문장은 어디에도 없다
-  f=$(awk '/^## / { s = ($0 ~ /^## 8\./) } s' "$sk" | grep -F '| `BLOCKED ... base 를 얹은 뒤 패치가 달라졌다` |' || true)
-  [ "$f" = "$patch_row" ] || bad "(e) 8단계 표의 '패치가 달라졌다' 행이 기대한 글 하나가 아니다: $f"
+  # 패치가 달라졌다 행은 착륙 결과 표에 하나이고 통째로 같다. 옛 문구와 squash 고리 모드를 사람에게 넘기던 문장은 어디에도 없다
+  f=$(grep -F '| `BLOCKED ... base 를 얹은 뒤 패치가 달라졌다` |' "$lr" || true)
+  [ "$f" = "$patch_row" ] || bad "(e) 착륙 결과 표의 '패치가 달라졌다' 행이 기대한 글 하나가 아니다: $f"
   all=$(cat "$sk" "$dir"/references/*.md "$SCRIPTS/land.sh")
   for f in 'rebase 가 패치를 바꿨다' '고리 모드의 squash 지원은 후속 이슈' 'rebase 된 tip'; do
     case $all in *"$f"*) bad "(e) '$f' 가 남아 있다" ;; esac
   done
   # 착륙 tip 두 갈래: 도구 표 land.sh 행, NEEDS_HUMAN 행, squash 의 합치지 못했다 행은 통째로, land.sh 헤더의 squash 갈래와 LAND_HEAD 줄도 통째로
   f=$(grep -F '| `land.sh` |' "$sk" || true); [ "$f" = "$tool_row" ] || bad "(e) 도구 표의 land.sh 행이 기대한 글 하나가 아니다: $f"
-  f=$(awk '/^## / { s = ($0 ~ /^## 8\./) } s' "$sk" | grep -F '| `NEEDS_HUMAN #P ...` |' || true)
-  [ "$f" = "$needs_human_row" ] || bad "(e) 8단계 표의 NEEDS_HUMAN 행이 기대한 글 하나가 아니다: $f"
-  f=$(awk '/^## / { s = ($0 ~ /^## 8\./) } s' "$sk" | grep -F '| `BLOCKED ... base 를 합치지 못했다: <오류>` |' || true)
-  [ "$f" = "$merge_fail_row" ] || bad "(e) 8단계 표의 '합치지 못했다' 행이 기대한 글 하나가 아니다: $f"
+  f=$(grep -F '| `NEEDS_HUMAN #P ...` |' "$lr" || true)
+  [ "$f" = "$needs_human_row" ] || bad "(e) 착륙 결과 표의 NEEDS_HUMAN 행이 기대한 글 하나가 아니다: $f"
+  f=$(grep -F '| `BLOCKED ... base 를 합치지 못했다: <오류>` |' "$lr" || true)
+  [ "$f" = "$merge_fail_row" ] || bad "(e) 착륙 결과 표의 '합치지 못했다' 행이 기대한 글 하나가 아니다: $f"
   exact_block '(e) land.sh 헤더 squash 갈래' "$(awk '/^#   squash: / { f = 1 } /^# 그다음 검사 명령/ { f = 0 } f' "$SCRIPTS/land.sh")" "${squash_header[@]}"
   [ "$(grep -cxF -- "$merge_fail_head" "$SCRIPTS/land.sh")" = 1 ] || bad "(e) land.sh 헤더 BLOCKED 목록에 합치지 못했다 줄이 하나가 아니다"
   grep -qxF -- "$land_head_line" "$SCRIPTS/land.sh" || bad "(e) land.sh 헤더에 LAND_HEAD 를 착륙 tip 으로 적은 줄이 없다"
@@ -1721,7 +1721,7 @@ case_static_detects() { # 검사 자체의 시험: 실제 검사(find_unguarded)
   [ "$r" = 0 ] || bad "안전한 꼴을 놓아줘야 하는데 $r 줄을 잡았다"
 }
 
-# land.sh 의 BLOCKED 줄(이유)마다 SKILL.md 8단계 결과 표에 다음 행동을 적은 행이 있다. 이유를 변수와 괄호에서 끊은 조각 가운데
+# land.sh 의 BLOCKED 줄(이유)마다 references/landing-results.md 의 착륙 결과 표에 다음 행동을 적은 행이 있다. 이유를 변수와 괄호에서 끊은 조각 가운데
 # 10바이트 이상인 것이 모두 한 행의 결과 칸(첫 칸)에 글자 그대로 있어야 한다.
 blocked_keys() { # <이유> -> 조각(한 줄에 하나)
   printf '%s\n' "$1" | LC_ALL=C awk '{
@@ -1737,14 +1737,17 @@ row_has_all() { # <결과 칸> <조각들>
   while IFS= read -r k; do case $1 in *"$k"*) ;; *) return 1 ;; esac; done <<<"$2"
 }
 case_land_blocked_rows() {
-  local sk=$SCRIPTS/../SKILL.md rows row reason keys found n=0
-  rows=$(result_cells "$sk")
-  [ -n "$rows" ] || { bad "SKILL.md 에 8단계 결과 표의 BLOCKED 행이 없다"; return; }
+  local sk=$SCRIPTS/../SKILL.md lr=$SCRIPTS/../references/landing-results.md rows row reason keys found n=0
+  # 결과 표는 한 곳에만: SKILL.md 8단계는 레퍼런스를 가리키고 BLOCKED, NEEDS_HUMAN 행을 갖지 않는다
+  awk '/^## / { s = ($0 ~ /^## 8\./) } s' "$sk" | grep -qF '(references/landing-results.md)' || bad "SKILL.md 8단계가 references/landing-results.md 를 가리키지 않는다"
+  [ -z "$(result_cells "$sk")" ] || bad "SKILL.md 에 BLOCKED, NEEDS_HUMAN 행이 남아 있다(결과 표는 references/landing-results.md 한 곳)"
+  rows=$(result_cells "$lr")
+  [ -n "$rows" ] || { bad "references/landing-results.md 에 착륙 결과 표의 BLOCKED 행이 없다"; return; }
   while IFS= read -r reason; do
     n=$((n + 1)); keys=$(blocked_keys "$reason"); found=0
     [ -n "$keys" ] || { bad "'$reason' 에 10바이트 이상인 조각이 없다"; continue; }
     while IFS= read -r row; do row_has_all "$row" "$keys" && { found=1; break; }; done <<<"$rows"
-    [ $found = 1 ] || bad "land.sh 의 'BLOCKED #P $reason' 에 맞는 8단계 표 행이 없다(조각: $(printf '%s' "$keys" | tr '\n' '|'))"
+    [ $found = 1 ] || bad "land.sh 의 'BLOCKED #P $reason' 에 맞는 착륙 결과 표 행이 없다(조각: $(printf '%s' "$keys" | tr '\n' '|'))"
   done < <(grep -oE 'BLOCKED #\$pr [^"]*' "$SCRIPTS/land.sh" | sed 's/^BLOCKED #\$pr //' | sort -u)
   [ "$n" -ge 20 ] || bad "land.sh 의 BLOCKED 줄을 $n 개만 읽었다"
 }
@@ -2060,7 +2063,7 @@ CASES=(
   'in-flight --claim -> 표시 자리가 디렉터리면 실패하고 아무것도 더하지 않는다:case_flight_claim_dir_slot'
   '정적 검사: 빈 배열 펼침 없음:case_static_empty_array'
   '정적 검사: 검사기 자체:case_static_detects'
-  '정적 검사: land.sh 의 BLOCKED 줄마다 8단계 표 행:case_land_blocked_rows'
+  '정적 검사: land.sh 의 BLOCKED 줄마다 착륙 결과 표 행:case_land_blocked_rows'
   '정적 검사: BLOCKED 조각 고르기:case_land_blocked_key'
   'wait-prs -h -> 헤더 중간에 낀 주석 줄도 낸다:case_hdr_comment_wait'
   'in-flight -h -> 헤더 중간에 낀 주석 줄도 낸다:case_hdr_comment_flight'
