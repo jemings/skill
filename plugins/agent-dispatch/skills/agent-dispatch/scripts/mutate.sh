@@ -33,6 +33,7 @@ while [ $# -gt 0 ]; do
     *) die "모르는 인자: $1" ;;
   esac
 done
+case $file in -*) file=./$file ;; esac
 [ -f "$file" ] || die "--file 이 없다: '$file'"
 [ "$have_from" = 1 ] && [ -n "$from" ] || die "--from(또는 --from-file)을 줘라"
 [ "$have_to" = 1 ] || die "--to(또는 --to-file)를 줘라"

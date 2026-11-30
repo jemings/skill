@@ -512,7 +512,16 @@ mut_sig_check() { # mut_sig_check <기대 exit> -- 중단된 실행은 판정 �
 }
 t_mut_term() { mut_setup; mut_sig_cmd TERM; RUN_DIR=$T run mutate.sh --no-baseline --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/sig.sh"; mut_sig_check 143; }
 t_mut_int() { mut_setup; mut_sig_cmd INT; RUN_DIR=$T run mutate.sh --no-baseline --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/sig.sh"; mut_sig_check 130; }
-# ---- frontier.sh
+t_mut_dash_path() { # -로 시작하는 대상도 변이를 걸고 되돌리고, 그 대상의 캐시를 지운다
+  mut_setup; mkdir -p "$T/-d/__pycache__"; printf 'X=1\n' > "$T/-d/m.py"
+  : > "$T/-d/__pycache__/m.cpython-99.pyc"; : > "$T/-d/__pycache__/other.cpython-99.pyc"
+  printf '#!/bin/sh\ngrep -q "X=1" "%s"\n' "$T/-d/m.py" > "$T/dash.sh"
+  RUN_DIR=$T run mutate.sh --file -d/m.py --from 'X=1' --to 'X=2' -- sh "$T/dash.sh"
+  RUN_DIR=''; expect_rc 0; expect_last "KILLED rc=1"
+  [ "$(cat "$T/-d/m.py")" = 'X=1' ] || bad "되돌리지 않았다"
+  [ ! -e "$T/-d/__pycache__/m.cpython-99.pyc" ] || bad "대상의 캐시가 남았다"
+  [ -f "$T/-d/__pycache__/other.cpython-99.pyc" ] || bad "다른 모듈의 캐시를 지웠다"; }
+
 t_frontier_map() {
   T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
   cat > "$ST/sub_issues.json" <<'J'
@@ -982,7 +991,7 @@ check_ok check_fails check_forbid_rename check_closes_body check_unknown check_a
 check_verdict_ok check_verdict_short_sha check_verdict_old_sha check_verdict_no_placeholder check_verdict_newline check_verdict_labels
 check_carry_same_tree check_carry_allowed check_carry_outside check_carry_rebased check_carry_bad_sha
 check_carry_ref check_carry_wide_ere check_carry_bad_ere check_carry_rename check_carry_nonascii check_carry_two tree_roundtrip tree_refuses
-mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int frontier_map frontier_query
+mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_fail missing_case_fn'
 ran=0
