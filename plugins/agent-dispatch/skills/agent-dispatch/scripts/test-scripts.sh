@@ -1114,7 +1114,7 @@ case_agent_prose_static() {
   done
   awk '/^## 9\./ { f = 1; next } f' "$sk" | grep -F '일하는 중' | grep -qF -- '--agent' || bad "9단계에 '일하는 중' 의 --agent 판정 근거가 없다"
   w=$(awk '/^\*\*상태 블록\*\*/ { f = 1 } f && /^진행 목록:/ { g = 1 } g && /^```$/ { exit } g' "$sk")
-  for f in '#<x> grilling, agent <id>, 감시 <task id|없음>[, 깨움 <epoch>]' 'scratch <경로>, 감시 <task id|없음>[, 깨움 <epoch>]'; do
+  for f in '#<x> grilling, agent <id>, scratch <경로>, 감시 <task id|없음>[, 깨움 <epoch>]' 'scratch <경로>, 감시 <task id|없음>[, 깨움 <epoch>]'; do
     case $w in *"$f"*) ;; *) bad "상태 블록 진행 목록에 '$f' 가 없다" ;; esac
   done
   for f in "$dir/references/grill-brief.md" "$ib" "$dir/references/review-brief.md"; do
@@ -1131,6 +1131,28 @@ case_agent_prose_static() {
     [ "$(grep -F -- '- **Waiting**:' "$f" || true)" = "$w" ] || bad "$(basename "$f") 의 Waiting 줄이 grill-brief 와 바이트 단위로 같지 않다"
   done
   case $w in *'Your last act is the report: before you send it, wait for every background run you started to end or stop it (TaskStop), say in the report which runs you stopped and why, and leave nothing running.'*) ;; *) bad "Waiting 줄에 마지막 문장이 통째로 없다" ;; esac
+  local gb=$dir/references/grill-brief.md rb=$dir/references/review-brief.md
+  for f in "$gb" "$ib" "$rb"; do
+    w=$(grep -n -F -- '- **Waiting**:' "$f" | cut -d: -f1)
+    [ -n "$w" ] && [ "$(sed -n "$((w + 1))p" "$f" | cut -c1-14)" = '- **Output**: ' ] || bad "$(basename "$f") 의 Output 줄이 Waiting 줄 바로 다음에 없다"
+  done
+  w=$(grep -F -- '- **Output**:' "$gb" || true)
+  for f in "$ib" "$rb"; do
+    [ "$(grep -F -- '- **Output**:' "$f" || true)" = "$w" ] || bad "$(basename "$f") 의 Output 줄이 grill-brief 와 바이트 단위로 같지 않다"
+  done
+  for sec in '`<scratch>`' 'whatever its size' '`--stat`' '`wc -l`' '`offset`/`limit`' 'quoted verdict lines'; do
+    case $w in *"$sec"*) ;; *) bad "Output 줄에 '$sec' 가 없다" ;; esac
+  done
+  grep -F 'Do not edit files.' "$gb" | grep -F 'only files you write are logs' | grep -qF '`<scratch>`' || bad "grill-brief 의 읽기 전용 규칙이 scratch 아래 로그만 허용하지 않는다"
+  grep -F 'Your scratch directory' "$rb" | grep -qF '`<scratch>`' || bad "review-brief 에 <scratch> 를 정하는 줄이 없다"
+  w=$(tr '\n' ' ' < "$sk" | tr -s ' ')
+  for f in '"멈춘 자리에서 이어 하라, 끝난 백그라운드 실행의 결과는 다시 돌리지 말라, 지시문의 Output 줄대로 출력은 로그 파일로 받고 필요한 줄만 읽어라, 확인한 것만으로 먼저 보고해도 된다(못 본 것은 미확인으로 적는다)"' \
+           '너도 시험, diff, 서브에이전트 로그는 파일로 받아 판정 줄과 요약만 읽는다(7단계 3항 (a) 와 같다).' \
+           'grilling 처럼 worktree 가 없으면 scratch 만 `--path` 로 준다.'; do
+    case $w in *"$f"*) ;; *) bad "SKILL.md 에 '$f' 가 통째로 없다" ;; esac
+  done
+  w=$(awk '/^## 2\./ { f = 1; next } /^## 3\./ { f = 0 } f' "$sk" | tr '\n' ' ' | tr -s ' ')
+  case $w in *'grilling 에도 `<세션 scratchpad>/<N>` 를 scratch 로 정해 지시문의 `<scratch>` 로 넘기고 진행 목록 그 줄에 `scratch <경로>` 로 적는다.'*) ;; *) bad "2단계에 grilling 의 scratch 를 정하는 문장이 없다" ;; esac
   grep -F 'and told to continue' "$ib" | grep -qF 'woken because you looked stalled' || bad "implement-brief 의 이어 하기 줄에 정체로 깨웠을 때가 없다"
   grep -F 'Your scratch directory' "$ib" | grep -qF '`<scratch>`' || bad "implement-brief 에 <scratch> 를 정하는 줄이 없다"
   grep -F '감시' "$dir/references/watching.md" | grep -F 'wait-prs.sh' | grep -qF '따로 센다' || bad "watching.md 에 감시는 따로 센다는 줄이 없다"
