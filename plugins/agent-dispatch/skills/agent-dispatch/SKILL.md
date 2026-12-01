@@ -55,7 +55,7 @@ description: >-
   - **감시를 건다**: 백그라운드 대기 알림을 받았는데 그 agent 의 감시가 없으면 아래를 `run_in_background` 로 걸고
     진행 목록 그 줄에 `감시 <task id>` 를 적는다. 처음 걸 때는 `--after` 없이 건다. 감시는 agent 마다 하나다.
     `--path` 에는 그 이슈의 worktree 와 scratch(6단계)를 준다. 공용 scratch 는 주지 않는다(네가 쓴 파일로 거짓
-    WORKING 이 난다). grilling 처럼 worktree 가 없으면 `--path` 없이 건다.
+    WORKING 이 난다). grilling 처럼 worktree 가 없으면 scratch 만 `--path` 로 준다.
     ```sh
     bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --agent <id> --path <worktree> --path <scratch> --wait
     ```
@@ -98,7 +98,8 @@ description: >-
        - `깨움 뒤 응답 판정 불가(...)` 이면 반응했는지 모르는 것이니 `TaskStop` 하지 않고 1부터 다시 깨운다(모름을
          옛 agent 를 멈출 근거로 쓰지 않는다).
   - **사용 한도, API 오류**: 판정의 근거 줄에 `API 오류` 가 있거나 사용 한도나 API 오류로 멈추면 새로 띄우지 말고,
-    풀린 뒤 `SendMessage` 로 "멈춘 자리에서 이어 하라, 끝난 백그라운드 실행의 결과는 다시 돌리지 말라"고 보낸다.
+    풀린 뒤 `SendMessage` 로 "멈춘 자리에서 이어 하라, 끝난 백그라운드 실행의 결과는 다시 돌리지 말라, 지시문의 Output 줄대로 출력은 로그 파일로 받고 필요한 줄만 읽어라, 확인한 것만으로 먼저 보고해도 된다(못 본 것은 미확인으로 적는다)"
+    고 보낸다. 너도 시험, diff, 서브에이전트 로그는 파일로 받아 판정 줄과 요약만 읽는다(7단계 3항 (a) 와 같다).
   - 사람이 쉬게 하라면 서브에이전트와 그 감시를 `TaskStop` 한다. 커밋은 worktree 에 남으니 나중에 `SendMessage` 로
     이어 하게 한다.
 - **PR 에는 쓰지 않는다**: 너와 서브에이전트는 PR 에 댓글, 리뷰, 답글을 달지 않고 thread 를 resolve 하지 않는다.
@@ -262,7 +263,7 @@ bash "${CLAUDE_SKILL_DIR}/scripts/frontier.sh" --repo <owner>/<repo> (--map <M> 
 
 grilling 갈래의 이슈마다 읽기만 하는 서브에이전트를 백그라운드로 띄운다(한 메시지에서 함께 띄워도 된다). 지시문은
 [`references/grill-brief.md`](references/grill-brief.md) 를 채운다. 설계 문서, ADR, 형제 이슈를 이름으로 짚을수록 좋다.
-규율 칸에는 카드의 id 와 **언제** 칸을 넣는다. 두 모양 비교 줄은 무거움 이상일 때만 남긴다. 그동안 바로 계약 갈래의 남은 일을 확인하고, 리포트와 무관한 사람 질문을 먼저 묻는다.
+grilling 에도 `<세션 scratchpad>/<N>` 를 scratch 로 정해 지시문의 `<scratch>` 로 넘기고 진행 목록 그 줄에 `scratch <경로>` 로 적는다. 규율 칸에는 카드의 id 와 **언제** 칸을 넣는다. 두 모양 비교 줄은 무거움 이상일 때만 남긴다. 그동안 바로 계약 갈래의 남은 일을 확인하고, 리포트와 무관한 사람 질문을 먼저 묻는다.
 
 ## 3. 리포트를 검증하고 정하거나 묻는다
 
@@ -488,7 +489,7 @@ BUSY 와 세션 이름, `사람 병합 대기 PR #N`), 범위 밖 이유 가운�
 범위에서 뺀 이슈: #<x> | 없음
 지켜보기: task <id> -- #<PR> ... | 없음
 진행 목록:
-  #<x> grilling, agent <id>, 감시 <task id|없음>[, 깨움 <epoch>]
+  #<x> grilling, agent <id>, scratch <경로>, 감시 <task id|없음>[, 깨움 <epoch>]
   #<y> 사람 답, Q<k>
   #<z> 수정, agent <id>, <등급>(올림 0|1), 되돌림 <n>, 리뷰 라운드 <n>, 리뷰한 SHA <sha|없음>, 검수한 SHA <sha|없음>, 리뷰어 <id|없음>, worktree <경로>, scratch <경로>, 감시 <task id|없음>[, 깨움 <epoch>], PR #<d>[, 범위 밖 버그][, 유발 #<n>(PR #<p>)]
   #<w> 구현 대기[, #<K> 를 기다림][, 범위 밖 버그][, 유발 #<n>(PR #<p>)]
