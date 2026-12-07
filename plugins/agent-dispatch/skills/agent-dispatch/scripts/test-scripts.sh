@@ -1408,9 +1408,17 @@ case_dispatch_prose_static() { # 지시문, 규율 카드: 정책 문장, pstack
   done
   # (i) 실행 중에 낸 이슈: 즉시 진행 가능한 버그는 범위와 상관없이 진행 목록에 넣는다
   local ri
-  ri=$(awk '$0 == "### 실행 중에 낸 이슈를 넣는다" { f = 1; next } /^##/ { f = 0 } f' "$sk")
+  ri=$(ref_sec "$dir/references/run-issues.md" '실행 중에 낸 이슈를 넣는다')
+  # 1단계의 두 소절은 references/run-issues.md 로 옮겼다(#109): 1단계에는 가리킴만, 소절과 그 글은 본문에 다시 없다
+  case $(awk '/^## 1\. / { f = 1; next } /^## / { f = 0 } f' "$sk" | joined) in
+    *'어느 계약서에도 들지 않는 결함의 재현(명령과 출력)이 있으면 [`references/run-issues.md`](references/run-issues.md) 의 "실행 중에 낸 이슈를 넣는다" 대로 이슈를 낸다. 같은 손 절차를 두 번째 하려 하면 그 파일의 "저장소 도구를 공용화한다" 대로 한다.'*) ;;
+    *) bad "(i) 1단계에 run-issues.md 가리킴 문장이 없다" ;; esac
+  for f in '### 실행 중에 낸 이슈를 넣는다' '### 저장소 도구를 공용화한다' '즉시 진행 가능한 버그' '**손 절차**는' '낸 직후 차례로 한다.'; do
+    grep -qF -- "$f" "$sk" && bad "(i) SKILL.md 에 run-issues.md 로 옮긴 글 '$f' 가 다시 있다"
+  done
+  ref_sec "$dir/references/run-issues.md" '저장소 도구를 공용화한다' | grep -qF '**손 절차**는 스크립트를 만들었거나' || bad "(i) run-issues.md '저장소 도구를 공용화한다' 절에 손 절차 정의가 없다"
   for f in '범위 밖 버그' '범위 판정과 상관없이' '`bug` 라벨' '재현 있는 결함' '같은 저장소' '사람 몫이 아니고' 'in-flight.sh' '진행 목록 밖' 'FREE' '넷 다 참'; do
-    case $ri in *"$f"*) ;; *) bad "(i) '실행 중에 낸 이슈를 넣는다' 절에 '$f' 가 없다" ;; esac
+    case $ri in *"$f"*) ;; *) bad "(i) run-issues.md '실행 중에 낸 이슈를 넣는다' 절에 '$f' 가 없다" ;; esac
   done
   grep -qF '함께 처리한 범위 밖 버그' "$sk" || bad "(i) SKILL.md 에 '함께 처리한 범위 밖 버그' 가 없다"
   grep -qF '처리한 착륙: #<PR>(#<이슈>[, 범위 밖 버그]' "$sk" || bad "(i) 상태 블록 착륙 줄에 '범위 밖 버그' 표식 꼴이 없다"
@@ -1425,7 +1433,8 @@ case_dispatch_prose_static() { # 지시문, 규율 카드: 정책 문장, pstack
   grep -qF '`처리한 착륙` 에 `#<PR>(#<이슈>, 범위 밖 버그)` 로 옮긴다' "$sk" || bad "(i) 8단계 CLOSED 행에 표식 옮기기 구절이 없다"
   ts="$(dirname "$sk")/references/tool-sharing.md"
   [ -f "$ts" ] || bad "(i) tool-sharing.md 가 없다"
-  grep -qF 'SKILL.md 1단계' "$ts" && grep -qF '5항의 버그가 아니' "$ts" || bad "(i) tool-sharing.md 에 새 근거 'SKILL.md 1단계 5항의 버그가 아니' 가 없다"
+  joined < "$ts" | grep -qF '도구 이슈는 위 소절 5항의 버그가 아니므로' || bad "(i) tool-sharing.md 에 근거 '도구 이슈는 위 소절 5항의 버그가 아니므로' 가 없다"
+  grep -qF '"위 소절"은 `references/run-issues.md` 의 "실행 중에 낸 이슈를 넣는다"다.' "$ts" || bad "(i) tool-sharing.md 의 '위 소절' 이 run-issues.md 를 가리키지 않는다"
   grep -qF '범위 안이어야 하기 때문이다' "$ts" && bad "(i) tool-sharing.md 에 옛 근거 '범위 안이어야 하기 때문이다' 가 남아 있다"
   # (j) 수정이 새 결함을 들이면 한 칸 올리고 회귀 주의를 싣는다: 등급 절 계기와 판정, 1단계 5항, 7단계 걸림, 상태 블록, 8단계, 두 지시문
   local gr th line n

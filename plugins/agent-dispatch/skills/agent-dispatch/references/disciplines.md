@@ -85,7 +85,7 @@ id 와 그 이슈에서의 뜻을 적는다. 6단계에서 카드의 **언제**,
 | pstack 의 것 | 맡는 곳 |
 |---|---|
 | `principle-prove-it-works` | 7단계 검수와 PR HEAD 증거(3항 (a)/(b)/(c)). 구현자 자신의 검증은 구현 지시문의 Report 규칙(실행 결과, 판정 줄) |
-| `principle-build-the-lever`, `principle-encode-lessons-in-structure` | "확정적인 일은 스크립트로"와 1단계 "저장소 도구를 공용화한다", 정책을 지키는 시험(`pr-check.sh --draft`, 정적 검사) |
+| `principle-build-the-lever`, `principle-encode-lessons-in-structure` | "확정적인 일은 스크립트로"와 `references/run-issues.md` 의 "저장소 도구를 공용화한다", 정책을 지키는 시험(`pr-check.sh --draft`, 정적 검사) |
 | `principle-separate-before-serializing-shared-state` | 병렬은 계약서가 바꾸는 파일이 겹치지 않는 이슈만("실행 전반의 원칙") |
 | `principle-guard-the-context-window` | 서브에이전트 위임과 상태 블록 |
 | `principle-never-block-on-the-human` | 3단계의 "네가 정한다 / 사람에게 묻는다" 분류 |
