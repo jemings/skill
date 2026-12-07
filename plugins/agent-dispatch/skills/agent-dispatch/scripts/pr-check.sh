@@ -29,9 +29,9 @@
 #                       workflow, event) 의 run 은 가장 늦게 시작한 하나, status 는 context 마다 하나만 본다
 #   --ci-expect NAME    --ci 와 함께. 이름이 NAME 인 check 가 있어야 하고 모두 통과여야 한다. 없으면 WAIT(등록 전일
 #                       수 있다), 건너뜀이면 RERUN, 실패면 EVIDENCE FAIL. 여러 번 줄 수 있다
-#   --ci-red SHA:CHECK  CI 전용 시험의 빨강: SHA(PR HEAD 의 조상)에서 이름이 CHECK 인 check 하나가 실패여야 받는다.
-#                       통과면 EVIDENCE FAIL, 없거나 이름이 겹치거나 결과 없음, 건너뜀, 모름이면 RERUN, 도는 중이면 WAIT,
-#                       조상이 아니면 RERUN 이다. EVIDENCE 줄에 git diff --name-only SHA^ SHA 의 경로를 싣는다. 첫 ':' 에서
+#   --ci-red SHA:CHECK  CI 전용 시험의 빨강: SHA 에서 이름이 CHECK 인 check 하나가 실패여야 받는다. SHA 는 PR HEAD 나
+#                       원격의 대상 브랜치(origin/<base>, base 끝과 견줄 때)의 조상이어야 하고, 둘 다 아니면 RERUN 이다.
+#                       통과면 EVIDENCE FAIL, 없거나 이름이 겹치거나 결과 없음, 건너뜀, 모름이면 RERUN, 도는 중이면 WAIT 이다. EVIDENCE 줄에 git diff --name-only SHA^ SHA 의 경로를 싣는다. 첫 ':' 에서
 #                       가르므로 CHECK 에 ':' 가 들어도 된다. SHA 는 --carry 와 같은 꼴이다. 여러 번 줄 수 있다
 #   --ci-wait           --ci 나 --ci-red 와 함께. ci, ci-red 줄 가운데 WAIT 이 있으면 PR_CHECK_POLL 초 뒤 모두 다시 읽어
 #                       WAIT 이 없을 때 그 줄들을 낸다. 그 사이 PR HEAD 가 바뀌거나 읽지 못하면 그 줄들은 모두
@@ -356,7 +356,9 @@ ci_line() { # <라벨> <sha40> -- 그 커밋의 CI 판정 한 줄. 우선순위:
 ci_red_line() { # <라벨> <sha40> <check> -- 그 커밋에서 그 이름의 check 하나가 실패여야 받는다
   local label=$1 i n=0 at=0 paths
   [ -z "$ci_stop" ] || { echo "RERUN $label: $ci_stop"; return; }
-  git -C "$wt" merge-base --is-ancestor "$2" "$head" 2>/dev/null || { echo "RERUN $label: HEAD 의 조상이 아니다"; return; }
+  git -C "$wt" merge-base --is-ancestor "$2" "$head" 2>/dev/null \
+    || { [ -n "$remote_base" ] && git -C "$wt" merge-base --is-ancestor "$2" "$remote_base"; } \
+    || { echo "RERUN $label: HEAD 의 조상이 아니다(${remote_base:-원격 base} 의 조상도 아니다)"; return; }
   ci_read "$2" || { echo "RERUN $label: $CI_WHY"; return; }
   [ "$CI_MORE" = 0 ] || { echo "RERUN $label: check 가 100개를 넘는다"; return; }
   i=0
