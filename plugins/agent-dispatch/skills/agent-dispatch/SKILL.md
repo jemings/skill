@@ -299,6 +299,7 @@ Fix 나 따라잡기가 돌아오면 [`references/inspection.md`](references/ins
    ```
    인자는 [`references/landing.md`](references/landing.md) 의 "land.sh 인자" 대로 채운다.
 3. 마지막 줄로 가른다. `LANDED` 는 아래 표대로, `BLOCKED`/`NEEDS_HUMAN` 은 [`references/landing-results.md`](references/landing-results.md) 에서 그 줄에 맞는 행대로 한다.
+   권한 설정이 `land.sh` 를 막으면 `references/landing.md` 의 "land.sh 인자" 대로 한다.
 
 | 결과 | 처리 |
 |---|---|
@@ -319,6 +320,9 @@ Fix 나 따라잡기가 돌아오면 [`references/inspection.md`](references/ins
 
 **지켜보기**는 사람이 넣어야 하는 PR(`NEEDS_HUMAN`)과, 범위 안의 이슈를 막는 남의 PR 이 있을 때만 건다. 방법과 일마다의
 처리는 [`references/watching.md`](references/watching.md) 에 있다.
+
+진행 목록에 `사람 답(모아 둠)` 줄과 그 줄을 기다리는 줄만 남고 고를 frontier 도 지켜볼 PR 도 없으면
+[`references/judgment-delegation.md`](references/judgment-delegation.md) 대로 모아 둔 질문을 묻는다.
 
 **끝낸다**: 진행 목록이 비었고, 지켜볼 PR 이 없고, `frontier.sh` 에 고를 frontier 가 없으면 마지막 보고를 하고 멈춘다.
 마지막 보고에는 닫힌 이슈와 PR, 남은 이슈와 이유(사람이 풀어야 할 것 먼저), 지도 실행의 담당 밖 이슈, 함께 처리한 범위 밖 버그, `위임으로 정한 것`(줄마다 결정과 이슈 링크),

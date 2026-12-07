@@ -1078,7 +1078,7 @@ case_agent_prose_static() {
     case $w in *"$f"*) ;; *) bad "'서브에이전트의 알림' 항목에 waking.md 가리킴 '${f:0:40}...' 이 없다" ;; esac
   done
   w=$(tr '\n' ' ' < "$sk" | tr -s ' ')
-  for f in '흔적이 모두 15분' '판정할 흔적이 없다' '`date +%s`' '깨움 뒤 응답 없음' 'has not reported yet' 'report was delivered' '멈춘 자리에서 이어 하라' '두 번 이어졌다'; do
+  for f in '흔적이 모두 15분' '판정할 흔적이 없다' '`date +%s`' '깨움 뒤 응답 없음' 'has not reported yet' 'report was delivered' '멈춘 자리에서 이어 하라' '두 번 이어졌다' '`No task found`'; do
     case $w in *"$f"*) bad "SKILL.md 에 waking.md 로 옮긴 글 '$f' 가 다시 있다" ;; esac
   done
   [ -f "$wk" ] || bad "references/waking.md 가 없다"
@@ -1421,6 +1421,8 @@ case_dispatch_prose_static() { # 지시문, 규율 카드: 정책 문장, pstack
     grep -qF -- "$f" "$sk" && bad "(i) SKILL.md 에 run-issues.md 로 옮긴 글 '$f' 가 다시 있다"
   done
   ref_sec "$dir/references/run-issues.md" '저장소 도구를 공용화한다' | grep -qF '**손 절차**는 스크립트를 만들었거나' || bad "(i) run-issues.md '저장소 도구를 공용화한다' 절에 손 절차 정의가 없다"
+  awk 'NR > 1 && !/^#/ { exit } NR > 1' "$SCRIPTS/in-flight.sh" | grep -qF -- '--peers 는 같은 저장소에서 일하는 다른 세션을 찾는다(`references/run-issues.md` 의 "저장소 도구를 공용화한다").' \
+    || bad "(i) in-flight.sh 도움말의 --peers 줄이 run-issues.md 의 '저장소 도구를 공용화한다' 를 가리키지 않는다"
   for f in '범위 밖 버그' '범위 판정과 상관없이' '`bug` 라벨' '재현 있는 결함' '같은 저장소' '사람 몫이 아니고' 'in-flight.sh' '진행 목록 밖' 'FREE' '넷 다 참'; do
     case $ri in *"$f"*) ;; *) bad "(i) run-issues.md '실행 중에 낸 이슈를 넣는다' 절에 '$f' 가 없다" ;; esac
   done
@@ -1581,6 +1583,10 @@ case_merge_method_static() { # 병합 방식: 0단계 우선순위, 상태 블�
     case $sec in *"$f"*) ;; *) bad "(e) 8단계 2항에 '$f' 가 없다" ;; esac
   done
   case $(ref_sec "$lg" 'land.sh 인자' | joined) in *'`--method` 는 언제나 0단계 `병합` 값을 준다'*) ;; *) bad "(e) landing.md 'land.sh 인자' 절에 --method 규칙이 없다" ;; esac
+  case $(ref_sec "$lg" 'land.sh 인자' | joined) in *'권한 설정이 이 명령을 막으면 사람에게 허용 규칙(예: `Bash(bash *agent-dispatch/scripts/land.sh*)`)을 더해 달라고 하고 기다린다.'*) ;;
+    *) bad "(e) landing.md 'land.sh 인자' 절에 권한 문장이 없다" ;; esac
+  sec=$(awk '/^## 8\./ { f = 1 } f && /^3\. / { g = 1 } g && /^$/ { exit } g' "$sk" | joined)
+  case $sec in *'권한 설정이 `land.sh` 를 막으면 `references/landing.md` 의 "land.sh 인자" 대로 한다.'*) ;; *) bad "(e) 8단계 3항에 권한 거부의 landing.md 가리킴이 없다" ;; esac
   f=$(grep -E '^\| `BLOCKED \.\.\. 저장소가 <방식> 병합을 허용하지 않는다` \|' "$lr" || true)
   [ -n "$f" ] || bad "(e) 착륙 결과 표에 '저장소가 <방식> 병합을 허용하지 않는다' 행이 없다"
   case $f in *'0단계 `병합`'*'사람에게 묻'*) ;; *) bad "(e) 새 BLOCKED 행의 처리에 0단계 병합 방식 고치기나 사람에게 묻기가 없다: $f" ;; esac
@@ -1648,8 +1654,8 @@ case_judgment_static() { # 상한 문구 부재, 판단 문단의 규칙 문장,
   sec=$(ref_sec "$dir/references/inspection.md" '판단' | joined)
   [ -n "$sec" ] || bad "(b) inspection.md 에 판단 절이 없다"
   for f in '리뷰를 거듭해도 같은 지적이 남거나 새 지적이 이어지면, 남은 지적의 크기와 성격을 보고 다음 중 하나를 네가 고른다. 숫자 상한은 두지 않는다.' \
-    '- 재리뷰 한 번 더. - **기계 확인**: 남은 지적이 모두 판정 술어(이름 붙은 시험의 빨강->초록, `mutate.sh` 의 SURVIVED->KILLED, 고정 문자열 grep)로 가를 수 있고, 그 술어를 Fix 를 보내기 **전에** 정해 둘 수 있을 때. 이 처리는 `references/inspection.md` 의 닫힌 예외 (i)~(iii) 규칙보다 앞선다. Fix 뒤 그 술어와 1, 3, 4항으로 끝내고, Fix diff 가 지적의 경로에만 닿는지 `pr-check.sh --carry <리뷰한 SHA> --may-touch '\''<지적 경로>'\''` 로 본다.' \
-    '- **다음 PR 첫 할 일**: 같은 이슈에 다음 PR 이 있고 남은 지적이 완료 기준을 깨지 않을 때. 계약서의 그 PR 할 일 맨 앞에 재현, 기대, 출처 PR 과 SHA 를 적는다. 한 번 넘긴 지적은 다시 넘기지 않는다. - 한 칸 올림(등급 절, 올림을 아직 쓰지 않았을 때). - 사람에게 넘긴다(위 처리로 풀리지 않는다고 판단했을 때).' \
+    '- 재리뷰 한 번 더. - **기계 확인**: 남은 지적이 모두 판정 술어(이름 붙은 시험의 빨강->초록, `mutate.sh` 의 SURVIVED->KILLED, 고정 문자열 grep)로 가를 수 있고, 그 술어를 Fix 를 보내기 **전에** 정해 둘 수 있을 때. 이 처리는 위의 닫힌 예외 (i)~(iii) 규칙보다 앞선다. Fix 뒤 그 술어와 1, 3, 4항으로 끝내고, Fix diff 가 지적의 경로에만 닿는지 `pr-check.sh --carry <리뷰한 SHA> --may-touch '\''<지적 경로>'\''` 로 본다.' \
+    '- **다음 PR 첫 할 일**: 같은 이슈에 다음 PR 이 있고 남은 지적이 완료 기준을 깨지 않을 때. 계약서의 그 PR 할 일 맨 앞에 재현, 기대, 출처 PR 과 SHA 를 적는다. 한 번 넘긴 지적은 다시 넘기지 않는다. - 한 칸 올림(등급 절, `references/regression.md` 의 올림 한 번 규칙, 올림을 아직 쓰지 않았을 때). - 사람에게 넘긴다(위 처리로 풀리지 않는다고 판단했을 때).' \
     '고른 처리로 풀리지 않은 지적에는 같은 처리를 다시 고르지 않는다.' \
     '착륙한다면 착륙 기록에 `판단:` 한 줄(고른 처리, 남은 지적, 근거 재현)과 `리뷰하지 못한 범위` 를 남긴다.'; do
     case $sec in *"$f"*) ;; *) bad "(b) inspection.md 판단 절에 '${f:0:50}...' 문장이 없다" ;; esac
@@ -1737,9 +1743,17 @@ case_orch_delegation_static() {
   # 위임 중의 묻기는 references/judgment-delegation.md 로 옮겼다(#109): 4단계에는 가리킴만
   sec=$(awk '/^## 4\. / { f = 1; next } /^## / { f = 0 } f' "$sk" | joined)
   case $sec in *'`판단 위임` 이 `없음` 이 아니면 [`references/judgment-delegation.md`](references/judgment-delegation.md) 대로 한다.'*) ;; *) bad "(g) 4단계에 judgment-delegation.md 가리킴이 없다" ;; esac
-  for f in '묻지 않는다.' '사람 답(모아 둠), Q<k>' '진행 중인 일은'; do
-    case $sec in *"$f"*) bad "(g) 4단계에 judgment-delegation.md 로 옮긴 글 '$f' 가 다시 있다" ;; esac
+  sec=$(tr '\n' ' ' < "$sk" | tr -s ' ')
+  for f in '`판단 위임` 이 있으면 묻지 않는다.' '기록된 결정을 바꾸거나 기각된 안을 되살리는 것이라도' '0단계 위치 질문, 8단계 권한 요청, 병렬 허락은' \
+    '사람 답(모아 둠), Q<k>` 로 적고 기다린다' '진행 중인 일은 서브에이전트가 일하는' '모아 둔 질문을 한 라운드로 묻고'; do
+    case $sec in *"$f"*) bad "(g) SKILL.md 에 judgment-delegation.md 로 옮긴 글 '${f:0:40}' 가 다시 있다" ;; esac
   done
+  # 4: 머리에 4단계를 갈음한다는 새 문장을 두지 않는다(모아 둔 질문, 0단계 위치 질문 등은 여전히 4단계 꼴로 묻는다)
+  grep -qF '4단계 대신 이 문서대로 한다.' "$dir/references/judgment-delegation.md" && bad "(g) judgment-delegation.md 에 '4단계 대신 이 문서대로 한다.' 가 있다"
+  # 1: 9단계 끝낸다 바로 앞에 모아 둔 질문을 묻는 계기의 가리킴
+  sec=$(awk '/^## 9\./ { f = 1; next } /^## / { f = 0 } f' "$sk" | joined | tr -s ' ')
+  case $sec in *'진행 목록에 `사람 답(모아 둠)` 줄과 그 줄을 기다리는 줄만 남고 고를 frontier 도 지켜볼 PR 도 없으면 [`references/judgment-delegation.md`](references/judgment-delegation.md) 대로 모아 둔 질문을 묻는다. **끝낸다**:'*) ;;
+    *) bad "(g) 9단계 끝낸다 바로 앞에 모아 둔 질문의 judgment-delegation.md 가리킴이 없다" ;; esac
   sec=$(ref_sec "$dir/references/judgment-delegation.md" '묻지 않고 정한다' | joined)
   for f in '`판단 위임` 이 있으면 묻지 않는다.' \
     '3단계의 "사람에게 묻는다" 질문 가운데 사내망, 실기기, 환경, 정책, 권한(hook, CI, 배포, 계정)이 있어야 끝나는 것 말고는 기록된 결정을 바꾸거나 기각된 안을 되살리는 것이라도 네가 정한다.' \
@@ -1776,7 +1790,11 @@ case_orch_delegation_static() {
 SKILL_BODY_MAX=18500
 body_chars() { perl -CSD -0777 -ne 's/\A---\n.*?\n---\n//s; print length' "$1"; }
 case_body_size_static() {
-  local n
+  local n f
+  # references/*.md 안의 링크는 그 디렉터리 기준이다: 대상이 references/ 로 시작하면 references/references/ 로 풀린다(#109)
+  for f in "$SCRIPTS"/../references/*.md; do
+    grep -qE '\]\(references/' "$f" && bad "$(basename "$f") 에 references/ 로 시작하는 링크 대상이 있다"
+  done
   n=$(body_chars "$SCRIPTS/../SKILL.md")
   [ -n "$n" ] && [ "$n" -le "$SKILL_BODY_MAX" ] || bad "SKILL.md 본문이 $n 글자로 상한 $SKILL_BODY_MAX 를 넘는다(상세는 references 로 옮긴다)"
 }
