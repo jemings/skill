@@ -1925,6 +1925,58 @@ case_copy_prep_static() { # 0단계 사본 준비 항목, 두 지시문 머리�
   f=$(grep -F '| `temp-tree.sh` |' "$sk" || true); [ "$f" = "$row" ] || bad "도구 표의 temp-tree.sh 행이 기대한 글 하나가 아니다: $f"
   grep -qF ', 사본 <link/copy/venv 목록>, ' "$sk" || bad "상태 블록에 '사본 <link/copy/venv 목록>' 칸이 없다"
 }
+# pr-check 의 CI, 이력, 필수 trailer(#107): 새 문장은 문장 전체를 그 절 안에서만 본다. 7단계 3항, 4항, 7항의 상세는
+# references/inspection.md 로 옮겼다(본문 크기 상한): 그 자리에는 가리킴만 있고, 옮긴 절은 통째로 같아야 한다.
+case_pr_check_ci_static() {
+  local dir=$SCRIPTS/.. sk sp ins f got sec s7
+  sk=$dir/SKILL.md sp=$dir/references/setup.md ins=$dir/references/inspection.md
+  local row='| `pr-check.sh` | PR 모양: 열림, draft(`--draft`), 대상, HEAD 일치, 깨끗한 트리, 충돌, `Closes #N`, 금지, 필수 trailer, 금지 경로. 증거 판정: 판정 줄(`--verdict`), 이어 받기(`--carry`/`--may-touch`), CI(HEAD), 이력 -> EVIDENCE OK/FAIL, RERUN, WAIT | 7 |'
+  local ptr='[`references/inspection.md`](references/inspection.md)'
+  f=$(grep -F '| `pr-check.sh` |' "$sk" || true); [ "$f" = "$row" ] || bad "도구 표의 pr-check.sh 행이 기대한 글 하나가 아니다: $f"
+  s7=$(awk '/^## 7\. /{ f = 1; next } /^## /{ f = 0 } f' "$sk")
+  # 7단계 1항: 명령 예의 새 옵션. 주는 조건은 inspection.md '1항 옵션' 에만 있다
+  sec=$(printf '%s\n' "$s7" | awk '/^1\. \*\*모양\*\*/ { f = 1 } /^2\. / { f = 0 } f' | joined)
+  for f in "[--require-trailer '<ERE>']... [--verdict" "[--ci [--ci-expect <check>]... [--ci-wait]] [--no-rewrite <리뷰한 SHA>]"; do
+    case $sec in *"$f"*) ;; *) bad "7단계 1항 명령 예에 '$f' 가 없다" ;; esac
+  done
+  got=$(ref_sec "$ins" '1항 옵션' | joined)
+  for f in '0단계 `모양` 에 `CI 필수` 가 있으면 `--ci` 와 그 check 마다 `--ci-expect <check>` 를 주고, ci 줄이 `WAIT` 이면 같은 명령에 `--ci-wait` 를 붙여 `run_in_background` 로 돌린다.' \
+    '0단계 `병합` 이 squash 면 `--no-rewrite <리뷰한 SHA>`(첫 검수면 구현자가 처음 보고한 SHA)를 주고, `EVIDENCE FAIL history` 면 그 라운드는 "닫힌 예외와 재리뷰" 의 예외 (i)~(iii) 없이 재리뷰한다.'; do
+    case $got in *"$f"*) ;; *) bad "inspection.md '1항 옵션' 절에 '${f:0:60}...' 이 없다" ;; esac
+  done
+  for f in '`--ci-wait` 를 붙여' 'EVIDENCE FAIL history' '같은 자리에서 같은 메시지로' '규율 보고는' '기준을 어떻게 보는지'; do
+    grep -qF -- "$f" "$sk" && bad "SKILL.md 에 references 로 둔 글 '$f' 가 있다"
+  done
+  # 3항 끝 문단, 4항, 7항은 가리킴 한 줄뿐이다
+  exact_block '7단계 3항 끝 문단' "$(printf '%s\n' "$s7" | awk '/^3\. / { f = 1 } /^4\. / { f = 0 } f && p { print } f && /^   - \(b\) / { p = 1 }')" '' \
+    "   기존 시험이나 check 가 실패하면 $ptr 의 \"기존 시험, check 의 실패\" 대로 한다."
+  exact_block '7단계 4항' "$(printf '%s\n' "$s7" | awk '/^4\. / { f = 1 } /^5\. / { f = 0 } f')" \
+    "4. **계약 대조**: $ptr 의 \"계약 대조, 계약과 다른 점\" 대로 한다."
+  exact_block '7단계 7항' "$(printf '%s\n' "$s7" | awk '/^7\. / { f = 1 } /^$/ { f = 0 } f')" \
+    '7. **계약과 다른 점**: `references/inspection.md` 의 "계약 대조, 계약과 다른 점" 대로 한다.'
+  exact_block "inspection.md '기존 시험, check 의 실패' 절" "$(ref_sec "$ins" '기존 시험, check 의 실패')" '' \
+    'PR 이 건드리지 않은 기존 시험이 실패하면 `origin/<base>` 사본에서 같은' \
+    '시험을 돌려, 같은 자리에서 같은 메시지로 지면 이 PR 의 걸림이 아니다(1단계대로 이슈를 낸다). PR 이 더하거나 바꾼' \
+    '시험, 계약서가 정한 시험의 실패는 언제나 걸림이다.' \
+    '1항의 `EVIDENCE FAIL ci` 도 같다: `origin/<base>` 의 커밋에서도 같은 check 가 지면 이 PR 의 걸림이 아니고 1단계대로 이슈를 낸다.' ''
+  exact_block "inspection.md '계약 대조, 계약과 다른 점' 절" "$(ref_sec "$ins" '계약 대조, 계약과 다른 점')" '' \
+    '- 4항 **계약 대조**: 할 일이 다 들어갔는가, 범위 밖 변경이 없는가, 막힌 파일을 건드리지 않았는가, 바뀐 기존 단언마다 이유가' \
+    '  있는가. 구현자의 규율 보고가 계약서의 `규율:` 줄과 맞는가(보고한 바꾼 선택이 diff 의 그 자리에 있는가). 규율 보고는' \
+    '  리뷰어에게 주지 않는다(리뷰어는 계약서와 코드만 본다).' \
+    '- 7항 **계약과 다른 점**: 받아들인 것은 계약서에 반영한다. 범위 밖 회귀 때문에 완료 기준 하나를 채울 수 없으면 그 회귀를' \
+    '  이슈로 내고, 기준을 어떻게 보는지(예: "base 와 견주어 새 실패가 없으면 충족")를 이슈 댓글로 남긴다.' ''
+  # 깨끗하다의 CI 조건
+  sec=$(awk '/^\*\*깨끗하다\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
+  case $sec in *'가운데 하나, base 에서도 지는 것은 이슈로 냄) / `CI 필수` 가 있으면 1항의 `EVIDENCE OK ci`(base 에서도 지는 check 는 이슈로 냄) / '*) ;;
+    *) bad "깨끗하다 정의에 CI 필수 조건이 없다" ;; esac
+  # 0단계 모양 규칙(setup.md)과 상태 블록의 모양 칸
+  got=$(item_in "$sp" '^## 모양 규칙, 사본 준비' '^- [*][*]모양 규칙[*][*]:' | joined)
+  for f in '`--forbid-trailer`/`--forbid-path` 로 옮긴다. 규칙이 요구하는 커밋 trailer 는 `--require-trailer` 로 옮긴다.' \
+    '**CI 필수**: 대상이 0단계 base 인 PR 에 언제나 도는 check 의 이름 목록을 workflow 트리거와 job `if:` 를 읽어 정하고, 없으면 `없음` 이다(경로 필터로 안 도는 workflow, draft 에서 건너뛰는 job 은 넣지 않는다). 7단계 1항이 `--ci --ci-expect` 로 준다.'; do
+    case $got in *"$f"*) ;; *) bad "setup.md 모양 규칙 항목에 '${f:0:60}...' 이 없다" ;; esac
+  done
+  grep -qF ', 모양 <forbid, require 목록, 판정 무관 ERE, CI 필수 목록|없음>, ' "$sk" || bad "상태 블록 모양 칸에 require 목록과 CI 필수가 없다"
+}
 case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록, review-brief 변이 문단, SKILL.md 7단계 3(a), 5항, 5단계 시험 항목, sequence 카드
   local dir=$SCRIPTS/.. sk ib rb dc all rest f
   sk=$dir/SKILL.md ib=$dir/references/implement-brief.md rb=$dir/references/review-brief.md dc=$dir/references/disciplines.md
@@ -2050,7 +2102,7 @@ find_unguarded() {
 }
 case_static_empty_array() {
   local f line a ok
-  for f in "$WAIT" "$FLIGHT" "$SCRIPTS/land.sh"; do
+  for f in "$WAIT" "$FLIGHT" "$SCRIPTS/land.sh" "$SCRIPTS/pr-check.sh"; do
     while IFS= read -r line; do
       [ -n "$line" ] || continue
       ok=0
@@ -2435,6 +2487,7 @@ CASES=(
   '오케스트레이터 파일 자리, 판단 위임 정적 검사:case_orch_delegation_static'
   'SKILL.md 본문 크기 상한 정적 검사:case_body_size_static'
   '사본 준비, <사본 옵션> 정적 검사(venv):case_copy_prep_static'
+  'pr-check CI, 이력, 필수 trailer 정적 검사:case_pr_check_ci_static'
   '시험 범위 정적 검사(내부 고리 좁게, 최종 전체 한 번):case_test_scope_static'
   'in-flight 7 6 -> 0바이트 claim 이 판정을 막지 않는다:case_flight_empty_claim_file'
   'in-flight 7 6 -> 깨진 claim 이 판정을 막지 않는다:case_flight_broken_claim_file'
