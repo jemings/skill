@@ -13,7 +13,7 @@
 #
 # 판정(이슈마다 한 줄, 근거는 그 아래 들여 쓴 줄):
 #   BUSY   살아 있는 다른 세션의 작업 디렉터리(cwd)가 그 이슈의 worktree 이거나, 그 세션이 맡았다고 표시했거나, 열린 PR 이 있다
-#   MAYBE  다른 살아 있는 세션이 그 worktree 경로로 명령을 돌렸거나, 그 세션의 사람 지시에 #N 이 나온다 -- 그 세션에 물어 확인한다
+#   MAYBE  다른 살아 있는 세션이 그 worktree 경로로 명령을 돌렸거나, 이 저장소에서 일한 세션의 사람 지시에 #N 이 나오거나, 다른 저장소의 세션의 사람 지시에 이 저장소를 밝힌 참조(owner/repo#N, 이슈 URL)가 나온다 -- 그 세션에 물어 확인한다
 #   HELD   이슈 번호가 든 worktree, 브랜치가 남아 있는데 그 자리에서 일하는 세션은 없다 -- 남은 것을 들여다본다
 #   FREE   위 어느 것도 없다
 #
@@ -383,17 +383,30 @@ mentions_path() {
   } END { exit !f }' "$1"
 }
 
+# set -e 아래에서 파이프로 바로 받으면 git 의 실패(128)로 메시지 없이 끝난다 -- 먼저 받아 이유를 낸다
+wt=$(git worktree list --porcelain 2>/dev/null) || die "git 저장소 안에서 돌려라"
+printf '%s\n' "$wt" | awk '/^worktree /{print substr($0,10)}' > "$tmp/wt"
+[ -s "$tmp/wt" ] || die "git 저장소 안에서 돌려라"
+# 경로 파일 $1 에서 worktree 의 경로와 같거나 그 아래인 마지막 줄(없으면 exit 1)
+last_in_repo() {
+  awk 'NR == FNR { w[$0]; next } { for (p in w) if ($0 == p || index($0, p "/") == 1) m = $0 }
+       END { if (m == "") exit 1; print m }' "$tmp/wt" "$1"
+}
+# $1 파일(소문자로 견준다)에 $2 가 나오고 앞이 이름 글자가 아니며 뒤가 숫자가 아닌가
+has_ref() {
+  awk -v r="$(printf '%s' "$2" | tr 'A-Z' 'a-z')" '{
+    s = tolower($0); off = 0
+    while ((i = index(s, r)) > 0) {
+      pre = (off + i > 1) ? substr(s, i - 1, 1) : ""
+      post = substr(s, i + length(r), 1)
+      if (pre !~ /[a-z0-9._-]/ && post !~ /[0-9]/) { f = 1; exit }
+      s = substr(s, i + 1); off += i
+    }
+  } END { exit !f }' "$1"
+}
+
 # ---- --peers: 같은 저장소의 다른 세션 ----
 if [ "$mode" = peers ]; then
-  # set -e 아래에서 파이프로 바로 받으면 git 의 실패(128)로 메시지 없이 끝난다 -- 먼저 받아 이유를 낸다
-  wt=$(git worktree list --porcelain 2>/dev/null) || die "git 저장소 안에서 돌려라"
-  printf '%s\n' "$wt" | awk '/^worktree /{print substr($0,10)}' > "$tmp/wt"
-  [ -s "$tmp/wt" ] || die "git 저장소 안에서 돌려라"
-  # 경로 파일 $1 에서 worktree 의 경로와 같거나 그 아래인 마지막 줄(없으면 exit 1)
-  last_in_repo() {
-    awk 'NR == FNR { w[$0]; next } { for (p in w) if ($0 == p || index($0, p "/") == 1) m = $0 }
-         END { if (m == "") exit 1; print m }' "$tmp/wt" "$1"
-  }
   # 이 저장소의 claim: "pid<TAB>procStart<TAB>N" (다른 저장소 o/r_x 의 o_r_x_9.json 은 N 이 숫자가 아니라 빠진다)
   : > "$tmp/claims"
   for cf in "$CLAIMS/${key}"_*.json; do
@@ -423,8 +436,6 @@ fi
 verdict=FREE
 up() { case "$verdict:$1" in FREE:*|HELD:MAYBE|HELD:BUSY|MAYBE:BUSY) verdict=$1 ;; esac; }
 
-# set -e 아래에서 파이프로 바로 받으면 git 의 실패(128)로 메시지 없이 끝난다 -- 먼저 받아 이유를 낸다
-wt=$(git worktree list --porcelain 2>/dev/null) || die "git 저장소 안에서 돌려라"
 wt_lines=$(printf '%s\n' "$wt" | awk '/^worktree /{p=substr($0,10)} /^branch /{print p "\t" substr($0,19)} /^detached/{print p "\t-"}')
 
 for n in "$@"; do
@@ -490,8 +501,13 @@ for n in "$@"; do
 
   # 다른 세션의 사람 지시에 #N
   for i in "${!names[@]}"; do
-    if grep -q -E "#$n([^0-9]|\$)" "$tmp/$i.ask"; then
-      up MAYBE; ev+=("세션 ${names[$i]} 의 사람 지시에 #$n 이 나온다 -- 그 세션에 물어 확인")
+    if last_in_repo "$tmp/$i.cwd" >/dev/null; then
+      if grep -q -E "#$n([^0-9]|\$)" "$tmp/$i.ask"; then
+        up MAYBE; ev+=("세션 ${names[$i]} 의 사람 지시에 #$n 이 나온다(이 저장소에서 일한 세션) -- 그 세션에 물어 확인")
+      fi
+    elif has_ref "$tmp/$i.ask" "$repo#$n" || has_ref "$tmp/$i.ask" "github.com/$repo/issues/$n" \
+         || has_ref "$tmp/$i.ask" "github.com/$repo/pull/$n"; then
+      up MAYBE; ev+=("세션 ${names[$i]} 의 사람 지시에 $repo#$n 참조가 나온다(다른 저장소의 세션) -- 그 세션에 물어 확인")
     fi
   done
 
