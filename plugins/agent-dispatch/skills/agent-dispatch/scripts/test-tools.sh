@@ -22,6 +22,8 @@ git config --global advice.detachedHead false
 # opt-in: $ST/live_head(내용은 bare 원격 경로)가 있으면 headRefOid 를 그 원격의 head 브랜치에서 읽고, 병합은 base 를 그 HEAD 로
 # 앞당긴다(--squash 면 HEAD 의 트리로 base 하나만 부모인 병합 커밋을 만들어 base 를 그것으로 옮긴다). $ST/on_merge_<N> 은 병합 호출마다 한 줄 "<move|stay> [gh 오류]" 를 꺼내 move 면 base 에 빈 커밋을 올리고, 그 오류
 # (없으면 "Base branch was modified")로 exit 1. $ST/merge_hook 이 있으면 병합 호출의 맨 앞에서 sh 로 돌린다.
+# api graphql: -f oid=<sha> 의 $ST/rollup_<sha>.json(그 커밋 object 의 JSON, 없으면 exit 1)을 응답으로 감싸 --jq 를 진짜 jq 로 적용한다.
+# 응답 뒤 $ST/rollup_<sha>.next 가 있으면 그것이 다음 응답이 되고, $ST/graphql_hook 이 있으면 sh 로 돌린다. 질의는 $ST/graphql_query 에 남는다.
 cat > "$BIN/gh" <<'STUB'
 #!/usr/bin/env bash
 st=${ST:?}
@@ -72,6 +74,12 @@ case "$1 $2" in
       *" defaultBranchRef "*) echo main ;;
       *) [ ! -f "$st/fail_repo_view" ] || { echo "gh: could not read repository" >&2; exit 1; }; emit < "$st/repo.json" ;;
     esac ;;
+  "api graphql")
+    oid=''; for a in "$@"; do case $a in oid=*) oid=${a#oid=} ;; query=*) printf '%s\n' "${a#query=}" > "$st/graphql_query" ;; esac; done
+    f=$st/rollup_$oid.json; [ -f "$f" ] || { echo "gh stub: rollup 이 없는 oid: $oid" >&2; exit 1; }
+    printf '{"data":{"repository":{"object":%s}}}\n' "$(cat "$f")" | emit
+    [ ! -f "$st/rollup_$oid.next" ] || mv "$st/rollup_$oid.next" "$f"
+    [ ! -f "$st/graphql_hook" ] || sh "$st/graphql_hook" ;;
   "api user") echo me ;;
   *)
     case " $* " in
@@ -438,6 +446,192 @@ t_check_carry_two() { # --may-touch 는 바로 앞 --carry 에만 붙고, 같은
   run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --carry "$OLD" --carry "$OLD" --may-touch '^VERSION$'
   expect_rc 0; expect_last "SHAPE OK"
   expect_has "RERUN carry#1 ${OLD:0:12}: --may-touch 밖 경로 VERSION"; expect_has "EVIDENCE OK carry#2 ${OLD:0:12}: 1 file changed"
+}
+# CI 판정(--ci): $ST/rollup_<sha>.json 이 GitHub 이 그 커밋에 주는 object 다
+cr() { # cr <이름> <status> <conclusion|-> [startedAt] [workflow] -- CheckRun 노드
+  local c=null; [ "$3" = - ] || c="\"$3\""
+  printf '{"__typename":"CheckRun","name":"%s","status":"%s","conclusion":%s,"startedAt":"%s","checkSuite":{"workflowRun":{"event":"pull_request","workflow":{"name":"%s"}}}}' \
+    "$1" "$2" "$c" "${4:-2026-12-01T00:00:00Z}" "${5:-checks}"
+}
+sc() { printf '{"__typename":"StatusContext","context":"%s","state":"%s","createdAt":"2026-12-01T00:00:00Z"}' "$1" "$2"; } # sc <context> <state>
+rollup_json() { local IFS=,; printf '{"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}}' "$*"; }
+rollup() { local s=$1; shift; rollup_json "$@" > "$ST/rollup_$s.json"; } # rollup <sha> <노드>...
+ci_setup() { setup_repo; git -C "$T/wt" fetch -q origin; H12=${HEAD_SHA:0:12}; }
+ci_run() { run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --ci "$@"; }
+t_check_ci_off() { # --ci 가 없으면 CI 를 묻지 않고 ci 줄을 내지 않는다
+  ci_setup; rollup "$HEAD_SHA" "$(cr lint COMPLETED FAILURE)"
+  run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt"
+  expect_rc 0; expect_last "SHAPE OK"; expect_not " ci "; expect_not_called "api graphql"
+}
+t_check_ci_pass() { # 모두 통과면 EVIDENCE OK 에 통과, 건너뜀 개수를 싣는다. PR HEAD 40자로 묻는다
+  ci_setup; rollup "$HEAD_SHA" "$(cr lint COMPLETED SUCCESS)" "$(cr test COMPLETED SUCCESS)"
+  ci_run; expect_rc 0; expect_last "SHAPE OK"; expect_has "EVIDENCE OK ci $H12: 통과 2, 건너뜀 0"; expect_called "oid=$HEAD_SHA"
+}
+t_check_ci_skipped() { # SKIPPED, NEUTRAL 은 건너뜀이라 막지 않는다
+  ci_setup; rollup "$HEAD_SHA" "$(cr lint COMPLETED SUCCESS)" "$(cr deploy COMPLETED SKIPPED)" "$(cr info COMPLETED NEUTRAL)"
+  ci_run; expect_rc 0; expect_has "EVIDENCE OK ci $H12: 통과 1, 건너뜀 2"
+}
+t_check_ci_fail() { # 실패는 EVIDENCE FAIL 이고 SHAPE 와 exit 에 세지 않는다
+  ci_setup; rollup "$HEAD_SHA" "$(cr lint COMPLETED FAILURE)" "$(cr test COMPLETED SUCCESS)"
+  ci_run; expect_rc 0; expect_last "SHAPE OK"; expect_has "EVIDENCE FAIL ci $H12: 실패 lint(FAILURE)"; expect_not "test(SUCCESS)"
+  local s; for s in ERROR TIMED_OUT ACTION_REQUIRED STARTUP_FAILURE; do
+    rollup "$HEAD_SHA" "$(cr build COMPLETED "$s")"; ci_run; expect_has "EVIDENCE FAIL ci $H12: 실패 build($s)"
+  done
+}
+t_check_ci_running() { # 끝나지 않은 status 는 WAIT
+  ci_setup; local s
+  for s in QUEUED IN_PROGRESS PENDING WAITING REQUESTED; do
+    rollup "$HEAD_SHA" "$(cr lint COMPLETED SUCCESS)" "$(cr build "$s" -)"; ci_run; expect_rc 0; expect_has "WAIT ci $H12: 도는 중 build($s)"
+  done
+}
+t_check_ci_no_result() { # 취소와 STALE 은 쓸 결과가 없다
+  ci_setup; local s
+  for s in CANCELLED STALE; do
+    rollup "$HEAD_SHA" "$(cr build COMPLETED "$s")"; ci_run; expect_rc 0; expect_has "RERUN ci $H12: 결과 없음 build($s)"
+  done
+}
+t_check_ci_unknown() { # 모르는 값은 도는 중이 아니라 RERUN 이다(끝난 run 의 빈 conclusion, 모르는 status, 모르는 타입)
+  ci_setup
+  rollup "$HEAD_SHA" "$(cr build COMPLETED FUTURE_VALUE)"; ci_run; expect_has "RERUN ci $H12: 모르는 상태 build(FUTURE_VALUE)"
+  rollup "$HEAD_SHA" "$(cr build COMPLETED -)"; ci_run; expect_has "RERUN ci $H12: 모르는 상태 build(-)"
+  rollup "$HEAD_SHA" "$(cr build SLEEPING -)"; ci_run; expect_has "RERUN ci $H12: 모르는 상태 build(SLEEPING)"; expect_not WAIT
+  rollup "$HEAD_SHA" '{"__typename":"FutureCheck"}'; ci_run; expect_has "RERUN ci $H12: 모르는 상태 "
+}
+t_check_ci_rerun_dedup() { # 같은 (이름, workflow, event) 는 가장 늦게 시작한 run 하나만 본다. workflow 가 다르면 따로 센다
+  ci_setup
+  rollup "$HEAD_SHA" "$(cr test COMPLETED SUCCESS 2026-12-01T00:05:00Z)" "$(cr test COMPLETED FAILURE 2026-12-01T00:01:00Z)"
+  ci_run; expect_has "EVIDENCE OK ci $H12: 통과 1, 건너뜀 0"
+  rollup "$HEAD_SHA" "$(cr test COMPLETED FAILURE 2026-12-01T00:09:00Z)" "$(cr test COMPLETED SUCCESS 2026-12-01T00:05:00Z)"
+  ci_run; expect_has "EVIDENCE FAIL ci $H12: 실패 test(FAILURE)"
+  rollup "$HEAD_SHA" "$(cr test COMPLETED SUCCESS 2026-12-01T00:01:00Z a)" "$(cr test COMPLETED SUCCESS 2026-12-01T00:01:00Z b)"
+  ci_run; expect_has "EVIDENCE OK ci $H12: 통과 2, 건너뜀 0"
+}
+t_check_ci_status_context() { # commit status: EXPECTED, PENDING 은 WAIT, ERROR, FAILURE 는 실패
+  ci_setup
+  rollup "$HEAD_SHA" "$(sc ext/ci SUCCESS)" "$(sc ext/lint EXPECTED)"; ci_run; expect_has "WAIT ci $H12: 도는 중 ext/lint(EXPECTED)"
+  rollup "$HEAD_SHA" "$(sc ext/ci PENDING)"; ci_run; expect_has "WAIT ci $H12: 도는 중 ext/ci(PENDING)"
+  rollup "$HEAD_SHA" "$(sc ext/ci ERROR)" "$(cr lint COMPLETED SUCCESS)"; ci_run; expect_has "EVIDENCE FAIL ci $H12: 실패 ext/ci(ERROR)"
+  rollup "$HEAD_SHA" "$(sc ext/ci SUCCESS)"; ci_run; expect_has "EVIDENCE OK ci $H12: 통과 1, 건너뜀 0"
+}
+t_check_ci_empty() { # check 가 없는 커밋(rollup null)과 GitHub 에 없는 커밋(object null)은 이유가 다른 RERUN 이다
+  ci_setup
+  echo '{"statusCheckRollup":null}' > "$ST/rollup_$HEAD_SHA.json"; ci_run; expect_rc 0; expect_has "RERUN ci $H12: check 가 없다"
+  echo null > "$ST/rollup_$HEAD_SHA.json"; ci_run; expect_rc 0; expect_has "RERUN ci $H12: GitHub 에 이 커밋이 없다"; expect_not "check 가 없다"
+  rm "$ST/rollup_$HEAD_SHA.json"; ci_run; expect_rc 0; expect_last "SHAPE OK"; expect_has "RERUN ci $H12: CI 를 읽지 못했다"
+  printf '{"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true},"nodes":[%s]}}}' "$(cr lint COMPLETED SUCCESS)" > "$ST/rollup_$HEAD_SHA.json"
+  ci_run; expect_has "RERUN ci $H12: check 가 100개를 넘는다"
+}
+t_check_ci_priority() { # 실패 > 결과 없음, 모름 > 도는 중 > 통과
+  ci_setup
+  rollup "$HEAD_SHA" "$(cr a COMPLETED CANCELLED)" "$(cr b IN_PROGRESS -)" "$(cr c COMPLETED FAILURE)" "$(cr d COMPLETED SUCCESS)"
+  ci_run; expect_has "EVIDENCE FAIL ci $H12: 실패 c(FAILURE)"; expect_not RERUN; expect_not WAIT
+  rollup "$HEAD_SHA" "$(cr b IN_PROGRESS -)" "$(cr a COMPLETED CANCELLED)" "$(cr d COMPLETED SUCCESS)"
+  ci_run; expect_has "RERUN ci $H12: 결과 없음 a(CANCELLED)"; expect_not WAIT; expect_not "EVIDENCE"
+  rollup "$HEAD_SHA" "$(cr d COMPLETED SUCCESS)" "$(cr b IN_PROGRESS -)"
+  ci_run; expect_has "WAIT ci $H12: 도는 중 b(IN_PROGRESS)"; expect_not "EVIDENCE"
+}
+t_check_ci_expect() { # --ci-expect: 없으면 WAIT(등록 전), SKIPPED/NEUTRAL 이면 RERUN, 실패면 EVIDENCE FAIL, 통과여야 OK
+  ci_setup
+  rollup "$HEAD_SHA" "$(cr lint COMPLETED SUCCESS)"
+  ci_run --ci-expect lint --ci-expect 'ios build'; expect_rc 0; expect_has "WAIT ci $H12: 도는 중 ios build(등록 전)"
+  echo '{"statusCheckRollup":null}' > "$ST/rollup_$HEAD_SHA.json"
+  ci_run --ci-expect lint; expect_has "WAIT ci $H12: 도는 중 lint(등록 전)"; expect_not "check 가 없다"
+  local s; for s in SKIPPED NEUTRAL; do
+    rollup "$HEAD_SHA" "$(cr lint COMPLETED SUCCESS)" "$(cr 'ios build' COMPLETED "$s")"
+    ci_run --ci-expect 'ios build'; expect_has "RERUN ci $H12: 건너뛴 필수 check ios build($s)"
+  done
+  rollup "$HEAD_SHA" "$(cr 'ios build' COMPLETED SUCCESS 2026-12-01T00:01:00Z a)" "$(cr 'ios build' COMPLETED SKIPPED 2026-12-01T00:01:00Z b)"
+  ci_run --ci-expect 'ios build'; expect_has "RERUN ci $H12: 건너뛴 필수 check ios build(SKIPPED)"
+  rollup "$HEAD_SHA" "$(cr 'ios build' COMPLETED FAILURE)"
+  ci_run --ci-expect 'ios build'; expect_has "EVIDENCE FAIL ci $H12: 실패 ios build(FAILURE)"
+  rollup "$HEAD_SHA" "$(cr lint COMPLETED SUCCESS)" "$(cr 'ios build' COMPLETED SUCCESS)" "$(cr deploy COMPLETED SKIPPED)"
+  ci_run --ci-expect 'ios build' --ci-expect lint; expect_has "EVIDENCE OK ci $H12: 통과 2, 건너뜀 1"
+}
+t_check_ci_args() { # --ci-expect, --ci-wait 는 --ci 와 함께만 준다
+  ci_setup
+  run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --ci-expect lint; expect_rc 2; expect_err "--ci-expect"; expect_not "SHAPE"
+  run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --ci-wait; expect_rc 2; expect_err "--ci-wait"; expect_not "SHAPE"
+  run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --ci --ci-expect "a"$'\n'"b"; expect_rc 2; expect_err "--ci-expect"
+}
+t_check_ci_wait() { # --ci-wait: WAIT 이면 PR_CHECK_POLL 뒤 다시 묻고, 끝난 판정 한 줄만 낸다
+  ci_setup
+  rollup "$HEAD_SHA" "$(cr lint IN_PROGRESS -)"; rollup_json "$(cr lint COMPLETED SUCCESS)" > "$ST/rollup_$HEAD_SHA.next"
+  ci_run --ci-wait; expect_rc 0; expect_last "SHAPE OK"; expect_has "EVIDENCE OK ci $H12: 통과 1, 건너뜀 0"; expect_not "WAIT"
+  [ "$(grep -c 'api graphql' "$ST/calls")" = 2 ] || bad "CI 를 두 번 물어야 한다: $(grep -c 'api graphql' "$ST/calls")"
+  rollup "$HEAD_SHA" "$(cr lint COMPLETED SUCCESS)"; : > "$ST/calls"
+  ci_run --ci-wait; expect_has "EVIDENCE OK ci $H12"; [ "$(grep -c 'api graphql' "$ST/calls")" = 1 ] || bad "끝난 CI 를 다시 물었다"
+}
+t_check_ci_wait_head_moved() { # --ci-wait 중 PR HEAD 가 바뀌면 RERUN 으로 끝난다
+  ci_setup; rollup "$HEAD_SHA" "$(cr lint IN_PROGRESS -)"; cp "$ST/rollup_$HEAD_SHA.json" "$ST/rollup_$HEAD_SHA.next"
+  printf 'f=%s/pr_7.json; jq %s "$f" > "$f.t" && mv "$f.t" "$f"\n' "$ST" "'.headRefOid=\"$(printf %040d 1)\"'" > "$ST/graphql_hook"
+  ci_run --ci-wait; expect_rc 0; expect_has "RERUN ci $H12: HEAD 가 바뀌었다"; expect_not "WAIT"
+}
+t_check_ci_query() { # 질의가 --jq 가 읽는 필드를 받고, SHA 에 고정되며, --repo 의 HOST 를 --hostname 으로 넘긴다
+  ci_setup; rollup "$HEAD_SHA" "$(cr lint COMPLETED SUCCESS)"
+  run pr-check.sh --repo ghe.example/o/r --pr 7 --worktree "$T/wt" --ci
+  expect_has "EVIDENCE OK ci $H12"; expect_called "api graphql --hostname ghe.example"; expect_called "owner=o"; expect_called "name=r"
+  local f q; q=$(tr -d ' \n' < "$ST/graphql_query")
+  for f in 'object(oid:$oid)' 'statusCheckRollup' 'contexts(first:100)' 'pageInfo{hasNextPage}' '__typename' '...onCheckRun{' 'name' \
+    'status' 'conclusion' 'startedAt' 'checkSuite{workflowRun{' 'event' 'workflow{name}' '...onStatusContext{' 'context' 'state' 'createdAt'; do
+    case $q in *"$f"*) ;; *) bad "질의에 '$f' 가 없다: $q" ;; esac
+  done
+}
+
+# 이력 다시 쓰기(--no-rewrite): 리뷰한 SHA 가 PR HEAD 의 조상이어야 한다. SHAPE 와 exit 에 세지 않는다
+t_check_history_kept() { # 리뷰한 SHA 위에 커밋을 더하거나 merge 해도 조상이다
+  setup_repo; git -C "$T/wt" fetch -q origin; carry_commit "fix: more" src.sh
+  run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --no-rewrite "${OLD:0:9}"
+  expect_rc 0; expect_last "SHAPE OK"; expect_has "EVIDENCE OK history ${OLD:0:12}"; expect_not "EVIDENCE FAIL"
+  pr 7 headRefOid="$(printf %040d 1)"; run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --no-rewrite "$OLD"
+  expect_has "RERUN history ${OLD:0:12}: PR HEAD 0000000000"; expect_not "EVIDENCE"
+}
+t_check_history_rewritten() { # amend, rebase 로 리뷰한 SHA 가 HEAD 의 조상에서 빠지면 EVIDENCE FAIL 이다
+  setup_repo; git -C "$T/wt" fetch -q origin; OLD=$HEAD_SHA
+  git -C "$T/wt" commit -q --amend -m "feat: b 다시"; carry_head
+  run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --no-rewrite "$OLD"
+  expect_rc 0; expect_last "SHAPE OK"; expect_has "EVIDENCE FAIL history ${OLD:0:12}: HEAD 의 조상이 아니다"; expect_not "EVIDENCE OK"
+}
+t_check_history_args() { # --no-rewrite 는 --carry 와 같이 7~40자 소문자 16진수 커밋만 받는다
+  setup_repo; local a
+  for a in HEAD "${HEAD_SHA:0:6}" "$(printf %s "${HEAD_SHA:0:9}" | tr a-f A-F)" deadbeef; do
+    run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --no-rewrite "$a"
+    expect_rc 2; expect_err "--no-rewrite"; expect_not "SHAPE"
+  done
+}
+
+# 필수 trailer(--require-trailer): base 이후 merge 가 아닌 커밋마다 메시지의 어느 줄이든 ERE 에 맞아야 한다
+trailer_setup() { # 첫 커밋에 trailer 를 달고, trailer 가 본문 가운데 줄에 있는 커밋을 하나 더한다
+  setup_repo; git -C "$T/wt" fetch -q origin
+  git -C "$T/wt" commit -q --amend -m "feat: b" -m "Closes #5" -m "Co-Authored-By: x <x@x>"
+  echo c > "$T/wt/c"; git -C "$T/wt" add c; git -C "$T/wt" commit -qm "fix: c" -m "Co-Authored-By: x <x@x>" -m "뒤 문단"; carry_head
+}
+t_check_trailer_ok() {
+  trailer_setup
+  run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --require-trailer '^Co-Authored-By: '
+  expect_rc 0; expect_last "SHAPE OK"; expect_has "OK 커밋마다 /^Co-Authored-By: / 있음"; expect_not "FAIL"
+}
+t_check_trailer_missing() { # 빠진 커밋마다 SHAPE 에 세는 FAIL 이고, 그 커밋의 12자 SHA 와 제목을 적는다
+  trailer_setup; echo d > "$T/wt/d"; git -C "$T/wt" add d; git -C "$T/wt" commit -qm "fix: d 빠짐"; carry_head
+  run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --require-trailer '^Co-Authored-By: ' --require-trailer '^Signed-off-by: '
+  expect_rc 1; expect_last "SHAPE FAIL"
+  expect_has "FAIL require-trailer: ${HEAD_SHA:0:12} fix: d 빠짐 (/^Co-Authored-By: / 없음)"
+  expect_has "FAIL require-trailer: ${HEAD_SHA:0:12} fix: d 빠짐 (/^Signed-off-by: / 없음)"
+  expect_has "fix: c (/^Signed-off-by: / 없음)"; expect_not "fix: c (/^Co-Authored-By: / 없음)"
+}
+t_check_trailer_merge() { # 따라잡기 merge 커밋에는 trailer 가 없어도 된다
+  trailer_setup
+  ( cd "$T/repo" && echo s > s && git add s && git commit -qm "형제 PR" && git push -q origin main ) >/dev/null 2>&1
+  git -C "$T/wt" fetch -q origin; git -C "$T/wt" merge -q --no-edit origin/main >/dev/null 2>&1; carry_head
+  [ "$(git -C "$T/wt" rev-list --count --merges HEAD^..HEAD)" = 1 ] || bad "merge 커밋을 만들지 못했다"
+  run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --require-trailer '^Co-Authored-By: '
+  expect_rc 0; expect_last "SHAPE OK"; expect_has "OK 커밋마다 /^Co-Authored-By: / 있음"
+}
+t_check_trailer_args() { # 틀린 ERE, 줄바꿈이 든 값, 빈 줄에도 맞는 ERE(모든 커밋이 통과한다)는 인자 오류다
+  setup_repo; local e
+  for e in '[' '.*' '^$|x' '^X$'$'\n''^Y$' '^X$'$'\r'; do
+    run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --require-trailer "$e"
+    expect_rc 2; expect_err "--require-trailer"; expect_not "SHAPE"
+  done
 }
 
 # ---- temp-tree.sh
@@ -1124,7 +1318,10 @@ land_loop_squash_no_verify land_loop_squash_signatures land_loop_squash_merge_fa
 check_ok check_fails check_forbid_rename check_closes_body check_unknown check_args check_draft_ok check_draft_ready check_draft_unreadable
 check_verdict_ok check_verdict_short_sha check_verdict_old_sha check_verdict_no_placeholder check_verdict_newline check_verdict_labels
 check_carry_same_tree check_carry_allowed check_carry_outside check_carry_rebased check_carry_bad_sha
-check_carry_ref check_carry_wide_ere check_carry_bad_ere check_carry_rename check_carry_nonascii check_carry_two tree_roundtrip tree_refuses
+check_carry_ref check_carry_wide_ere check_carry_bad_ere check_carry_rename check_carry_nonascii check_carry_two
+check_ci_off check_ci_pass check_ci_skipped check_ci_fail check_ci_running check_ci_no_result check_ci_unknown check_ci_rerun_dedup check_ci_status_context
+check_ci_empty check_ci_priority check_ci_expect check_ci_args check_ci_wait check_ci_wait_head_moved check_ci_query
+check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
