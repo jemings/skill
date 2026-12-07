@@ -1961,9 +1961,9 @@ case_pr_check_ci_static() {
     'PR 이 건드리지 않은 기존 시험이 실패하면 `origin/<base>` 사본에서 같은' \
     '시험을 돌려, 같은 자리에서 같은 메시지로 지면 이 PR 의 걸림이 아니다(1단계대로 이슈를 낸다). PR 이 더하거나 바꾼' \
     '시험, 계약서가 정한 시험의 실패는 언제나 걸림이다.' \
-    '1항의 `EVIDENCE FAIL ci` 도 같다: 진 check 마다 1항에 `--ci-red <git merge-base HEAD origin/<base> 의 SHA>:<check>` 를 더해,' \
-    '`EVIDENCE OK ci-red#<k>` 면(base 에서도 진다) 이 PR 의 걸림이 아니고 1단계대로 이슈를 낸다. `WAIT` 이면 `--ci-wait` 를 붙여' \
-    '끝난 줄로 가르고, 그 밖이면 걸림이다.' ''
+    '1항의 `EVIDENCE FAIL ci` 도 같다: 진 check 마다 1항에 `--ci-red <git rev-parse origin/<base> 의 SHA>:<check>` 를 더해' \
+    '`EVIDENCE OK ci-red#<k>` 면(base 끝에서도 진다) 이 PR 의 걸림이 아니고 1단계대로 이슈를 낸다. `EVIDENCE FAIL` 이면 걸림이다.' \
+    '`WAIT` 이면 `--ci-wait` 를 붙이고, `RERUN` 이면 "1항 옵션" 의 같은 이유 처리대로 한 뒤 다시 가른다.' ''
   exact_block "inspection.md '계약 대조, 계약과 다른 점' 절" "$(ref_sec "$ins" '계약 대조, 계약과 다른 점')" '' \
     '- 4항 **계약 대조**: 할 일이 다 들어갔는가, 범위 밖 변경이 없는가, 막힌 파일을 건드리지 않았는가, 바뀐 기존 단언마다 이유가' \
     '  있는가. 구현자의 규율 보고가 계약서의 `규율:` 줄과 맞는가(보고한 바꾼 선택이 diff 의 그 자리에 있는가). 규율 보고는' \
@@ -2015,9 +2015,10 @@ case_ci_proof_static() {
   exact_block "inspection.md 'CI 전용 시험의 증명' 절" "$(ref_sec "$ins" 'CI 전용 시험의 증명')" '' \
     'SKILL.md 7단계 5항에서 이어진다. 로컬에서 못 도는 CI 전용 시험의 "수정 전 빨강" 은 증명 커밋 T(시험만 넣음)로, 변이는' \
     'M(그 시험이 지키는 결정을 깨는 커밋)과 R(M 을 되돌린 커밋)로 받는다. 구현자가 PR 브랜치에 하나씩 push 하고 리포트에 T, M,' \
-    'R 의 40자 SHA 와 check 이름을 적는다. 1항에 `--ci-red <T>:<check>`, `--revert-pair <M>:<R>`, `--ci-red <M>:<check>` 를 더해' \
-    '셋 다 `EVIDENCE OK` 면 받는다. `--ci-red` 는 빨강의 이유를 보지 않으니 T 가 시험만 넣었는지는 `바뀐 경로` 와 T 의 내용을' \
-    '네가 읽고 판정한다.' \
+    'R 의 40자 SHA 와 check 이름을 적는다. 1항에 `--ci-red <T>:<check>`, `--revert-pair <M>:<R>`, `--ci-red <M>:<check>`,' \
+    '`--ci-red <R>:<check>` 를 더해 앞의 셋이 `EVIDENCE OK` 이고 `--ci-red <R>:<check>` 가 `EVIDENCE FAIL`(R 에서 통과하고' \
+    'tree(R) == tree(M^) 이니 M^ 이 초록이다)이면 받는다. `--ci-red` 는 빨강의 이유를 보지 않으니 T 가 시험만 넣었는지는' \
+    '`바뀐 경로` 와 T 의 내용을 네가 읽고 판정한다.' \
     '- 0단계 `병합` 이 커밋 보존이면 증거를 받은 뒤 Fix 로 M, R 을 빼고 T 를 고친 커밋에 접게 한다. 최종 tree 가 같으니 "닫힌' \
     '  예외와 재리뷰" 의 예외 (i) 에 든다. 증거는 착륙 기록의 `EVIDENCE` 줄로 남기고 뒤 라운드에서 같은 옵션을 다시 주지 않는다.' \
     '- 0단계 `병합` 이 squash 면 M, R 을 그대로 둔다. 그 메시지가 squash 커밋 본문에 남으므로 증명 커밋 메시지 첫 줄은' \
