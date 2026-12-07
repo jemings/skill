@@ -60,46 +60,13 @@ description: >-
     bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --agent <id> --path <그 agent 가 쓰는 곳>... --wait
     ```
     알림을 받으면 감시와 함께 같은 명령을 `--wait` 없이 한 번 돌려 그 판정 줄을 보고의 근거로 쓴다(알림만 보고
-    "기다리는 중"이라고 쓰지 않는다. `STALLED` 면 곧바로 아래 "깨운다"로 간다).
-    감시는 흔적이 모두 15분(`--idle-min`) 넘게 그대로면 `STALLED`, 그 id 의 기록이 없거나 판정할 흔적이 없으면(모두
-    지금보다 300초 넘게 미래) `UNKNOWN` 을 내고 끝난다. 그래서 하네스가 너를 깨운다. `UNKNOWN` 이면 근거 줄의 이유를
-    본다. `기록이 없다` 면 id 를 확인해 고쳐 다시 건다. `판정할 흔적이 없다` 면 감시를 다시 걸지 않고 진행 목록에
-    `감시 없음(판정할 흔적 없음)` 으로 적는다(다시 걸면 곧바로 `UNKNOWN` 으로 끝나 되풀이된다). 그 agent 는 알림으로
-    기다리고, 다음 알림과 보고 때마다 `--wait` 없이 한 번 판정해 판정이 나오면 그때 다시 건다. `STALLED` 면 아래
-    "깨운다"의 차례대로 다시 건다.
+    "기다리는 중"이라고 쓰지 않는다. `STALLED` 면 곧바로 `references/waking.md` 의 "깨운다"로 간다).
+    감시가 `STALLED` 나 `UNKNOWN` 으로 끝나면 [`references/waking.md`](references/waking.md) 대로 한다.
     서브에이전트의 리포트가 오면 그 agent 의 감시 task 를 `TaskStop` 하고 `감시 없음` 으로 적는다. 멈춘 task 의 알림은 무시한다. 감시는
     지켜보기(`wait-prs.sh`, 9단계)와 따로 센다.
-  - **리포트 뒤의 알림**: 알림 본문으로 가른다. 본문이 `has not reported yet` 이면 위 감시와 판정 규칙을 따른다.
-    리포트를 받은 뒤 그 agent 의 본문이 `report was delivered` 이고 `still running` 이면, 판정 없이
-    **그 agent id 로 `TaskStop`** 을 리포트마다 한 번 한다(감시 task 의 `TaskStop` 과 다르다).
-    `No task found` 는 이미 끝난 것이니 무시한다. 그 리포트 뒤에도 오는 알림은 정보로만 읽는다.
-    이어 하기(Fix 등)는 `SendMessage` 가 agent 를 다시 깨우고, 깨어난 agent 의 다음 리포트에서 이 규칙이 새로 시작된다.
-    근거: 하네스 알림 본문은 리포트 전이면 `This agent has not reported yet: it is waiting on its own background work`,
-    리포트 뒤면 `This agent's report was delivered to you as a message from "<id>"` 에 `stopped with background work of
-    its own still running` 이 붙는다.
-  - **깨운다**: 감시가 `STALLED` 로 끝나면 이 차례로 한다.
-    1. `SendMessage` 를 보내기 **직전에** `date +%s` 로 깨움 시각을 재어 진행 목록 그 줄에 `깨움 <epoch>` 으로 적는다.
-       보낸 뒤에 재면 그사이에 온 응답을 놓친다.
-    2. `SendMessage` 로 깨운다. 메시지에 근거(기다리는 task 명령, 판정 줄의 가장 늦은 흔적)를 싣고 셋을 시킨다:
-       조건이 참이 될 수 없는 기다림은 `TaskStop` 한다, 끝난 결과는 다시 돌리지 않는다, 아직 돌고 있으면 무엇을
-       기다리고 언제 끝날지 한 줄로 쓴다.
-    3. 감시를 `--after <깨움 epoch>` 로 다시 건다. 정체 나이를 그 시각부터 세므로 이미 낡은 흔적으로 곧바로 끝나지
-       않고, 근거 줄에 깨움 뒤의 응답이 나온다.
-       ```sh
-       bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --agent <id> --path <그 agent 가 쓰는 곳>... --after <깨움 epoch> --wait
-       ```
-    4. 그 감시가 다시 `STALLED` 로 끝나면 근거 줄의 깨움 뒤 응답을 본다. 하네스는 깨우는 메시지도 그 agent 의 기록에
-       남기므로 기록이 바뀐 것은 반응이 아니다.
-       - `깨움 뒤 응답 없음` 이면(깨워도 반응 없이 정체가 두 번 이어졌다) 옛 agent 를 `TaskStop` 한다(같은 worktree
-         에서 둘이 일하면 안 된다). 그다음 6단계의 "원래 서브에이전트가 없다"로 보고 **같은 등급**으로 이어 하기 줄을
-         채워 새로 띄우고, 그 줄의 agent id 를 바꾸고 `감시 없음` 으로 적는다. 정체는 등급 절의 올림 계기가 아니다.
-         사람에게도 넘기지 않는다(실패 복구는 에이전트 몫).
-       - `깨움 뒤 응답 <시각>` 이면 반응한 것이니 1부터 다시 깨운다(상한 없음, `깨움` 을 새 시각으로 고친다).
-       - `깨움 뒤 응답 판정 불가(...)` 이면 반응했는지 모르는 것이니 `TaskStop` 하지 않고 1부터 다시 깨운다(모름을
-         옛 agent 를 멈출 근거로 쓰지 않는다).
-  - **사용 한도, API 오류**: 판정의 근거 줄에 `API 오류` 가 있거나 사용 한도나 API 오류로 멈추면 새로 띄우지 말고,
-    풀린 뒤 `SendMessage` 로 "멈춘 자리에서 이어 하라, 끝난 백그라운드 실행의 결과는 다시 돌리지 말라, 지시문의 Output 줄대로 출력은 로그 파일로 받고 필요한 줄만 읽어라, 확인한 것만으로 먼저 보고해도 된다(못 본 것은 미확인으로 적는다)"
-    고 보낸다. 너도 시험, diff, 서브에이전트 로그는 파일로 받아 판정 줄과 요약만 읽는다(7단계 3항 (a) 와 같다).
+  - **리포트 뒤의 알림**: 리포트를 받은 agent 의 알림이 오면 [`references/waking.md`](references/waking.md) 의 "리포트 뒤의 알림" 대로 한다.
+  - **사용 한도, API 오류**: 판정의 근거 줄에 `API 오류` 가 있거나 사용 한도나 API 오류로 멈추면 [`references/waking.md`](references/waking.md) 의 "사용 한도, API 오류"
+    대로 한다. 너도 시험, diff, 서브에이전트 로그는 파일로 받아 판정 줄과 요약만 읽는다(7단계 3항 (a) 와 같다).
     네 파일(지시문, 판정 로그, 네가 돌린 시험 로그, 착륙 기록, `temp-tree.sh` 사본)은 `<세션 scratchpad>/orch/` 에 두고, 어느 agent 의
     worktree 나 scratch 에도 두지 않는다(감시가 네 파일을 그 agent 의 흔적으로 센다).
   - 사람이 쉬게 하라면 서브에이전트와 그 감시를 `TaskStop` 한다. 커밋은 worktree 에 남으니 나중에 `SendMessage` 로
@@ -485,7 +452,7 @@ BUSY 와 세션 이름, `사람 병합 대기 PR #N`), 범위 밖 이유 가운�
 
 서브에이전트가 **일하는 중**이라고 쓰려면 그 직전에 `in-flight.sh --agent <id>` 를 그 agent 의 감시와 같은 `--path` 로
 `--wait` 없이 한 번 돌려 그 판정 줄(`WORKING ...`)을 근거로 싣는다. 커밋, 로그 mtime, PR, 살아 있는 프로세스만으로
-일한다고 쓰지 않는다. `STALLED` 면 보고 전에 깨운다("서브에이전트의 알림과 감시").
+일한다고 쓰지 않는다. `STALLED` 면 보고 전에 `references/waking.md` 의 "깨운다" 대로 깨운다.
 
 **지켜보기**는 사람이 넣어야 하는 PR(`NEEDS_HUMAN`)과, 범위 안의 이슈를 막는 남의 PR 이 있을 때만 건다. 방법과 일마다의
 처리는 [`references/watching.md`](references/watching.md) 에 있다.

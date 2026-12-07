@@ -1059,28 +1059,47 @@ case_agent_wake_reply_unreadable() { # timestamp 는 줄마다 해석해 못 읽
   fi
 }
 # 정체 감시와 기다림 규칙(#65): SKILL.md 의 감시, 깨우기, scratch, 상태 블록, 세 지시문의 기다림 규칙, watching.md, -h
+ref_sec() { awk -v h="## $2" '$0 == h { f = 1; next } /^## / { f = 0 } f' "$1"; }  # <references 파일> <절 제목> -- 그 절 본문
 case_agent_prose_static() {
-  local dir=$SCRIPTS/.. sk ib f sec w
-  sk=$dir/SKILL.md ib=$dir/references/implement-brief.md
+  local dir=$SCRIPTS/.. sk ib wk f sec w
+  sk=$dir/SKILL.md ib=$dir/references/implement-brief.md wk=$dir/references/waking.md
   sec=$(awk '/^- \*\*서브에이전트의 알림/ { f = 1; print; next } f && /^- \*\*/ { f = 0 } f' "$sk")
   [ -n "$sec" ] || bad "SKILL.md 에 '서브에이전트의 알림' 항목이 없다"
-  for f in 'in-flight.sh" --agent' '--wait' '`run_in_background`' '감시 <task id>' 'agent 마다 하나' '`TaskStop`' '다시 건다' \
-           '`STALLED`' '`SendMessage` 로 깨운다' '--after <깨움 epoch>' '옛 agent 를 `TaskStop`' '`--after` 없이' '참이 될 수 없는' '다시 돌리지 않는다' '두 번 이어졌다' '같은 등급' '올림 계기가 아니다' \
-           '살아 있는 프로세스' '사용 한도'; do
+  for f in 'in-flight.sh" --agent' '--wait' '`run_in_background`' '감시 <task id>' 'agent 마다 하나' '`TaskStop`' \
+           '`STALLED`' '`--after` 없이' '참이 될 수 없는' '살아 있는 프로세스' '사용 한도'; do
     case $sec in *"$f"*) ;; *) bad "'서브에이전트의 알림' 항목에 '$f' 가 없다" ;; esac
   done
+  # 감시가 끝난 뒤의 처리는 references/waking.md 로 옮겼다(#109): 가리킴 문장은 본문의 그 항목에, 옮긴 글은 본문에 다시 없다
+  w=$(printf '%s\n' "$sec" | joined)
+  for f in '감시가 `STALLED` 나 `UNKNOWN` 으로 끝나면 [`references/waking.md`](references/waking.md) 대로 한다.' \
+    '"기다리는 중"이라고 쓰지 않는다. `STALLED` 면 곧바로 `references/waking.md` 의 "깨운다"로 간다).' \
+    '- **리포트 뒤의 알림**: 리포트를 받은 agent 의 알림이 오면 [`references/waking.md`](references/waking.md) 의 "리포트 뒤의 알림" 대로 한다.' \
+    '- **사용 한도, API 오류**: 판정의 근거 줄에 `API 오류` 가 있거나 사용 한도나 API 오류로 멈추면 [`references/waking.md`](references/waking.md) 의 "사용 한도, API 오류" 대로 한다.'; do
+    case $w in *"$f"*) ;; *) bad "'서브에이전트의 알림' 항목에 waking.md 가리킴 '${f:0:40}...' 이 없다" ;; esac
+  done
+  w=$(tr '\n' ' ' < "$sk" | tr -s ' ')
+  for f in '흔적이 모두 15분' '판정할 흔적이 없다' '`date +%s`' '깨움 뒤 응답 없음' 'has not reported yet' 'report was delivered' '멈춘 자리에서 이어 하라' '두 번 이어졌다'; do
+    case $w in *"$f"*) bad "SKILL.md 에 waking.md 로 옮긴 글 '$f' 가 다시 있다" ;; esac
+  done
+  [ -f "$wk" ] || bad "references/waking.md 가 없다"
+  sec=$(ref_sec "$wk" '깨운다')
+  for f in '`SendMessage` 로 깨운다' '--after <깨움 epoch>' '옛 agent 를 `TaskStop`' '다시 돌리지 않는다' '두 번 이어졌다' '같은 등급' '올림 계기가 아니다'; do
+    case $sec in *"$f"*) ;; *) bad "waking.md '깨운다' 절에 '$f' 가 없다" ;; esac
+  done
+  case $(ref_sec "$wk" '감시가 끝났다') in *'"깨운다"의 차례대로 다시 건다'*) ;; *) bad "waking.md '감시가 끝났다' 절에 '다시 건다' 가 없다" ;; esac
   case $sec in *'기다린다"는 정상이다'*) bad "'서브에이전트의 알림' 항목에 백그라운드 대기가 정상이라는 문장이 남았다" ;; esac
   w=$(awk '/^  - \*\*감시를 건다\*\*/ { f = 1; print; next } f && /^  - \*\*/ { exit } f' "$sk" | awk '/^ *```/ { c = !c; next } !c' | tr '\n' ' ' | tr -s ' ')
   case $w in *'알림을 받으면 감시와 함께 같은 명령을 `--wait` 없이 한 번 돌려 그 판정 줄을 보고의 근거로 쓴다'*) ;;
     *) bad "감시를 건다: 알림을 받으면 --wait 없이 한 번 판정해 보고의 근거로 쓴다는 문장이 없다" ;; esac
+  w=$(ref_sec "$wk" '감시가 끝났다' | tr '\n' ' ' | tr -s ' ')
   case $w in *'흔적이 모두 15분(`--idle-min`) 넘게'*) ;; *) bad "감시를 건다: 기본 판정 기준 15분이 없다" ;; esac
   case $w in *'`판정할 흔적이 없다` 면 감시를 다시 걸지 않고 진행 목록에 `감시 없음(판정할 흔적 없음)` 으로 적는다'*) ;;
     *) bad "감시를 건다: 판정할 흔적이 없으면 감시를 다시 걸지 않고 '감시 없음(판정할 흔적 없음)' 으로 적는 문장이 없다" ;; esac
   case $w in *'다음 알림과 보고 때마다 `--wait` 없이 한 번 판정해 판정이 나오면 그때 다시 건다'*) ;;
     *) bad "감시를 건다: 판정할 흔적이 없을 때 다음 알림과 보고마다 한 번 판정해 다시 거는 문장이 없다" ;; esac
-  # 깨운다: 코드 블록을 뺀 글에서 번호 차례와 그 안의 bullet 을 한 줄씩(줄바꿈은 이어 붙인다) 보고 차례와 조건을 확인한다
-  w=$(awk '/^  - \*\*깨운다\*\*/ { f = 1; print; next } f && /^  - \*\*/ { exit } f' "$sk" | awk '/^ *```/ { c = !c; next } !c' \
-      | awk '/^    [0-9]+\. |^       - / { if (s != "") print s; s = $0; next } s != "" { sub(/^ +/, " "); s = s $0 } END { if (s != "") print s }')
+  # 깨운다(waking.md 의 그 절): 코드 블록을 뺀 글에서 번호 차례와 그 안의 bullet 을 한 줄씩(줄바꿈은 이어 붙인다) 보고 차례와 조건을 확인한다
+  w=$(ref_sec "$wk" '깨운다' | awk '/^ *```/ { c = !c; next } !c' \
+      | awk '/^[0-9]+\. |^   - / { if (s != "") print s; s = $0; next } s != "" { sub(/^ +/, " "); s = s $0 } END { if (s != "") print s }')
   local d m r
   d=$(printf '%s\n' "$w" | grep -n -F '`date +%s`' | head -n 1 | cut -d: -f1)
   m=$(printf '%s\n' "$w" | grep -n -F '`SendMessage` 로 깨운다' | head -n 1 | cut -d: -f1)
@@ -1107,12 +1126,13 @@ case_agent_prose_static() {
   for f in '`run_in_background`' '`( ... & )`' '`timeout`' '`**Waiting**`' '그 실행의 로그 경로' '마지막이' '기다리거나 `TaskStop` 하고' '멈춘 것을 리포트에 적어'; do
     case $w in *"$f"*) ;; *) bad "7단계 3항 (a) 에 '$f' 가 없다" ;; esac
   done
-  w=$(awk '/^  - \*\*리포트 뒤의 알림\*\*/ { f = 1 } /^    근거:/ { f = 0 } f' "$sk")
+  w=$(ref_sec "$wk" '리포트 뒤의 알림' | awk '/^근거:/ { exit } 1')
   for f in '`has not reported yet` 이면 위 감시와 판정 규칙을 따른다' '`report was delivered` 이고 `still running` 이면' \
            '**그 agent id 로 `TaskStop`** 을 리포트마다 한 번 한다' '`No task found` 는 이미 끝난 것이니 무시한다' '`SendMessage` 가 agent 를 다시 깨우고'; do
     case $w in *"$f"*) ;; *) bad "알림 절 규칙에 '$f' 가 없다" ;; esac
   done
   awk '/^## 9\./ { f = 1; next } f' "$sk" | grep -F '일하는 중' | grep -qF -- '--agent' || bad "9단계에 '일하는 중' 의 --agent 판정 근거가 없다"
+  awk '/^## 9\./ { f = 1; next } f' "$sk" | joined | grep -qF '`STALLED` 면 보고 전에 `references/waking.md` 의 "깨운다" 대로 깨운다.' || bad "9단계가 STALLED 면 waking.md 의 깨운다를 가리키지 않는다"
   w=$(awk '/^\*\*상태 블록\*\*/ { f = 1 } f && /^진행 목록:/ { g = 1 } g && /^```$/ { exit } g' "$sk")
   for f in '#<x> grilling, agent <id>, scratch <경로>, 감시 <task id|없음>[, 깨움 <epoch>]' 'scratch <경로>, 감시 <task id|없음>[, 깨움 <epoch>]'; do
     case $w in *"$f"*) ;; *) bad "상태 블록 진행 목록에 '$f' 가 없다" ;; esac
@@ -1146,10 +1166,9 @@ case_agent_prose_static() {
   grep -F 'Do not edit files.' "$gb" | grep -F 'only files you write are logs' | grep -qF '`<scratch>`' || bad "grill-brief 의 읽기 전용 규칙이 scratch 아래 로그만 허용하지 않는다"
   grep -F 'Your scratch directory' "$rb" | grep -qF '`<scratch>`' || bad "review-brief 에 <scratch> 를 정하는 줄이 없다"
   w=$(tr '\n' ' ' < "$sk" | tr -s ' ')
-  for f in '"멈춘 자리에서 이어 하라, 끝난 백그라운드 실행의 결과는 다시 돌리지 말라, 지시문의 Output 줄대로 출력은 로그 파일로 받고 필요한 줄만 읽어라, 확인한 것만으로 먼저 보고해도 된다(못 본 것은 미확인으로 적는다)"' \
-           '너도 시험, diff, 서브에이전트 로그는 파일로 받아 판정 줄과 요약만 읽는다(7단계 3항 (a) 와 같다).'; do
-    case $w in *"$f"*) ;; *) bad "SKILL.md 에 '$f' 가 통째로 없다" ;; esac
-  done
+  case $w in *'너도 시험, diff, 서브에이전트 로그는 파일로 받아 판정 줄과 요약만 읽는다(7단계 3항 (a) 와 같다).'*) ;; *) bad "SKILL.md 에 로그 규칙 문장이 통째로 없다" ;; esac
+  case $(ref_sec "$wk" '사용 한도, API 오류' | tr '\n' ' ' | tr -s ' ') in *'"멈춘 자리에서 이어 하라, 끝난 백그라운드 실행의 결과는 다시 돌리지 말라, 지시문의 Output 줄대로 출력은 로그 파일로 받고 필요한 줄만 읽어라, 확인한 것만으로 먼저 보고해도 된다(못 본 것은 미확인으로 적는다)"'*) ;;
+    *) bad "waking.md '사용 한도, API 오류' 절에 재개 메시지가 통째로 없다" ;; esac
   w=$(awk '/^## 2\./ { f = 1; next } /^## 3\./ { f = 0 } f' "$sk" | tr '\n' ' ' | tr -s ' ')
   case $w in *'grilling 에도 `<세션 scratchpad>/<N>` 를 scratch 로 정해 지시문의 `<scratch>` 로 넘기고 진행 목록 그 줄에 `scratch <경로>` 로 적는다.'*) ;; *) bad "2단계에 grilling 의 scratch 를 정하는 문장이 없다" ;; esac
   grep -F 'and told to continue' "$ib" | grep -qF 'woken because you looked stalled' || bad "implement-brief 의 이어 하기 줄에 정체로 깨웠을 때가 없다"
@@ -1640,9 +1659,9 @@ case_orch_delegation_static() {
     case $sec in *"$f"*) bad "(d) SKILL.md 에 옛 감시 경로 문구 '$f' 가 남아 있다" ;; esac
   done
   # 감시를 건다, 깨운다 3항의 명령 틀은 그 agent 가 쓰는 곳만 받는다
-  for f in '  - **감시를 건다**' '  - **깨운다**'; do
-    awk -v h="$f" 'index($0, h) == 1 { g = 1; next } g && /^  - \*\*/ { exit } g && /^ *```/ { c = !c; next } g && c' "$sk" \
-      | grep -F 'in-flight.sh" --agent <id>' | grep -qF -- '--agent <id> --path <그 agent 가 쓰는 곳>... ' || bad "(d) '$f' 의 명령 틀이 '--path <그 agent 가 쓰는 곳>...' 이 아니다"
+  for f in "$sk:  - **감시를 건다**" "$dir/references/waking.md:## 깨운다"; do
+    awk -v h="${f#*:}" 'index($0, h) == 1 { g = 1; next } g && (/^  - \*\*/ || /^## /) { exit } g && /^ *```/ { c = !c; next } g && c' "${f%%:*}" \
+      | grep -F 'in-flight.sh" --agent <id>' | grep -qF -- '--agent <id> --path <그 agent 가 쓰는 곳>... ' || bad "(d) '${f#*:}' 의 명령 틀이 '--path <그 agent 가 쓰는 곳>...' 이 아니다"
   done
   # (e) 2, 6단계는 감시 경로 문장을 가리키고, 9단계 판정도 감시와 같은 경로를 쓴다
   local ptr='감시의 `--path` 는 "서브에이전트의 알림과 감시" 의 `--path` 문장대로 준다.'
@@ -1690,6 +1709,16 @@ case_orch_delegation_static() {
   sec=$(awk '/^\*\*끝낸다\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
   case $sec in *'마지막 보고에는 닫힌 이슈와 PR, 남은 이슈와 이유(사람이 풀어야 할 것 먼저), 지도 실행의 담당 밖 이슈, 함께 처리한 범위 밖 버그, `위임으로 정한 것`(줄마다 결정과 이슈 링크), 정리한 worktree 와 주인 없이 남은 것을 싣는다.'*) ;;
     *) bad "(g) 9단계 끝낸다의 마지막 보고에 '위임으로 정한 것' 이 없다" ;; esac
+}
+
+# SKILL.md 의 frontmatter 뒤 본문 글자 수 상한(#109). 압축 때 스킬은 앞 19,900 글자만 남는다
+# (Claude Code 2.1.337: content.slice(0, 5000*4 - 100 글자 마커), 2026-12-07 바이너리 상수). 머리 줄과 여유를 뺀 값이다.
+SKILL_BODY_MAX=18500
+body_chars() { perl -CSD -0777 -ne 's/\A---\n.*?\n---\n//s; print length' "$1"; }
+case_body_size_static() {
+  local n
+  n=$(body_chars "$SCRIPTS/../SKILL.md")
+  [ -n "$n" ] && [ "$n" -le "$SKILL_BODY_MAX" ] || bad "SKILL.md 본문이 $n 글자로 상한 $SKILL_BODY_MAX 를 넘는다(상세는 references 로 옮긴다)"
 }
 
 # 시험 범위: 내부 고리는 좁게, 최종 SHA 에서 전체 한 번, 커밋마다 전체는 없다(#80). 규칙이 든 블록은 통째로 같아야 한다(덧붙인 문장, 불릿이 있으면 진다).
@@ -2175,6 +2204,7 @@ CASES=(
   '병합 방식 정적 검사:case_merge_method_static'
   '판단 규칙 정적 검사(숫자 상한 없음):case_judgment_static'
   '오케스트레이터 파일 자리, 판단 위임 정적 검사:case_orch_delegation_static'
+  'SKILL.md 본문 크기 상한 정적 검사:case_body_size_static'
   '사본 준비, <사본 옵션> 정적 검사(venv):case_copy_prep_static'
   '시험 범위 정적 검사(내부 고리 좁게, 최종 전체 한 번):case_test_scope_static'
   'in-flight 7 6 -> 0바이트 claim 이 판정을 막지 않는다:case_flight_empty_claim_file'
