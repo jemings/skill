@@ -1753,9 +1753,14 @@ case_orch_delegation_static() {
   sec=$(awk '/^맡는 이슈는/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
   case $sec in *'단계(`grilling`, `사람 답`, `사람 답(모아 둠)`, `구현 대기`, `구현`, `검수`, `수정`, `따라잡기`, `다음 PR 대기`, `사람 병합 대기`)'*) ;;
     *) bad "(g) 1단계 진행 목록 문단의 단계 목록에 '사람 답(모아 둠)' 이 없다" ;; esac
+  # 보고 항목과 범위 안 이슈의 꼴은 references/reporting.md 로 옮겼다(#109): 9단계에는 가리킴만
   sec=$(awk '/^## 9\./ { f = 1; next } f' "$sk" | joined)
+  case $sec in *'짧게 보고한다. 싣는 것과 범위 안에서 열려 있는 이슈를 적는 꼴은 [`references/reporting.md`](references/reporting.md) 대로다. 보고 직전에 `frontier.sh` 를 다시 돌려'*) ;;
+    *) bad "(g) 9단계에 reporting.md 가리킴이 없다" ;; esac
+  case $sec in *'**범위 안에서 열려 있는 이슈**는'*|*'이슈마다 상태 한 줄'*) bad "(g) 9단계에 reporting.md 로 옮긴 글이 다시 있다" ;; esac
+  sec=$(ref_sec "$dir/references/reporting.md" '범위 안에서 열려 있는 이슈' | joined)
   case $sec in *'**범위 안에서 열려 있는 이슈**는 보고에 진행 목록의 단계, 이름 붙은 막힘(`blocked_by #N` 또는 `선행 #N(본문)`, `사람 답`, `사람 답(모아 둠)`, `ready-for-human`, BUSY 와 세션 이름, `사람 병합 대기 PR #N`), 범위 밖 이유 가운데 하나로만 적는다.'*) ;;
-    *) bad "(g) 9단계 이름 붙은 막힘 목록에 '사람 답(모아 둠)' 이 없다" ;; esac
+    *) bad "(g) reporting.md 이름 붙은 막힘 목록에 '사람 답(모아 둠)' 이 없다" ;; esac
   sec=$(awk '/^\*\*끝낸다\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
   case $sec in *'마지막 보고에는 닫힌 이슈와 PR, 남은 이슈와 이유(사람이 풀어야 할 것 먼저), 지도 실행의 담당 밖 이슈, 함께 처리한 범위 밖 버그, `위임으로 정한 것`(줄마다 결정과 이슈 링크), 정리한 worktree 와 주인 없이 남은 것을 싣는다.'*) ;;
     *) bad "(g) 9단계 끝낸다의 마지막 보고에 '위임으로 정한 것' 이 없다" ;; esac
