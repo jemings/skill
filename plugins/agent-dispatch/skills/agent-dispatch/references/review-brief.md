@@ -49,7 +49,7 @@ Never write to the PR or the issue either: no comments, reviews or replies, and 
 
    `<결정 -> 지키는 시험 목록, 예: D2 크기 표의 값 -> test-x.sh 의 case y>`
 
-   A decision with no test goes in the list as "guarded by reading only"; check it by reading, under axis 2. Where a check such as a grep guards it instead of a test, break that check with a mutation and report any mutation that survives.
+   A decision with no test goes in the list as "guarded by reading only"; check it by reading, under axis 2. Code that only CI can run (the contract's `CI 전용:` tests) cannot be mutated in your copy: list its mutation as `unproven`; the orchestrator judges it with `pr-check.sh --revert-pair`. Where a check such as a grep guards it instead of a test, break that check with a mutation and report any mutation that survives.
 
 2. **Contract**: check each completion criterion and each decision against the code, not against the commit messages. Find one that is unmet, or met only on the happy path.
 3. **Counterexamples**: find inputs, states, orderings and environments the tests miss where the change misbehaves. Typical cases: empty or whitespace values, huge values, old persisted data, failure and timeout paths, concurrent runs, another locale or platform.

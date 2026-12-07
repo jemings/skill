@@ -11,13 +11,23 @@ SKILL.md 7단계에서 이어진다. 항 번호(1항, 3항 등)는 SKILL.md 7단
 0단계 `모양` 에 `CI 필수` 가 있으면 `--ci` 와 그 check 마다 `--ci-expect <check>` 를 주고, ci 줄이 `WAIT` 이면 같은 명령에
 `--ci-wait` 를 붙여 `run_in_background` 로 돌린다. 0단계 `병합` 이 squash 면 `--no-rewrite <리뷰한 SHA>`(첫 검수면 구현자가
 처음 보고한 SHA)를 주고, `EVIDENCE FAIL history` 면 그 라운드는 "닫힌 예외와 재리뷰" 의 예외 (i)~(iii) 없이 재리뷰한다.
+ci 줄이 `RERUN` 이면 이유로 가른다. 결과 없음(취소, STALE)이면 `gh run list --repo <o>/<r> --commit <PR HEAD>` 로 그 run 을
+찾아 `gh run rerun <run id>` 로 다시 돌리고 1항을 `--ci-wait` 를 붙여 다시 돈다. 건너뛴 필수 check 면 그 check 는 이 PR 에서
+건너뛰어지니 0단계 `CI 필수` 에서 빼고 상태 블록을 고친 뒤 1항을 다시 돈다. 모르는 상태나 `check 가 100개를 넘는다` 면
+`pr-check.sh` 가 가를 수 없으니 그 PR 을 SKILL.md 등급 절의 "사람에게 넘긴다" 대로 넘긴다.
+ci 줄이 `WAIT` 이고 그 이름이 모두 `(등록 전)` 이면 `--ci-wait` 를 붙이기 전에 같은 명령을 `--ci-expect` 없이 한 번 돈다. 그
+ci 줄이 `EVIDENCE OK` 나 `EVIDENCE FAIL` 이면 이 PR HEAD 에 생긴 check 가 모두 끝났는데도 그 check 가 없는 것이니 0단계 `CI 필수`
+를 workflow 트리거로 다시 정해 상태 블록을 고친 뒤 1항을 다시 돈다. `WAIT` 이나 `RERUN ...: check 가 없다` 면 `--ci-wait` 를
+붙인다. `--ci-wait` 가 도는 동안 이 PR 로 돌아올 때마다 같은 확인을 하고, `CI 필수` 를 다시 정하면 그 `--ci-wait` 를 `TaskStop` 한다.
 
 ## 기존 시험, check 의 실패
 
 PR 이 건드리지 않은 기존 시험이 실패하면 `origin/<base>` 사본에서 같은
 시험을 돌려, 같은 자리에서 같은 메시지로 지면 이 PR 의 걸림이 아니다(1단계대로 이슈를 낸다). PR 이 더하거나 바꾼
 시험, 계약서가 정한 시험의 실패는 언제나 걸림이다.
-1항의 `EVIDENCE FAIL ci` 도 같다: `origin/<base>` 의 커밋에서도 같은 check 가 지면 이 PR 의 걸림이 아니고 1단계대로 이슈를 낸다.
+1항의 `EVIDENCE FAIL ci` 도 같다: 진 check 마다 1항에 `--ci-red <git merge-base HEAD origin/<base> 의 SHA>:<check>` 를 더해,
+`EVIDENCE OK ci-red#<k>` 면(base 에서도 진다) 이 PR 의 걸림이 아니고 1단계대로 이슈를 낸다. `WAIT` 이면 `--ci-wait` 를 붙여
+끝난 줄로 가르고, 그 밖이면 걸림이다.
 
 ## 계약 대조, 계약과 다른 점
 
@@ -26,6 +36,14 @@ PR 이 건드리지 않은 기존 시험이 실패하면 `origin/<base>` 사본�
   리뷰어에게 주지 않는다(리뷰어는 계약서와 코드만 본다).
 - 7항 **계약과 다른 점**: 받아들인 것은 계약서에 반영한다. 범위 밖 회귀 때문에 완료 기준 하나를 채울 수 없으면 그 회귀를
   이슈로 내고, 기준을 어떻게 보는지(예: "base 와 견주어 새 실패가 없으면 충족")를 이슈 댓글로 남긴다.
+
+## 재실행 맡기기
+
+SKILL.md 7단계 3항 (a) 에서 이어진다.
+오래 걸리는 것은 서브에이전트(`haiku`/`max`)에 맡기되
+`<세션 scratchpad>/<N>-run` 을 scratch 로 정해 진행 목록 그 줄에 `재실행 scratch <경로>` 로 적고, 로그 파일을 그 안에 남기게 하고
+판정 줄을 네가 직접 읽는다. 하위 에이전트의 "통과" 요약만으로 받지 않는다.
+그 지시에는 아래 "재실행 지시의 기다림 규칙" 을 넣는다.
 
 ## 재실행 지시의 기다림 규칙
 
@@ -52,6 +70,24 @@ PR 이 건드리지 않은 기존 시험이 실패하면 `origin/<base>` 사본�
 `EVIDENCE OK` 는 받고 `RERUN` 은 다시 돌린다. 라벨은 `verdict#<k> <로그>` 나 `carry#<k> <SHA 12자>` 이고 k 는 그
 옵션을 준 순번이다. 이 줄들은 `SHAPE` 와 exit 를 바꾸지 않는다(증거 부족은 PR 결함이 아니라
 "다시 돌려라"다).
+
+## 증거 (d)
+
+- (d) **CI 전용**: 계약서 시험 항목에 `CI 전용: <check>` 로 적힌 시험은 1항에 그 check 를 `CI 필수` 와 별도로
+  `--ci-expect <check>` 로 더해 `EVIDENCE OK ci` 가 나오면 받는다. 그 시험의 수정 전 빨강과 변이는 "CI 전용 시험의 증명" 대로
+  받는다.
+
+## CI 전용 시험의 증명
+
+SKILL.md 7단계 5항에서 이어진다. 로컬에서 못 도는 CI 전용 시험의 "수정 전 빨강" 은 증명 커밋 T(시험만 넣음)로, 변이는
+M(그 시험이 지키는 결정을 깨는 커밋)과 R(M 을 되돌린 커밋)로 받는다. 구현자가 PR 브랜치에 하나씩 push 하고 리포트에 T, M,
+R 의 40자 SHA 와 check 이름을 적는다. 1항에 `--ci-red <T>:<check>`, `--revert-pair <M>:<R>`, `--ci-red <M>:<check>` 를 더해
+셋 다 `EVIDENCE OK` 면 받는다. `--ci-red` 는 빨강의 이유를 보지 않으니 T 가 시험만 넣었는지는 `바뀐 경로` 와 T 의 내용을
+네가 읽고 판정한다.
+- 0단계 `병합` 이 커밋 보존이면 증거를 받은 뒤 Fix 로 M, R 을 빼고 T 를 고친 커밋에 접게 한다. 최종 tree 가 같으니 "닫힌
+  예외와 재리뷰" 의 예외 (i) 에 든다. 증거는 착륙 기록의 `EVIDENCE` 줄로 남기고 뒤 라운드에서 같은 옵션을 다시 주지 않는다.
+- 0단계 `병합` 이 squash 면 M, R 을 그대로 둔다. 그 메시지가 squash 커밋 본문에 남으므로 증명 커밋 메시지 첫 줄은
+  `test(proof): ` 로 시작한다.
 
 ## 닫힌 예외와 재리뷰
 
