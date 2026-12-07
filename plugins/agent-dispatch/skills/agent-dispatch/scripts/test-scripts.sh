@@ -1547,8 +1547,13 @@ case_merge_method_static() { # 병합 방식: 0단계 우선순위, 상태 블�
   grep -F '착륙 <--via' "$sk" | grep -qF 'gh <방식>' && bad "(b) 상태 블록 착륙 칸에 방식(gh <방식>)이 남아 있다"
   # (c) 7단계 1항: --closes-body 와 주는 조건
   sec=$(awk '/^1\. \*\*모양\*\*/ { f = 1 } /^2\. \*\*리뷰어를 띄운다\*\*/ { f = 0 } f' "$sk" | joined)
-  for f in '--closes <N> [--closes-body]' '`--closes-body` 는 0단계 `병합` 이 squash 이고 `착륙` 이 `--via` 가 아닐 때 준다'; do
+  # 1항 옵션 설명은 references/inspection.md 의 '1항 옵션' 절로 옮겼다(#109): 1항에는 가리킴만
+  for f in '--closes <N> [--closes-body]' '옵션은 [`references/inspection.md`](references/inspection.md) 의 "1항 옵션" 대로 준다.'; do
     case $sec in *"$f"*) ;; *) bad "(c) 7단계 1항에 '$f' 가 없다" ;; esac
+  done
+  case $sec in *'`SHAPE FAIL` 이면'*|*'`--closes-body` 는 0단계'*) bad "(c) 7단계 1항에 inspection.md 로 옮긴 옵션 설명이 다시 있다" ;; esac
+  for f in '`--closes-body` 는 0단계 `병합` 이 squash 이고 `착륙` 이 `--via` 가 아닐 때 준다' '`SHAPE FAIL` 이면 리뷰어를 띄우지 않고' '`gh pr ready --undo` 로 되돌리고 돈다'; do
+    case $(ref_sec "$dir/references/inspection.md" '1항 옵션' | joined) in *"$f"*) ;; *) bad "(c) inspection.md '1항 옵션' 절에 '$f' 가 없다" ;; esac
   done
   # (d) 재리뷰 대상과 예외 (iii): 커밋 보존은 커밋 단위 목록, 합침은 PR 고유 diff 의 patch-id
   all=$(awk '/^\*\*걸림\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
@@ -1790,8 +1795,14 @@ case_copy_prep_static() { # 0단계 사본 준비 항목, 두 지시문 머리�
   local prep='- **사본 준비**: 시험을 돌리려면 사본에 걸어야 하는 설치물(`node_modules` 등)을 `temp-tree.sh --link` 목록으로, 저장소 밖에서 가져와야 하는 것을 `--copy` 로, uv 프로젝트(`uv.lock` 이 있는 디렉터리)마다 사본 venv 를 `--venv <그 디렉터리>` 로 정한다. Python venv 는 `--link` 하지 않는다(링크한 venv 는 사본이 아니라 주 체크아웃의 코드를 돌린다).'
   local def='`<사본 옵션>` 은 0단계에서 정한 `temp-tree.sh` 의 `--link`/`--copy`/`--venv` 목록이다.'
   local row='| `temp-tree.sh` | 던져 둘 사본(detached worktree) 만들기와 지우기. 의존성 symlink, 사본 venv(uv), 복사, 표식 파일 | 7, 리뷰어, 구현자 |'
-  got=$(item_in "$sk" '^## 0[.] ' '^- [*][*]사본 준비[*][*]:' | joined)
-  [ "$got" = "$prep " ] || bad "0단계 사본 준비 항목이 기대한 문장과 같지 않다: $got"
+  # 모양 규칙, 사본 준비 값은 references/setup.md 로 옮겼다(#109): 0단계에는 가리킴만
+  got=$(item_in "$dir/references/setup.md" '^## 모양 규칙, 사본 준비' '^- [*][*]사본 준비[*][*]:' | joined)
+  [ "$got" = "$prep " ] || bad "setup.md 사본 준비 항목이 기대한 문장과 같지 않다: $got"
+  [ "$(item_in "$sk" '^## 0[.] ' '^- [*][*]모양 규칙[*][*], ')" = '- **모양 규칙**, **사본 준비**: [`references/setup.md`](references/setup.md) 대로 정한다.' ] || bad "0단계에 모양 규칙, 사본 준비의 setup.md 가리킴이 없다"
+  for f in '`temp-tree.sh --link` 목록으로' '**판정 무관 경로**(어떤 시험도'; do
+    grep -qF -- "$f" "$sk" && bad "SKILL.md 에 setup.md 로 옮긴 글 '$f' 가 다시 있다"
+  done
+  item_in "$dir/references/setup.md" '^## 모양 규칙, 사본 준비' '^- [*][*]모양 규칙[*][*]:' | joined | grep -qF '**판정 무관 경로**(어떤 시험도 읽지 않는 경로' || bad "setup.md 모양 규칙 항목에 판정 무관 경로 문장이 없다"
   for f in "$dir/references/review-brief.md" "$ib"; do
     got=$(awk '/^---$/ { exit } { print }' "$f" | joined)
     case $got in *"$def"*) ;; *) bad "$(basename "$f") 머리(첫 --- 앞)에 <사본 옵션> 정의가 없다" ;; esac

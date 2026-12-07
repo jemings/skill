@@ -2,6 +2,13 @@
 
 SKILL.md 7단계에서 이어진다. 항 번호(1항, 3항 등)는 SKILL.md 7단계의 것이다.
 
+## 1항 옵션
+
+`--closes-body` 는 0단계 `병합` 이 squash 이고 `착륙` 이 `--via` 가 아닐 때 준다(`Closes #N` 을 PR 본문에서 찾는다).
+`SHAPE FAIL` 이면 리뷰어를 띄우지 않고 그것부터 Fix/따라잡기로 돌려보낸다. stacked PR 의 아래층은 `--closes` 를 빼고
+위층은 `--base <앞 층 브랜치>` 를 준다. 검수 중인 PR 은 늘 draft 다(`--draft`). 8단계의 `land.sh` 가 ready 로 바꾼 뒤
+`BLOCKED` 로 돌아온 PR 이면 `gh pr ready --undo` 로 되돌리고 돈다.
+
 ## 재실행 지시의 기다림 규칙
 
 그 지시에는 기다림 규칙을 넣는다(implement-brief 의 `**Waiting**` 줄을 그대로 옮긴다): 긴 실행은 그 실행 자체를
