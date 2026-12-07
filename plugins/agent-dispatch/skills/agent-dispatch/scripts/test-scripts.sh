@@ -1228,6 +1228,28 @@ case_where_same() { # 내용이 같은 사본은 SAME
   run_where "$(WCOPY)" --where
   expect_rc 0; expect_out_has "WHERE copy "; expect_out_has "VERDICT SAME"
 }
+where_same_skill_md() { cp "$WINST/skills/agent-dispatch/SKILL.md" "$WH/copy/skills/agent-dispatch/SKILL.md"; }
+case_where_stale_references() { # SKILL.md 는 같고 references 만 다르면 STALE
+  where_setup; where_same_skill_md
+  mkdir -p "$WINST/skills/agent-dispatch/references" "$WH/copy/skills/agent-dispatch/references"
+  echo new > "$WINST/skills/agent-dispatch/references/waking.md"; echo old > "$WH/copy/skills/agent-dispatch/references/waking.md"
+  run_where "$(WCOPY)" --where; expect_rc 0; expect_out_has "VERDICT STALE"
+}
+case_where_stale_only_in_copy() { # references 파일이 사본에만 있으면 STALE
+  where_setup; where_same_skill_md
+  mkdir -p "$WH/copy/skills/agent-dispatch/references"; echo x > "$WH/copy/skills/agent-dispatch/references/extra.md"
+  run_where "$(WCOPY)" --where; expect_rc 0; expect_out_has "VERDICT STALE"
+}
+case_where_stale_only_in_installed() { # references 파일이 설치본에만 있으면 STALE
+  where_setup; where_same_skill_md
+  mkdir -p "$WINST/skills/agent-dispatch/references"; echo x > "$WINST/skills/agent-dispatch/references/extra.md"
+  run_where "$(WCOPY)" --where; expect_rc 0; expect_out_has "VERDICT STALE"
+}
+case_where_stale_scripts_file() { # scripts/ 의 파일 하나만 다르면 STALE
+  where_setup; where_same_skill_md
+  echo new > "$WINST/skills/agent-dispatch/scripts/helper.sh"; echo old > "$WH/copy/skills/agent-dispatch/scripts/helper.sh"
+  run_where "$(WCOPY)" --where; expect_rc 0; expect_out_has "VERDICT STALE"
+}
 case_where_none_no_file() { # installed_plugins.json 이 없으면 NONE
   where_setup; rm "$WH/cfg/plugins/installed_plugins.json"
   run_where "$(WCOPY)" --where
@@ -2291,6 +2313,10 @@ CASES=(
   'in-flight --where: installPath 안이면 PLUGIN:case_where_plugin'
   'in-flight --where: 다른 SKILL.md 의 사본은 STALE:case_where_stale'
   'in-flight --where: 같은 SKILL.md 의 사본은 SAME:case_where_same'
+  'in-flight --where: references 만 다른 사본은 STALE:case_where_stale_references'
+  'in-flight --where: 사본에만 있는 파일은 STALE:case_where_stale_only_in_copy'
+  'in-flight --where: 설치본에만 있는 파일은 STALE:case_where_stale_only_in_installed'
+  'in-flight --where: scripts 파일 하나만 다른 사본은 STALE:case_where_stale_scripts_file'
   'in-flight --where: 파일이 없으면 NONE:case_where_none_no_file'
   'in-flight --where: 항목이 없으면 NONE:case_where_none_no_entry'
   'in-flight --where: 깨진 JSON 은 UNKNOWN, exit 0:case_where_broken_json'
