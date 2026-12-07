@@ -1961,9 +1961,11 @@ case_pr_check_ci_static() {
     'PR 이 건드리지 않은 기존 시험이 실패하면 `origin/<base>` 사본에서 같은' \
     '시험을 돌려, 같은 자리에서 같은 메시지로 지면 이 PR 의 걸림이 아니다(1단계대로 이슈를 낸다). PR 이 더하거나 바꾼' \
     '시험, 계약서가 정한 시험의 실패는 언제나 걸림이다.' \
-    '1항의 `EVIDENCE FAIL ci` 도 같다: 진 check 마다 1항에 `--ci-red <git rev-parse origin/<base> 의 SHA>:<check>` 를 더해' \
+    '1항의 `EVIDENCE FAIL ci` 도 같다: 진 check 마다 `git fetch origin <base>` 뒤 1항에 `--ci-red <git rev-parse origin/<base> 의 SHA>:<check>` 를 더해' \
     '`EVIDENCE OK ci-red#<k>` 면(base 끝에서도 진다) 이 PR 의 걸림이 아니고 1단계대로 이슈를 낸다. `EVIDENCE FAIL` 이면 걸림이다.' \
-    '`WAIT` 이면 `--ci-wait` 를 붙이고, `RERUN` 이면 "1항 옵션" 의 같은 이유 처리대로 한 뒤 다시 가른다.' ''
+    '`WAIT` 이면 `--ci-wait` 를 붙여 다시 가른다.' \
+    '`RERUN ci-red#<k> ...: 결과 없음` 이면 `gh run list --repo <o>/<r> --commit <그 줄의 SHA>` 로 그 run 을 찾아 `gh run rerun <run id>` 로 다시 돌리고 1항을 `--ci-wait` 를 붙여 다시 돈다.' \
+    '그 밖의 `RERUN ci-red#<k>` 면 base 끝에서도 진다는 증거가 없으니 그 check 의 실패를 이 PR 의 걸림으로 본다.' ''
   exact_block "inspection.md '계약 대조, 계약과 다른 점' 절" "$(ref_sec "$ins" '계약 대조, 계약과 다른 점')" '' \
     '- 4항 **계약 대조**: 할 일이 다 들어갔는가, 범위 밖 변경이 없는가, 막힌 파일을 건드리지 않았는가, 바뀐 기존 단언마다 이유가' \
     '  있는가. 구현자의 규율 보고가 계약서의 `규율:` 줄과 맞는가(보고한 바꾼 선택이 diff 의 그 자리에 있는가). 규율 보고는' \
@@ -2024,7 +2026,7 @@ case_ci_proof_static() {
     '- 0단계 `병합` 이 squash 면 M, R 을 그대로 둔다. 그 메시지가 squash 커밋 본문에 남으므로 증명 커밋 메시지 첫 줄은' \
     '  `test(proof): ` 로 시작한다.' ''
   got=$(ref_sec "$dir/references/landing.md" '착륙 기록' | joined)
-  case $got in *'시험마다 증거 종류(7단계 3항의 a/b/c/d)와 근거 -- '*'(d) `EVIDENCE OK ci` 줄과 증명 커밋의 `ci-red`, `revert-pair` 의 `EVIDENCE OK` 줄.'*) ;;
+  case $got in *'시험마다 증거 종류(7단계 3항의 a/b/c/d)와 근거 -- '*'(d) `EVIDENCE OK ci` 줄과 증명 커밋의 `ci-red`, `revert-pair` 의 `EVIDENCE OK` 줄(`--ci-red <R>:<check>` 는 `EVIDENCE FAIL` 줄).'*) ;;
     *) bad "landing.md 착륙 기록에 증거 (d) 가 없다" ;; esac
   awk '/^## Procedure/ { f = 1 } /^\*\*Then:\*\*/ { f = 0 } f' "$ib" \
     | grep -qxF -- '- <계약서에 `CI 전용:` 이 있으면 남긴다: **CI-only tests** (`<CI 전용 check 이름>`) run only in CI, so prove them with commits on the PR branch: push T (only the test, before the fix) and open the draft PR with T as its head; after the fix, push M (a commit that breaks the decision the test guards) and then R (`git revert` of M). Push T, M and R one at a time, each only after the CI of the one before has finished (a batch push leaves every commit but the head without CI). Start each proof commit message with `test(proof): `. <커밋 보존이면: After the orchestrator accepts the evidence, its Fix request has you drop M and R and fold T into the fix commit.> In your report give the 40-char SHAs of T, M and R and the check name.>' \
