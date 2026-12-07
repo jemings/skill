@@ -516,6 +516,11 @@ t_check_ci_status_dedup() { # 같은 context 의 commit status 는 가장 늦은
   rollup "$HEAD_SHA" '{"__typename":"StatusContext","context":"ext/ci","state":"SUCCESS","createdAt":"2026-12-01T00:05:00Z"}' '{"__typename":"StatusContext","context":"ext/ci","state":"FAILURE","createdAt":"2026-12-01T00:01:00Z"}'
   ci_run; expect_has "EVIDENCE OK ci $H12: 통과 1, 건너뜀 0"
 }
+t_check_ci_status_two_contexts() { # 다른 context 의 commit status 는 따로 센다
+  ci_setup
+  rollup "$HEAD_SHA" "$(sc ext/lint FAILURE)" "$(sc ext/ci SUCCESS)"
+  ci_run; expect_has "EVIDENCE FAIL ci $H12: 실패 ext/lint(FAILURE)"
+}
 t_check_ci_status_context() { # commit status: EXPECTED, PENDING 은 WAIT, ERROR, FAILURE 는 실패
   ci_setup
   rollup "$HEAD_SHA" "$(sc ext/ci SUCCESS)" "$(sc ext/lint EXPECTED)"; ci_run; expect_has "WAIT ci $H12: 도는 중 ext/lint(EXPECTED)"
@@ -1329,7 +1334,7 @@ check_ok check_fails check_forbid_rename check_closes_body check_unknown check_a
 check_verdict_ok check_verdict_short_sha check_verdict_old_sha check_verdict_no_placeholder check_verdict_newline check_verdict_labels
 check_carry_same_tree check_carry_allowed check_carry_outside check_carry_rebased check_carry_bad_sha
 check_carry_ref check_carry_wide_ere check_carry_bad_ere check_carry_rename check_carry_nonascii check_carry_two
-check_ci_off check_ci_pass check_ci_skipped check_ci_fail check_ci_running check_ci_no_result check_ci_unknown check_ci_rerun_dedup check_ci_event_dedup check_ci_status_dedup check_ci_status_context
+check_ci_off check_ci_pass check_ci_skipped check_ci_fail check_ci_running check_ci_no_result check_ci_unknown check_ci_rerun_dedup check_ci_event_dedup check_ci_status_dedup check_ci_status_two_contexts check_ci_status_context
 check_ci_empty check_ci_priority check_ci_expect check_ci_args check_ci_wait check_ci_wait_head_moved check_ci_query
 check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
