@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # in-flight.sh -- 이슈가 이미 누군가의 손에 있는지 본다(agent-dispatch 1, 5, 6단계). 저장소 체크아웃 안에서 돌린다.
-# --peers 는 같은 저장소에서 일하는 다른 세션을 찾는다(1단계 "저장소 도구를 공용화한다").
+# --peers 는 같은 저장소에서 일하는 다른 세션을 찾는다(`references/run-issues.md` 의 "저장소 도구를 공용화한다").
 # --agent 는 서브에이전트가 정체했는지 본다(6, 7단계 감시). --where 처럼 git, gh, 체크아웃 없이 돈다.
 #
 #   in-flight.sh [--repo owner/repo] <N>...          판정

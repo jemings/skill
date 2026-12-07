@@ -1059,28 +1059,47 @@ case_agent_wake_reply_unreadable() { # timestamp 는 줄마다 해석해 못 읽
   fi
 }
 # 정체 감시와 기다림 규칙(#65): SKILL.md 의 감시, 깨우기, scratch, 상태 블록, 세 지시문의 기다림 규칙, watching.md, -h
+ref_sec() { awk -v h="## $2" '$0 == h { f = 1; next } /^## / { f = 0 } f' "$1"; }  # <references 파일> <절 제목> -- 그 절 본문
 case_agent_prose_static() {
-  local dir=$SCRIPTS/.. sk ib f sec w
-  sk=$dir/SKILL.md ib=$dir/references/implement-brief.md
+  local dir=$SCRIPTS/.. sk ib wk f sec w
+  sk=$dir/SKILL.md ib=$dir/references/implement-brief.md wk=$dir/references/waking.md
   sec=$(awk '/^- \*\*서브에이전트의 알림/ { f = 1; print; next } f && /^- \*\*/ { f = 0 } f' "$sk")
   [ -n "$sec" ] || bad "SKILL.md 에 '서브에이전트의 알림' 항목이 없다"
-  for f in 'in-flight.sh" --agent' '--wait' '`run_in_background`' '감시 <task id>' 'agent 마다 하나' '`TaskStop`' '다시 건다' \
-           '`STALLED`' '`SendMessage` 로 깨운다' '--after <깨움 epoch>' '옛 agent 를 `TaskStop`' '`--after` 없이' '참이 될 수 없는' '다시 돌리지 않는다' '두 번 이어졌다' '같은 등급' '올림 계기가 아니다' \
-           '살아 있는 프로세스' '사용 한도'; do
+  for f in 'in-flight.sh" --agent' '--wait' '`run_in_background`' '감시 <task id>' 'agent 마다 하나' '`TaskStop`' \
+           '`STALLED`' '`--after` 없이' '참이 될 수 없는' '살아 있는 프로세스' '사용 한도'; do
     case $sec in *"$f"*) ;; *) bad "'서브에이전트의 알림' 항목에 '$f' 가 없다" ;; esac
   done
+  # 감시가 끝난 뒤의 처리는 references/waking.md 로 옮겼다(#109): 가리킴 문장은 본문의 그 항목에, 옮긴 글은 본문에 다시 없다
+  w=$(printf '%s\n' "$sec" | joined)
+  for f in '감시가 `STALLED` 나 `UNKNOWN` 으로 끝나면 [`references/waking.md`](references/waking.md) 대로 한다.' \
+    '"기다리는 중"이라고 쓰지 않는다. `STALLED` 면 곧바로 `references/waking.md` 의 "깨운다"로 간다).' \
+    '- **리포트 뒤의 알림**: 리포트를 받은 agent 의 알림이 오면 [`references/waking.md`](references/waking.md) 의 "리포트 뒤의 알림" 대로 한다.' \
+    '- **사용 한도, API 오류**: 판정의 근거 줄에 `API 오류` 가 있거나 사용 한도나 API 오류로 멈추면 [`references/waking.md`](references/waking.md) 의 "사용 한도, API 오류" 대로 한다.'; do
+    case $w in *"$f"*) ;; *) bad "'서브에이전트의 알림' 항목에 waking.md 가리킴 '${f:0:40}...' 이 없다" ;; esac
+  done
+  w=$(tr '\n' ' ' < "$sk" | tr -s ' ')
+  for f in '흔적이 모두 15분' '판정할 흔적이 없다' '`date +%s`' '깨움 뒤 응답 없음' 'has not reported yet' 'report was delivered' '멈춘 자리에서 이어 하라' '두 번 이어졌다' '`No task found`'; do
+    case $w in *"$f"*) bad "SKILL.md 에 waking.md 로 옮긴 글 '$f' 가 다시 있다" ;; esac
+  done
+  [ -f "$wk" ] || bad "references/waking.md 가 없다"
+  sec=$(ref_sec "$wk" '깨운다')
+  for f in '`SendMessage` 로 깨운다' '--after <깨움 epoch>' '옛 agent 를 `TaskStop`' '다시 돌리지 않는다' '두 번 이어졌다' '같은 등급' '올림 계기가 아니다'; do
+    case $sec in *"$f"*) ;; *) bad "waking.md '깨운다' 절에 '$f' 가 없다" ;; esac
+  done
+  case $(ref_sec "$wk" '감시가 끝났다') in *'"깨운다"의 차례대로 다시 건다'*) ;; *) bad "waking.md '감시가 끝났다' 절에 '다시 건다' 가 없다" ;; esac
   case $sec in *'기다린다"는 정상이다'*) bad "'서브에이전트의 알림' 항목에 백그라운드 대기가 정상이라는 문장이 남았다" ;; esac
   w=$(awk '/^  - \*\*감시를 건다\*\*/ { f = 1; print; next } f && /^  - \*\*/ { exit } f' "$sk" | awk '/^ *```/ { c = !c; next } !c' | tr '\n' ' ' | tr -s ' ')
   case $w in *'알림을 받으면 감시와 함께 같은 명령을 `--wait` 없이 한 번 돌려 그 판정 줄을 보고의 근거로 쓴다'*) ;;
     *) bad "감시를 건다: 알림을 받으면 --wait 없이 한 번 판정해 보고의 근거로 쓴다는 문장이 없다" ;; esac
+  w=$(ref_sec "$wk" '감시가 끝났다' | tr '\n' ' ' | tr -s ' ')
   case $w in *'흔적이 모두 15분(`--idle-min`) 넘게'*) ;; *) bad "감시를 건다: 기본 판정 기준 15분이 없다" ;; esac
   case $w in *'`판정할 흔적이 없다` 면 감시를 다시 걸지 않고 진행 목록에 `감시 없음(판정할 흔적 없음)` 으로 적는다'*) ;;
     *) bad "감시를 건다: 판정할 흔적이 없으면 감시를 다시 걸지 않고 '감시 없음(판정할 흔적 없음)' 으로 적는 문장이 없다" ;; esac
   case $w in *'다음 알림과 보고 때마다 `--wait` 없이 한 번 판정해 판정이 나오면 그때 다시 건다'*) ;;
     *) bad "감시를 건다: 판정할 흔적이 없을 때 다음 알림과 보고마다 한 번 판정해 다시 거는 문장이 없다" ;; esac
-  # 깨운다: 코드 블록을 뺀 글에서 번호 차례와 그 안의 bullet 을 한 줄씩(줄바꿈은 이어 붙인다) 보고 차례와 조건을 확인한다
-  w=$(awk '/^  - \*\*깨운다\*\*/ { f = 1; print; next } f && /^  - \*\*/ { exit } f' "$sk" | awk '/^ *```/ { c = !c; next } !c' \
-      | awk '/^    [0-9]+\. |^       - / { if (s != "") print s; s = $0; next } s != "" { sub(/^ +/, " "); s = s $0 } END { if (s != "") print s }')
+  # 깨운다(waking.md 의 그 절): 코드 블록을 뺀 글에서 번호 차례와 그 안의 bullet 을 한 줄씩(줄바꿈은 이어 붙인다) 보고 차례와 조건을 확인한다
+  w=$(ref_sec "$wk" '깨운다' | awk '/^ *```/ { c = !c; next } !c' \
+      | awk '/^[0-9]+\. |^   - / { if (s != "") print s; s = $0; next } s != "" { sub(/^ +/, " "); s = s $0 } END { if (s != "") print s }')
   local d m r
   d=$(printf '%s\n' "$w" | grep -n -F '`date +%s`' | head -n 1 | cut -d: -f1)
   m=$(printf '%s\n' "$w" | grep -n -F '`SendMessage` 로 깨운다' | head -n 1 | cut -d: -f1)
@@ -1103,16 +1122,21 @@ case_agent_prose_static() {
   for f in '<세션 scratchpad>/<N>' '`<scratch>`' '`scratch <경로>`'; do
     case $w in *"$f"*) ;; *) bad "6단계에 '$f' 가 없다" ;; esac
   done
-  w=$(awk '/^   - \(a\) \*\*재실행\*\*/ { f = 1; print; next } f && /^   - \(b\)/ { f = 0 } f' "$sk")
+  # 재실행 지시의 기다림 규칙은 references/inspection.md 로 옮겼다(#109): 3항 (a) 에는 가리킴만
+  w=$(awk '/^   - \(a\) \*\*재실행\*\*/ { f = 1; print; next } f && /^   - \(b\)/ { f = 0 } f' "$sk" | joined)
+  case $w in *'그 지시에는 [`references/inspection.md`](references/inspection.md) 의 "재실행 지시의 기다림 규칙" 을 넣는다.'*) ;; *) bad "7단계 3항 (a) 에 inspection.md 기다림 규칙 가리킴이 없다" ;; esac
+  case $w in *'`nohup`'*|*'폴링하는 루프'*) bad "7단계 3항 (a) 에 inspection.md 로 옮긴 기다림 규칙이 다시 있다" ;; esac
+  w=$(ref_sec "$dir/references/inspection.md" '재실행 지시의 기다림 규칙')
   for f in '`run_in_background`' '`( ... & )`' '`timeout`' '`**Waiting**`' '그 실행의 로그 경로' '마지막이' '기다리거나 `TaskStop` 하고' '멈춘 것을 리포트에 적어'; do
-    case $w in *"$f"*) ;; *) bad "7단계 3항 (a) 에 '$f' 가 없다" ;; esac
+    case $w in *"$f"*) ;; *) bad "inspection.md '재실행 지시의 기다림 규칙' 절에 '$f' 가 없다" ;; esac
   done
-  w=$(awk '/^  - \*\*리포트 뒤의 알림\*\*/ { f = 1 } /^    근거:/ { f = 0 } f' "$sk")
+  w=$(ref_sec "$wk" '리포트 뒤의 알림' | awk '/^근거:/ { exit } 1')
   for f in '`has not reported yet` 이면 위 감시와 판정 규칙을 따른다' '`report was delivered` 이고 `still running` 이면' \
            '**그 agent id 로 `TaskStop`** 을 리포트마다 한 번 한다' '`No task found` 는 이미 끝난 것이니 무시한다' '`SendMessage` 가 agent 를 다시 깨우고'; do
     case $w in *"$f"*) ;; *) bad "알림 절 규칙에 '$f' 가 없다" ;; esac
   done
   awk '/^## 9\./ { f = 1; next } f' "$sk" | grep -F '일하는 중' | grep -qF -- '--agent' || bad "9단계에 '일하는 중' 의 --agent 판정 근거가 없다"
+  awk '/^## 9\./ { f = 1; next } f' "$sk" | joined | grep -qF '`STALLED` 면 보고 전에 `references/waking.md` 의 "깨운다" 대로 깨운다.' || bad "9단계가 STALLED 면 waking.md 의 깨운다를 가리키지 않는다"
   w=$(awk '/^\*\*상태 블록\*\*/ { f = 1 } f && /^진행 목록:/ { g = 1 } g && /^```$/ { exit } g' "$sk")
   for f in '#<x> grilling, agent <id>, scratch <경로>, 감시 <task id|없음>[, 깨움 <epoch>]' 'scratch <경로>, 감시 <task id|없음>[, 깨움 <epoch>]'; do
     case $w in *"$f"*) ;; *) bad "상태 블록 진행 목록에 '$f' 가 없다" ;; esac
@@ -1146,10 +1170,9 @@ case_agent_prose_static() {
   grep -F 'Do not edit files.' "$gb" | grep -F 'only files you write are logs' | grep -qF '`<scratch>`' || bad "grill-brief 의 읽기 전용 규칙이 scratch 아래 로그만 허용하지 않는다"
   grep -F 'Your scratch directory' "$rb" | grep -qF '`<scratch>`' || bad "review-brief 에 <scratch> 를 정하는 줄이 없다"
   w=$(tr '\n' ' ' < "$sk" | tr -s ' ')
-  for f in '"멈춘 자리에서 이어 하라, 끝난 백그라운드 실행의 결과는 다시 돌리지 말라, 지시문의 Output 줄대로 출력은 로그 파일로 받고 필요한 줄만 읽어라, 확인한 것만으로 먼저 보고해도 된다(못 본 것은 미확인으로 적는다)"' \
-           '너도 시험, diff, 서브에이전트 로그는 파일로 받아 판정 줄과 요약만 읽는다(7단계 3항 (a) 와 같다).'; do
-    case $w in *"$f"*) ;; *) bad "SKILL.md 에 '$f' 가 통째로 없다" ;; esac
-  done
+  case $w in *'너도 시험, diff, 서브에이전트 로그는 파일로 받아 판정 줄과 요약만 읽는다(7단계 3항 (a) 와 같다).'*) ;; *) bad "SKILL.md 에 로그 규칙 문장이 통째로 없다" ;; esac
+  case $(ref_sec "$wk" '사용 한도, API 오류' | tr '\n' ' ' | tr -s ' ') in *'"멈춘 자리에서 이어 하라, 끝난 백그라운드 실행의 결과는 다시 돌리지 말라, 지시문의 Output 줄대로 출력은 로그 파일로 받고 필요한 줄만 읽어라, 확인한 것만으로 먼저 보고해도 된다(못 본 것은 미확인으로 적는다)"'*) ;;
+    *) bad "waking.md '사용 한도, API 오류' 절에 재개 메시지가 통째로 없다" ;; esac
   w=$(awk '/^## 2\./ { f = 1; next } /^## 3\./ { f = 0 } f' "$sk" | tr '\n' ' ' | tr -s ' ')
   case $w in *'grilling 에도 `<세션 scratchpad>/<N>` 를 scratch 로 정해 지시문의 `<scratch>` 로 넘기고 진행 목록 그 줄에 `scratch <경로>` 로 적는다.'*) ;; *) bad "2단계에 grilling 의 scratch 를 정하는 문장이 없다" ;; esac
   grep -F 'and told to continue' "$ib" | grep -qF 'woken because you looked stalled' || bad "implement-brief 의 이어 하기 줄에 정체로 깨웠을 때가 없다"
@@ -1389,9 +1412,19 @@ case_dispatch_prose_static() { # 지시문, 규율 카드: 정책 문장, pstack
   done
   # (i) 실행 중에 낸 이슈: 즉시 진행 가능한 버그는 범위와 상관없이 진행 목록에 넣는다
   local ri
-  ri=$(awk '$0 == "### 실행 중에 낸 이슈를 넣는다" { f = 1; next } /^##/ { f = 0 } f' "$sk")
+  ri=$(ref_sec "$dir/references/run-issues.md" '실행 중에 낸 이슈를 넣는다')
+  # 1단계의 두 소절은 references/run-issues.md 로 옮겼다(#109): 1단계에는 가리킴만, 소절과 그 글은 본문에 다시 없다
+  case $(awk '/^## 1\. / { f = 1; next } /^## / { f = 0 } f' "$sk" | joined) in
+    *'어느 계약서에도 들지 않는 결함의 재현(명령과 출력)이 있으면 [`references/run-issues.md`](references/run-issues.md) 의 "실행 중에 낸 이슈를 넣는다" 대로 이슈를 낸다. 같은 손 절차를 두 번째 하려 하면 그 파일의 "저장소 도구를 공용화한다" 대로 한다.'*) ;;
+    *) bad "(i) 1단계에 run-issues.md 가리킴 문장이 없다" ;; esac
+  for f in '### 실행 중에 낸 이슈를 넣는다' '### 저장소 도구를 공용화한다' '즉시 진행 가능한 버그' '**손 절차**는' '낸 직후 차례로 한다.'; do
+    grep -qF -- "$f" "$sk" && bad "(i) SKILL.md 에 run-issues.md 로 옮긴 글 '$f' 가 다시 있다"
+  done
+  ref_sec "$dir/references/run-issues.md" '저장소 도구를 공용화한다' | grep -qF '**손 절차**는 스크립트를 만들었거나' || bad "(i) run-issues.md '저장소 도구를 공용화한다' 절에 손 절차 정의가 없다"
+  awk 'NR > 1 && !/^#/ { exit } NR > 1' "$SCRIPTS/in-flight.sh" | grep -qF -- '--peers 는 같은 저장소에서 일하는 다른 세션을 찾는다(`references/run-issues.md` 의 "저장소 도구를 공용화한다").' \
+    || bad "(i) in-flight.sh 도움말의 --peers 줄이 run-issues.md 의 '저장소 도구를 공용화한다' 를 가리키지 않는다"
   for f in '범위 밖 버그' '범위 판정과 상관없이' '`bug` 라벨' '재현 있는 결함' '같은 저장소' '사람 몫이 아니고' 'in-flight.sh' '진행 목록 밖' 'FREE' '넷 다 참'; do
-    case $ri in *"$f"*) ;; *) bad "(i) '실행 중에 낸 이슈를 넣는다' 절에 '$f' 가 없다" ;; esac
+    case $ri in *"$f"*) ;; *) bad "(i) run-issues.md '실행 중에 낸 이슈를 넣는다' 절에 '$f' 가 없다" ;; esac
   done
   grep -qF '함께 처리한 범위 밖 버그' "$sk" || bad "(i) SKILL.md 에 '함께 처리한 범위 밖 버그' 가 없다"
   grep -qF '처리한 착륙: #<PR>(#<이슈>[, 범위 밖 버그]' "$sk" || bad "(i) 상태 블록 착륙 줄에 '범위 밖 버그' 표식 꼴이 없다"
@@ -1406,23 +1439,31 @@ case_dispatch_prose_static() { # 지시문, 규율 카드: 정책 문장, pstack
   grep -qF '`처리한 착륙` 에 `#<PR>(#<이슈>, 범위 밖 버그)` 로 옮긴다' "$sk" || bad "(i) 8단계 CLOSED 행에 표식 옮기기 구절이 없다"
   ts="$(dirname "$sk")/references/tool-sharing.md"
   [ -f "$ts" ] || bad "(i) tool-sharing.md 가 없다"
-  grep -qF 'SKILL.md 1단계' "$ts" && grep -qF '5항의 버그가 아니' "$ts" || bad "(i) tool-sharing.md 에 새 근거 'SKILL.md 1단계 5항의 버그가 아니' 가 없다"
+  joined < "$ts" | grep -qF '도구 이슈는 위 소절 5항의 버그가 아니므로' || bad "(i) tool-sharing.md 에 근거 '도구 이슈는 위 소절 5항의 버그가 아니므로' 가 없다"
+  grep -qF '"위 소절"은 `references/run-issues.md` 의 "실행 중에 낸 이슈를 넣는다"다.' "$ts" || bad "(i) tool-sharing.md 의 '위 소절' 이 run-issues.md 를 가리키지 않는다"
   grep -qF '범위 안이어야 하기 때문이다' "$ts" && bad "(i) tool-sharing.md 에 옛 근거 '범위 안이어야 하기 때문이다' 가 남아 있다"
   # (j) 수정이 새 결함을 들이면 한 칸 올리고 회귀 주의를 싣는다: 등급 절 계기와 판정, 1단계 5항, 7단계 걸림, 상태 블록, 8단계, 두 지시문
   local gr th line n
   gr=$(awk '/^- \*\*한 칸 올려 다시 보낸다\*\*/ { f = 1; print; next } /^- \*\*사람에게 넘긴다\*\*/ { f = 0 } f' "$sk")
   [ -n "$gr" ] || bad "(j) 등급 절에 '한 칸 올려 다시 보낸다' 항목이 없다"
+  # 회귀 계기 상세는 references/regression.md 로 옮겼다(#109): 본문 항목에는 가리킴만, 상세는 그 파일의 절에
+  case $(printf '%s\n' "$gr" | joined) in *'- Fix 결과에 그 Fix 를 보내던 때의 PR HEAD 에 없던 `blocker`/`major` 가 나오거나, 이 실행에서 넣은 결함 수정이 새 결함을 들였다고 밝혀지면 [`references/regression.md`](references/regression.md) 대로 한다.'*) ;;
+    *) bad "(j) 등급 절 '한 칸 올려 다시 보낸다' 항목에 regression.md 가리킴이 없다" ;; esac
+  for f in '계기 "수정이 새 결함을 들였다"' '이슈 안: ' '이슈 사이: ' '올림은 이슈당 한 번이다' '`Regression warning`' '판정은 짐작이 아니라 재현이다'; do
+    case $(tr '\n' ' ' < "$sk" | tr -s ' ') in *"$f"*) bad "(j) SKILL.md 에 regression.md 로 옮긴 글 '$f' 가 다시 있다" ;; esac
+  done
+  gr=$(ref_sec "$dir/references/regression.md" '회귀 계기')
   for f in '수정이 새 결함을 들였다' '이슈 안: ' '이슈 사이: ' '거짓 시험, 범위 밖 변경, 규칙 위반은 계기가 아니다' '견주어 높은 쪽' '`blocker`/`major`' '`SendMessage` 가 아니라 한 칸 올려' '원인 PR 의 구현 등급보다 한 칸 위' '수정 전 사본에서 재현이 없고' '수정 사본에서 있다' '판정을 못 하면 계기로 치지 않는다' '`Regression warning`' '`올림` 으로 센다' '올림은 이슈당 한 번이다' '더 올리지 않고' '리뷰 등급은 그대로다' '그 Fix 를 보내던 때의 PR HEAD' '동작이 깨졌다고 재현되는' '결함을 고친 Fix 라운드가 든 PR' '`Failed premise` 대신' '원인 PR 등급이 가장 높으면' '모르면 계약서 기준 등급' '진행 목록에 `올림 1` 로 적고' '`올림 0` 이다' '원인 이슈와 PR 을 적는다' '같은 내용을 메시지에 넣는다'; do
-    case $gr in *"$f"*) ;; *) bad "(j) 등급 절 '한 칸 올려 다시 보낸다' 항목에 '$f' 가 없다" ;; esac
+    case $gr in *"$f"*) ;; *) bad "(j) regression.md '회귀 계기' 절에 '$f' 가 없다" ;; esac
   done
   case $ts5 in *'이슈 사이 계기대로 매긴다'*) ;; *) bad "(j) 1단계 5항에 등급 문구 '이슈 사이 계기대로 매긴다' 가 없다" ;; esac
-  grep -F '1. **착륙 기록**' "$sk" >/dev/null && awk '/^1\. \*\*착륙 기록\*\*/ { f = 1 } /^2\. 넣는다/ { f = 0 } f' "$sk" | grep -qF '계기가 있었으면 계기(이슈 안 / 이슈 사이)와 올린 등급' || bad "(j) 8단계 1항 착륙 기록에 계기 구절이 없다"
+  ref_sec "$dir/references/landing.md" '착륙 기록' | grep -qF '계기가 있었으면 계기(이슈 안 / 이슈 사이)와 올린 등급' || bad "(j) landing.md '착륙 기록' 절에 계기 구절이 없다"
   grep -qF '처리한 착륙: #<PR>(#<이슈>[, 범위 밖 버그][, 유발 #<n>])' "$sk" || bad "(j) 상태 블록 처리한 착륙 꼴에 '[, 유발 #<n>]' 가 없다"
   grep -F 'LANDED #P <sha> ISSUE #N CLOSED' "$sk" | grep -qF '`유발 #<n>` 도 함께 옮긴다' || bad "(j) 8단계 CLOSED 행에 유발 옮기기 구절이 없다"
   case $ts5 in *'`유발 #N(PR #P)`'*) ;; *) bad "(j) 1단계 5항에 '유발 #N(PR #P)' 표식이 없다" ;; esac
-  case $(awk '/^6\. \*\*리뷰 결과를 판정한다\*\*/ { f = 1; print; next } /^7\. / { f = 0 } f' "$sk") in *'이 PR 의 Fix 가 들인 회귀'*'(판정은 등급 절)'*) ;; *) bad "(j) 7단계 6항에 '이 PR 의 Fix 가 들인 회귀' 구절이 없다" ;; esac
+  case $(awk '/^6\. \*\*리뷰 결과를 판정한다\*\*/ { f = 1; print; next } /^7\. / { f = 0 } f' "$sk") in *'이 PR 의 Fix 가 들인 회귀'*'(판정은 `references/regression.md`)'*) ;; *) bad "(j) 7단계 6항에 '이 PR 의 Fix 가 들인 회귀' 구절이 없다" ;; esac
   th=$(awk '/^\*\*걸림\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk")
-  case $th in *'다음 Fix 는 한 칸 올려 다시 보낸다(등급 절의 올림 한 번 규칙대로)'*) ;; *) bad "(j) 7단계 걸림 문단에 '다음 Fix 는 한 칸 올려 다시 보낸다' 가 없다" ;; esac
+  case $th in *'다음 Fix 는 한 칸 올려 다시 보낸다(`references/regression.md` 의 올림 한 번 규칙대로)'*) ;; *) bad "(j) 7단계 걸림 문단에 '다음 Fix 는 한 칸 올려 다시 보낸다' 가 없다" ;; esac
   for f in '#<z> 수정, ' '#<w> 구현 대기'; do
     line=$(grep -F -- "$f" "$sk" | tail -n 1)
     case $line in *'[, 유발 #<n>(PR #<p>)]'*) ;; *) bad "(j) 상태 블록 '$f' 줄에 '[, 유발 #<n>(PR #<p>)]' 가 없다" ;; esac
@@ -1495,32 +1536,57 @@ case_merge_method_static() { # 병합 방식: 0단계 우선순위, 상태 블�
   local merge_fail_head='#     | base 를 합치지 못했다: <git 오류 한 줄> (rebase 나 squash 의 merge 가 충돌 파일 없이 졌다. 출력은 stderr)'
   local land_head_line='# LAND_BASE_SHA(round 의 base) LAND_SHA(검수한 SHA, 40자) LAND_HEAD(착륙 tip).'
   # (a) 0단계 착륙, 병합 항목 전체: 고리 모드의 착륙 tip 두 갈래, 출처 우선순위, 허용하지 않으면 묻기, --via, 두 갈래와 합침의 따라잡기 조건
-  exact_block '(a) 0단계 착륙 항목' "$(item_in "$sk" '^## 0[.] ' '^- [*][*]착륙[*][*]:')" "${land_item[@]}"
-  exact_block '(a) 0단계 병합 항목' "$(item_in "$sk" '^## 0[.] ' '^- [*][*]병합[*][*]:')" "${merge_item[@]}"
+  # 착륙, 병합 값과 land.sh 인자는 references/landing.md 로 옮겼다(#109): 0단계, 8단계 2항에는 가리킴만
+  local lg=$dir/references/landing.md
+  exact_block '(a) landing.md 착륙 항목' "$(item_in "$lg" '^## 착륙, 병합 값' '^- [*][*]착륙[*][*]:')" "${land_item[@]}"
+  exact_block '(a) landing.md 병합 항목' "$(item_in "$lg" '^## 착륙, 병합 값' '^- [*][*]병합[*][*]:')" "${merge_item[@]}"
+  [ "$(item_in "$sk" '^## 0[.] ' '^- [*][*]착륙[*][*], ')" = '- **착륙**, **병합**: [`references/landing.md`](references/landing.md) 의 "착륙, 병합 값" 대로 정한다.' ] || bad "(a) 0단계에 착륙, 병합 값의 landing.md 가리킴이 없다"
+  for f in '출처 우선순위는 실행 인자' '규칙이 정한 착륙 명령이 하나로 묶여 있으면' '`--method` 는 언제나' '`--keep` 은 계약서에' '시험마다 증거 종류'; do
+    grep -qF -- "$f" "$sk" && bad "(a) SKILL.md 에 landing.md 로 옮긴 글 '$f' 가 다시 있다"
+  done
   # (b) 상태 블록: 병합 칸이 따로 있고 착륙 칸은 실행 경로만 적는다
   grep -qF ', 병합 <rebase|squash|merge>, ' "$sk" || bad "(b) 상태 블록에 '병합 <rebase|squash|merge>' 칸이 없다"
   grep -F '착륙 <--via' "$sk" | grep -qF 'gh <방식>' && bad "(b) 상태 블록 착륙 칸에 방식(gh <방식>)이 남아 있다"
   # (c) 7단계 1항: --closes-body 와 주는 조건
   sec=$(awk '/^1\. \*\*모양\*\*/ { f = 1 } /^2\. \*\*리뷰어를 띄운다\*\*/ { f = 0 } f' "$sk" | joined)
-  for f in '--closes <N> [--closes-body]' '`--closes-body` 는 0단계 `병합` 이 squash 이고 `착륙` 이 `--via` 가 아닐 때 준다'; do
+  # 1항 옵션 설명은 references/inspection.md 의 '1항 옵션' 절로 옮겼다(#109): 1항에는 가리킴만
+  for f in '--closes <N> [--closes-body]' '옵션은 [`references/inspection.md`](references/inspection.md) 의 "1항 옵션" 대로 준다.'; do
     case $sec in *"$f"*) ;; *) bad "(c) 7단계 1항에 '$f' 가 없다" ;; esac
   done
+  case $sec in *'`SHAPE FAIL` 이면'*|*'`--closes-body` 는 0단계'*) bad "(c) 7단계 1항에 inspection.md 로 옮긴 옵션 설명이 다시 있다" ;; esac
+  for f in '`--closes-body` 는 0단계 `병합` 이 squash 이고 `착륙` 이 `--via` 가 아닐 때 준다' '`SHAPE FAIL` 이면 리뷰어를 띄우지 않고' '`gh pr ready --undo` 로 되돌리고 돈다'; do
+    case $(ref_sec "$dir/references/inspection.md" '1항 옵션' | joined) in *"$f"*) ;; *) bad "(c) inspection.md '1항 옵션' 절에 '$f' 가 없다" ;; esac
+  done
   # (d) 재리뷰 대상과 예외 (iii): 커밋 보존은 커밋 단위 목록, 합침은 PR 고유 diff 의 patch-id
-  sec=$(awk '/^\*\*걸림\*\*/ { f = 1 } /^## 8\./ { f = 0 } f' "$sk")
+  all=$(awk '/^\*\*걸림\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
+  for f in 'Fix 나 따라잡기 뒤에는 **기본이 재리뷰다**' \
+    'Fix 나 따라잡기가 돌아오면 [`references/inspection.md`](references/inspection.md) 의 "닫힌 예외와 재리뷰" 대로 재리뷰를 띄우거나 기계 재검사로 끝낸다.'; do
+    case $all in *"$f"*) ;; *) bad "(d) 7단계 걸림 문단에 '${f:0:40}...' 이 없다" ;; esac
+  done
+  for f in '(iii) 구현자가' 'patch-id' '재리뷰는 1항 `SHAPE OK` 직후'; do
+    grep -qF -- "$f" "$sk" && bad "(d) SKILL.md 에 inspection.md 로 옮긴 글 '$f' 가 다시 있다"
+  done
+  # 닫힌 예외와 재리뷰 상세(references/inspection.md 의 그 절, #109)
+  sec=$(ref_sec "$dir/references/inspection.md" '닫힌 예외와 재리뷰')
   all=$(printf '%s\n' "$sec" | joined)
   for f in '구현자가 충돌 없이, 또는 기계적으로 풀었다고 보고한 따라잡기로' \
     '`git diff -U0 $(git merge-base <리뷰한 SHA> origin/<base>) <리뷰한 SHA> | git patch-id --stable` 과 `git diff -U0 $(git merge-base HEAD origin/<base>) HEAD | git patch-id --stable`' \
-    '합침(squash)이면 `git diff <리뷰한 SHA>..HEAD` 가 아니라' 'Fix 나 따라잡기 뒤에는 **기본이 재리뷰다**'; do
-    case $all in *"$f"*) ;; *) bad "(d) 7단계 걸림에 '$f' 가 없다" ;; esac
+    '합침(squash)이면 `git diff <리뷰한 SHA>..HEAD` 가 아니라' '다음 닫힌 예외에 들 때만 기계 재검사'; do
+    case $all in *"$f"*) ;; *) bad "(d) inspection.md '닫힌 예외와 재리뷰' 절에 '$f' 가 없다" ;; esac
   done
   # 두 갈래 불릿 전체: 각 갈래가 land.sh 의 어느 판정(커밋 패치 판정, 고유 diff 판정)과 같은 명령인지
   exact_block '(d) 예외 (iii) 커밋 보존 갈래' "$(printf '%s\n' "$sec" | awk '/^  - 커밋 보존:/ { f = 1 } /^  - 합침\(squash\):/ { f = 0 } f')" "${keep_bullet[@]}"
   exact_block '(d) 예외 (iii) 합침 갈래' "$(printf '%s\n' "$sec" | awk '/^  - 합침\(squash\):/ { f = 1 } /^$/ { f = 0 } f')" "${squash_bullet[@]}"
   # (e) 8단계 호출 틀은 --method 를 늘 넘기고(--via 와 둘 중 하나), 새 BLOCKED 행이 있다
   sec=$(awk '/^2\. 넣는다/ { f = 1 } f && /^3\. / { exit } f' "$sk" | joined)
-  for f in '--evidence <기록 파일> (--method <0단계 병합> | --via '\''<착륙 명령>'\'')' '`--method` 는 언제나 0단계 `병합` 값을 준다'; do
+  for f in '--evidence <기록 파일> (--method <0단계 병합> | --via '\''<착륙 명령>'\'')' '인자는 [`references/landing.md`](references/landing.md) 의 "land.sh 인자" 대로 채운다.'; do
     case $sec in *"$f"*) ;; *) bad "(e) 8단계 2항에 '$f' 가 없다" ;; esac
   done
+  case $(ref_sec "$lg" 'land.sh 인자' | joined) in *'`--method` 는 언제나 0단계 `병합` 값을 준다'*) ;; *) bad "(e) landing.md 'land.sh 인자' 절에 --method 규칙이 없다" ;; esac
+  case $(ref_sec "$lg" 'land.sh 인자' | joined) in *'권한 설정이 이 명령을 막으면 사람에게 허용 규칙(예: `Bash(bash *agent-dispatch/scripts/land.sh*)`)을 더해 달라고 하고 기다린다.'*) ;;
+    *) bad "(e) landing.md 'land.sh 인자' 절에 권한 문장이 없다" ;; esac
+  sec=$(awk '/^## 8\./ { f = 1 } f && /^3\. / { g = 1 } g && /^$/ { exit } g' "$sk" | joined)
+  case $sec in *'권한 설정이 `land.sh` 를 막으면 `references/landing.md` 의 "land.sh 인자" 대로 한다.'*) ;; *) bad "(e) 8단계 3항에 권한 거부의 landing.md 가리킴이 없다" ;; esac
   f=$(grep -E '^\| `BLOCKED \.\.\. 저장소가 <방식> 병합을 허용하지 않는다` \|' "$lr" || true)
   [ -n "$f" ] || bad "(e) 착륙 결과 표에 '저장소가 <방식> 병합을 허용하지 않는다' 행이 없다"
   case $f in *'0단계 `병합`'*'사람에게 묻'*) ;; *) bad "(e) 새 BLOCKED 행의 처리에 0단계 병합 방식 고치기나 사람에게 묻기가 없다: $f" ;; esac
@@ -1580,29 +1646,37 @@ case_judgment_static() { # 상한 문구 부재, 판단 문단의 규칙 문장,
     printf '%s\n' "$all" | grep -qE -- "$f" && bad "(a) 상한 꼴 '$f' 가 되살아났다"
   done
   # (b) 7단계 판단 문단: 규칙 문장을 통째로 찾는다
-  sec=$(awk '/^리뷰를 거듭해도 같은 지적이/ { f = 1 } /^## 8\./ { f = 0 } f' "$sk" | joined)
-  [ -n "$sec" ] || bad "(b) 7단계에 판단 문단이 없다"
+  # 판단 문단은 references/inspection.md 의 '판단' 절로 옮겼다(#109): 7단계에는 가리킴만
+  grep -qxF '리뷰를 거듭해도 같은 지적이 남거나 새 지적이 이어지면 [`references/inspection.md`](references/inspection.md) 의 "판단" 대로 다음 처리를 고른다.' "$sk" || bad "(b) 7단계에 판단 절 가리킴이 없다"
+  for f in '숫자 상한은 두지 않는다.' '고른 처리로 풀리지 않은 지적에는' '**기계 확인**:'; do
+    grep -qF -- "$f" "$sk" && bad "(b) SKILL.md 에 inspection.md 로 옮긴 판단 글 '$f' 가 다시 있다"
+  done
+  sec=$(ref_sec "$dir/references/inspection.md" '판단' | joined)
+  [ -n "$sec" ] || bad "(b) inspection.md 에 판단 절이 없다"
   for f in '리뷰를 거듭해도 같은 지적이 남거나 새 지적이 이어지면, 남은 지적의 크기와 성격을 보고 다음 중 하나를 네가 고른다. 숫자 상한은 두지 않는다.' \
     '- 재리뷰 한 번 더. - **기계 확인**: 남은 지적이 모두 판정 술어(이름 붙은 시험의 빨강->초록, `mutate.sh` 의 SURVIVED->KILLED, 고정 문자열 grep)로 가를 수 있고, 그 술어를 Fix 를 보내기 **전에** 정해 둘 수 있을 때. 이 처리는 위의 닫힌 예외 (i)~(iii) 규칙보다 앞선다. Fix 뒤 그 술어와 1, 3, 4항으로 끝내고, Fix diff 가 지적의 경로에만 닿는지 `pr-check.sh --carry <리뷰한 SHA> --may-touch '\''<지적 경로>'\''` 로 본다.' \
-    '- **다음 PR 첫 할 일**: 같은 이슈에 다음 PR 이 있고 남은 지적이 완료 기준을 깨지 않을 때. 계약서의 그 PR 할 일 맨 앞에 재현, 기대, 출처 PR 과 SHA 를 적는다. 한 번 넘긴 지적은 다시 넘기지 않는다. - 한 칸 올림(등급 절, 올림을 아직 쓰지 않았을 때). - 사람에게 넘긴다(위 처리로 풀리지 않는다고 판단했을 때).' \
+    '- **다음 PR 첫 할 일**: 같은 이슈에 다음 PR 이 있고 남은 지적이 완료 기준을 깨지 않을 때. 계약서의 그 PR 할 일 맨 앞에 재현, 기대, 출처 PR 과 SHA 를 적는다. 한 번 넘긴 지적은 다시 넘기지 않는다. - 한 칸 올림(등급 절, `references/regression.md` 의 올림 한 번 규칙, 올림을 아직 쓰지 않았을 때). - 사람에게 넘긴다(위 처리로 풀리지 않는다고 판단했을 때).' \
     '고른 처리로 풀리지 않은 지적에는 같은 처리를 다시 고르지 않는다.' \
     '착륙한다면 착륙 기록에 `판단:` 한 줄(고른 처리, 남은 지적, 근거 재현)과 `리뷰하지 못한 범위` 를 남긴다.'; do
-    case $sec in *"$f"*) ;; *) bad "(b) 판단 문단에 '${f:0:50}...' 문장이 없다" ;; esac
+    case $sec in *"$f"*) ;; *) bad "(b) inspection.md 판단 절에 '${f:0:50}...' 문장이 없다" ;; esac
   done
   sec=$(awk '/^\*\*걸림\*\*/ { f = 1 } /^리뷰를 거듭해도 같은 지적이/ { f = 0 } f' "$sk" | joined)
-  case $sec in *'기본이 재리뷰다'*'(iii) 구현자가'*) ;; *) bad "(b) 걸림 문단에 재리뷰 기본과 예외 (iii) 가 없다" ;; esac
+  case $sec in *'기본이 재리뷰다'*'"닫힌 예외와 재리뷰" 대로'*) ;; *) bad "(b) 걸림 문단에 재리뷰 기본과 닫힌 예외 가리킴이 없다" ;; esac
+  ref_sec "$dir/references/inspection.md" '닫힌 예외와 재리뷰' | grep -qF -- '- (iii) 구현자가' || bad "(b) inspection.md 에 예외 (iii) 가 없다"
   # (c) 등급 절: 계기와 올림 규칙(올림은 이슈당 한 번)
   sec=$(awk '/^- \*\*한 칸 올려 다시 보낸다\*\*/ { f = 1; print; next } /^- \*\*사람에게 넘긴다\*\*/ { f = 0 } f' "$sk" | joined)
-  for f in '완료 기준을 못 채웠다, 검수에서 되돌려도 같은 지적이 풀리지 않는다고 판단했다.' \
-    '올림은 이슈당 한 번이다(`올림` 으로 센다). 이미 `올림 1` 이거나 가장 높은 등급이면 더 올리지 않고 `Regression warning` 만 싣고, 걸림 문단 뒤의 판단 문단에서 재리뷰, 기계 확인, 다음 PR 첫 할 일 가운데 고르며, 그것으로 풀리지 않는다고 판단할 때만 사람에게 넘긴다. 리뷰 등급은 그대로다.'; do
-    case $sec in *"$f"*) ;; *) bad "(c) 등급 절에 '${f:0:50}...' 문장이 없다" ;; esac
+  case $sec in *'완료 기준을 못 채웠다, 검수에서 되돌려도 같은 지적이 풀리지 않는다고 판단했다.'*) ;; *) bad "(c) 등급 절에 올려 보내는 계기 문장이 없다" ;; esac
+  sec=$(ref_sec "$dir/references/regression.md" '회귀 계기' | joined)
+  for f in '올림은 이슈당 한 번이다(`올림` 으로 센다). 이미 `올림 1` 이거나 가장 높은 등급이면 더 올리지 않고 `Regression warning` 만 싣고, `references/inspection.md` 의 판단 절에서 재리뷰, 기계 확인, 다음 PR 첫 할 일 가운데 고르며, 그것으로 풀리지 않는다고 판단할 때만 사람에게 넘긴다. 리뷰 등급은 그대로다.'; do
+    case $sec in *"$f"*) ;; *) bad "(c) regression.md '회귀 계기' 절에 '${f:0:50}...' 문장이 없다" ;; esac
   done
   # (d) 깨끗하다의 예외
   sec=$(awk '/^\*\*깨끗하다\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
-  case $sec in *'맞다. 단 걸림 문단 뒤의 판단 문단이 **다음 PR 첫 할 일** 로 넘긴 지적은, 착륙 기록에 `판단:` 줄이 있으면 받아들인 `blocker`/`major` 로 치지 않는다. 깨끗하면 8단계로 간다.'*) ;; *) bad "(d) 깨끗하다 정의에 다음 PR 첫 할 일 예외 문장이 없다" ;; esac
+  case $sec in *'맞다. 단 `references/inspection.md` 의 판단 절이 **다음 PR 첫 할 일** 로 넘긴 지적은, 착륙 기록에 `판단:` 줄이 있으면 받아들인 `blocker`/`major` 로 치지 않는다. 깨끗하면 8단계로 간다.'*) ;; *) bad "(d) 깨끗하다 정의에 다음 PR 첫 할 일 예외 문장이 없다" ;; esac
   # (e) 8단계 1항 착륙 기록
-  sec=$(awk '/^1\. \*\*착륙 기록\*\*/ { f = 1 } /^2\. 넣는다/ { f = 0 } f' "$sk" | joined)
-  case $sec in *'리뷰하지 못한 범위, 걸림 문단 뒤의 판단 문단에서 고른 처리가 있었으면 `판단:` 한 줄.'*) ;; *) bad "(e) 8단계 1항 착륙 기록에 '판단:' 한 줄 문장이 없다" ;; esac
+  awk '/^## 8\./ { f = 1 } f && /^1\. /' "$sk" | head -n 1 | grep -qxF '1. **착륙 기록**을 `<세션 scratchpad>/orch/` 에 파일로 쓴다: 싣는 것은 [`references/landing.md`](references/landing.md) 의 "착륙 기록" 대로다.' || bad "(e) 8단계 1항에 착륙 기록의 landing.md 가리킴이 없다"
+  sec=$(ref_sec "$dir/references/landing.md" '착륙 기록' | joined)
+  case $sec in *'리뷰하지 못한 범위, `references/inspection.md` 의 판단 절에서 고른 처리가 있었으면 `판단:` 한 줄.'*) ;; *) bad "(e) landing.md '착륙 기록' 절에 '판단:' 한 줄 문장이 없다" ;; esac
 }
 
 # 오케스트레이터 파일 자리와 agent 마다의 감시 경로, 판단 위임, 사람에게 넘기는 조건, 쓰이지 않는 셈의 부재(#109). 문장은 통째로, 그 절 안에서만 찾는다.
@@ -1611,7 +1685,7 @@ case_orch_delegation_static() {
   sk=$dir/SKILL.md
   # (a) 등급 절 '사람에게 넘긴다' 항목: 회귀 계기와 풀리지 않는 지적은 판단 문단이 고를 때만 넘긴다
   sec=$(item_in "$sk" '^## 서브에이전트의 크기' '^- [*][*]사람에게 넘긴다[*][*]:' | joined)
-  case $sec in *'회귀 계기와 검수에서 풀리지 않는 지적은 걸림 문단 뒤의 판단 문단이 사람에게 넘기기를 골랐을 때만 넘긴다.'*) ;;
+  case $sec in *'회귀 계기와 검수에서 풀리지 않는 지적은 `references/inspection.md` 의 판단 절이 사람에게 넘기기를 골랐을 때만 넘긴다.'*) ;;
     *) bad "(a) 등급 절 '사람에게 넘긴다' 항목에 판단 문단이 고를 때만 넘긴다는 문장이 없다" ;; esac
   # (b) 되돌림, 리뷰 라운드 셈은 없다: 상태 블록, 진행 목록 문단, watching.md
   blk=$(awk '/^\*\*상태 블록\*\*/ { f = 1 } f' "$sk")
@@ -1640,9 +1714,9 @@ case_orch_delegation_static() {
     case $sec in *"$f"*) bad "(d) SKILL.md 에 옛 감시 경로 문구 '$f' 가 남아 있다" ;; esac
   done
   # 감시를 건다, 깨운다 3항의 명령 틀은 그 agent 가 쓰는 곳만 받는다
-  for f in '  - **감시를 건다**' '  - **깨운다**'; do
-    awk -v h="$f" 'index($0, h) == 1 { g = 1; next } g && /^  - \*\*/ { exit } g && /^ *```/ { c = !c; next } g && c' "$sk" \
-      | grep -F 'in-flight.sh" --agent <id>' | grep -qF -- '--agent <id> --path <그 agent 가 쓰는 곳>... ' || bad "(d) '$f' 의 명령 틀이 '--path <그 agent 가 쓰는 곳>...' 이 아니다"
+  for f in "$sk:  - **감시를 건다**" "$dir/references/waking.md:## 깨운다"; do
+    awk -v h="${f#*:}" 'index($0, h) == 1 { g = 1; next } g && (/^  - \*\*/ || /^## /) { exit } g && /^ *```/ { c = !c; next } g && c' "${f%%:*}" \
+      | grep -F 'in-flight.sh" --agent <id>' | grep -qF -- '--agent <id> --path <그 agent 가 쓰는 곳>... ' || bad "(d) '${f#*:}' 의 명령 틀이 '--path <그 agent 가 쓰는 곳>...' 이 아니다"
   done
   # (e) 2, 6단계는 감시 경로 문장을 가리키고, 9단계 판정도 감시와 같은 경로를 쓴다
   local ptr='감시의 `--path` 는 "서브에이전트의 알림과 감시" 의 `--path` 문장대로 준다.'
@@ -1666,7 +1740,21 @@ case_orch_delegation_static() {
   [ "$(item_in "$sk" '^## 0[.] ' '^- [*][*]판단 위임[*][*]:')" = '- **판단 위임**: 사람이 묻지 말고 정하라고 판단을 맡겼으면 그 말을 인용하고 날짜를 적는다. 없으면 `없음`.' ] \
     || bad "(g) 0단계에 '판단 위임' 값 항목이 기대한 글로 없다"
   [ "$(printf '%s\n' "$blk" | awk '/^범위 </ { getline; print; exit }')" = '판단 위임 <없음 | "<사람의 말>" <YYYY-MM-DD>>' ] || bad "(g) 상태 블록 둘째 줄 다음이 '판단 위임' 줄이 아니다"
+  # 위임 중의 묻기는 references/judgment-delegation.md 로 옮겼다(#109): 4단계에는 가리킴만
   sec=$(awk '/^## 4\. / { f = 1; next } /^## / { f = 0 } f' "$sk" | joined)
+  case $sec in *'`판단 위임` 이 `없음` 이 아니면 [`references/judgment-delegation.md`](references/judgment-delegation.md) 대로 한다.'*) ;; *) bad "(g) 4단계에 judgment-delegation.md 가리킴이 없다" ;; esac
+  sec=$(tr '\n' ' ' < "$sk" | tr -s ' ')
+  for f in '`판단 위임` 이 있으면 묻지 않는다.' '기록된 결정을 바꾸거나 기각된 안을 되살리는 것이라도' '0단계 위치 질문, 8단계 권한 요청, 병렬 허락은' \
+    '사람 답(모아 둠), Q<k>` 로 적고 기다린다' '진행 중인 일은 서브에이전트가 일하는' '모아 둔 질문을 한 라운드로 묻고'; do
+    case $sec in *"$f"*) bad "(g) SKILL.md 에 judgment-delegation.md 로 옮긴 글 '${f:0:40}' 가 다시 있다" ;; esac
+  done
+  # 4: 머리에 4단계를 갈음한다는 새 문장을 두지 않는다(모아 둔 질문, 0단계 위치 질문 등은 여전히 4단계 꼴로 묻는다)
+  grep -qF '4단계 대신 이 문서대로 한다.' "$dir/references/judgment-delegation.md" && bad "(g) judgment-delegation.md 에 '4단계 대신 이 문서대로 한다.' 가 있다"
+  # 1: 9단계 끝낸다 바로 앞에 모아 둔 질문을 묻는 계기의 가리킴
+  sec=$(awk '/^## 9\./ { f = 1; next } /^## / { f = 0 } f' "$sk" | joined | tr -s ' ')
+  case $sec in *'진행 목록에 `사람 답(모아 둠)` 줄과 그 줄을 기다리는 줄만 남고 고를 frontier 도 지켜볼 PR 도 없으면 [`references/judgment-delegation.md`](references/judgment-delegation.md) 대로 모아 둔 질문을 묻는다. **끝낸다**:'*) ;;
+    *) bad "(g) 9단계 끝낸다 바로 앞에 모아 둔 질문의 judgment-delegation.md 가리킴이 없다" ;; esac
+  sec=$(ref_sec "$dir/references/judgment-delegation.md" '묻지 않고 정한다' | joined)
   for f in '`판단 위임` 이 있으면 묻지 않는다.' \
     '3단계의 "사람에게 묻는다" 질문 가운데 사내망, 실기기, 환경, 정책, 권한(hook, CI, 배포, 계정)이 있어야 끝나는 것 말고는 기록된 결정을 바꾸거나 기각된 안을 되살리는 것이라도 네가 정한다.' \
     '읽기 전용 실행으로 가를 수 있으면 그 결과로, 아니면 권고(첫 선택지)를 고른다.' \
@@ -1675,21 +1763,40 @@ case_orch_delegation_static() {
     '사람에게 남는 질문이 걸린 이슈는 진행 목록에 `사람 답(모아 둠), Q<k>` 로 적고 기다린다(아직 묻지 않았다).' \
     '진행 중인 일은 서브에이전트가 일하는 진행 목록 줄(grilling, 구현, 검수, 수정, 따라잡기)과 지켜볼 PR 이고, `사람 답(모아 둠)` 줄과 그 줄을 기다리는 줄은 세지 않는다.' \
     '고를 frontier 도, 이 줄 말고 진행 중인 일도, 지켜볼 PR 도 없으면 모아 둔 질문을 한 라운드로 묻고 그 줄을 `사람 답, Q<k>` 로 바꾼다.'; do
-    case $sec in *"$f"*) ;; *) bad "(g) 4단계에 '${f:0:40}...' 문장이 없다" ;; esac
+    case $sec in *"$f"*) ;; *) bad "(g) judgment-delegation.md 에 '${f:0:40}...' 문장이 없다" ;; esac
   done
-  case $sec in *'1단계 사람 몫'*) bad "(g) 4단계 위임 갈래가 아직 '1단계 사람 몫' 으로 가른다" ;; esac
-  [ "$(awk '/^## 1\. / { f = 1; next } /^## / { f = 0 } f && /^\| 사람 몫 \|/' "$sk")" = '| 사람 몫 | 사내망, 실기기, 계정, 사람의 판단이 있어야 끝난다(`판단 위임` 중에는 사람의 판단만으로는 사람 몫이 아니다(환경, 정책, 권한은 남는다), 4단계) | `ready-for-human`, 구현하지 않는다 |' ] \
+  case $sec in *'1단계 사람 몫'*) bad "(g) 위임 갈래가 아직 '1단계 사람 몫' 으로 가른다" ;; esac
+  [ "$(awk '/^## 1\. / { f = 1; next } /^## / { f = 0 } f && /^\| 사람 몫 \|/' "$sk")" = '| 사람 몫 | 사내망, 실기기, 계정, 사람의 판단이 있어야 끝난다(`판단 위임` 중에는 사람의 판단만으로는 사람 몫이 아니다(환경, 정책, 권한은 남는다), `references/judgment-delegation.md`) | `ready-for-human`, 구현하지 않는다 |' ] \
     || bad "(g) 1단계 갈래 표의 사람 몫 행에 판단 위임 예외가 기대한 글로 없다"
   printf '%s\n' "$blk" | grep -qxF '  #<y> 사람 답(모아 둠), Q<k>' || bad "(g) 상태 블록 진행 목록에 '#<y> 사람 답(모아 둠), Q<k>' 줄이 없다"
   sec=$(awk '/^맡는 이슈는/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
   case $sec in *'단계(`grilling`, `사람 답`, `사람 답(모아 둠)`, `구현 대기`, `구현`, `검수`, `수정`, `따라잡기`, `다음 PR 대기`, `사람 병합 대기`)'*) ;;
     *) bad "(g) 1단계 진행 목록 문단의 단계 목록에 '사람 답(모아 둠)' 이 없다" ;; esac
+  # 보고 항목과 범위 안 이슈의 꼴은 references/reporting.md 로 옮겼다(#109): 9단계에는 가리킴만
   sec=$(awk '/^## 9\./ { f = 1; next } f' "$sk" | joined)
+  case $sec in *'짧게 보고한다. 싣는 것과 범위 안에서 열려 있는 이슈를 적는 꼴은 [`references/reporting.md`](references/reporting.md) 대로다. 보고 직전에 `frontier.sh` 를 다시 돌려'*) ;;
+    *) bad "(g) 9단계에 reporting.md 가리킴이 없다" ;; esac
+  case $sec in *'**범위 안에서 열려 있는 이슈**는'*|*'이슈마다 상태 한 줄'*) bad "(g) 9단계에 reporting.md 로 옮긴 글이 다시 있다" ;; esac
+  sec=$(ref_sec "$dir/references/reporting.md" '범위 안에서 열려 있는 이슈' | joined)
   case $sec in *'**범위 안에서 열려 있는 이슈**는 보고에 진행 목록의 단계, 이름 붙은 막힘(`blocked_by #N` 또는 `선행 #N(본문)`, `사람 답`, `사람 답(모아 둠)`, `ready-for-human`, BUSY 와 세션 이름, `사람 병합 대기 PR #N`), 범위 밖 이유 가운데 하나로만 적는다.'*) ;;
-    *) bad "(g) 9단계 이름 붙은 막힘 목록에 '사람 답(모아 둠)' 이 없다" ;; esac
+    *) bad "(g) reporting.md 이름 붙은 막힘 목록에 '사람 답(모아 둠)' 이 없다" ;; esac
   sec=$(awk '/^\*\*끝낸다\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
   case $sec in *'마지막 보고에는 닫힌 이슈와 PR, 남은 이슈와 이유(사람이 풀어야 할 것 먼저), 지도 실행의 담당 밖 이슈, 함께 처리한 범위 밖 버그, `위임으로 정한 것`(줄마다 결정과 이슈 링크), 정리한 worktree 와 주인 없이 남은 것을 싣는다.'*) ;;
     *) bad "(g) 9단계 끝낸다의 마지막 보고에 '위임으로 정한 것' 이 없다" ;; esac
+}
+
+# SKILL.md 의 frontmatter 뒤 본문 글자 수 상한(#109). 압축 때 스킬은 앞 19,900 글자만 남는다
+# (Claude Code 2.1.337: content.slice(0, 5000*4 - 100 글자 마커), 2026-12-07 바이너리 상수). 머리 줄과 여유를 뺀 값이다.
+SKILL_BODY_MAX=18500
+body_chars() { perl -CSD -0777 -ne 's/\A---\n.*?\n---\n//s; print length' "$1"; }
+case_body_size_static() {
+  local n f
+  # references/*.md 안의 링크는 그 디렉터리 기준이다: 대상이 references/ 로 시작하면 references/references/ 로 풀린다(#109)
+  for f in "$SCRIPTS"/../references/*.md; do
+    grep -qE '\]\(references/' "$f" && bad "$(basename "$f") 에 references/ 로 시작하는 링크 대상이 있다"
+  done
+  n=$(body_chars "$SCRIPTS/../SKILL.md")
+  [ -n "$n" ] && [ "$n" -le "$SKILL_BODY_MAX" ] || bad "SKILL.md 본문이 $n 글자로 상한 $SKILL_BODY_MAX 를 넘는다(상세는 references 로 옮긴다)"
 }
 
 # 시험 범위: 내부 고리는 좁게, 최종 SHA 에서 전체 한 번, 커밋마다 전체는 없다(#80). 규칙이 든 블록은 통째로 같아야 한다(덧붙인 문장, 불릿이 있으면 진다).
@@ -1706,8 +1813,14 @@ case_copy_prep_static() { # 0단계 사본 준비 항목, 두 지시문 머리�
   local prep='- **사본 준비**: 시험을 돌리려면 사본에 걸어야 하는 설치물(`node_modules` 등)을 `temp-tree.sh --link` 목록으로, 저장소 밖에서 가져와야 하는 것을 `--copy` 로, uv 프로젝트(`uv.lock` 이 있는 디렉터리)마다 사본 venv 를 `--venv <그 디렉터리>` 로 정한다. Python venv 는 `--link` 하지 않는다(링크한 venv 는 사본이 아니라 주 체크아웃의 코드를 돌린다).'
   local def='`<사본 옵션>` 은 0단계에서 정한 `temp-tree.sh` 의 `--link`/`--copy`/`--venv` 목록이다.'
   local row='| `temp-tree.sh` | 던져 둘 사본(detached worktree) 만들기와 지우기. 의존성 symlink, 사본 venv(uv), 복사, 표식 파일 | 7, 리뷰어, 구현자 |'
-  got=$(item_in "$sk" '^## 0[.] ' '^- [*][*]사본 준비[*][*]:' | joined)
-  [ "$got" = "$prep " ] || bad "0단계 사본 준비 항목이 기대한 문장과 같지 않다: $got"
+  # 모양 규칙, 사본 준비 값은 references/setup.md 로 옮겼다(#109): 0단계에는 가리킴만
+  got=$(item_in "$dir/references/setup.md" '^## 모양 규칙, 사본 준비' '^- [*][*]사본 준비[*][*]:' | joined)
+  [ "$got" = "$prep " ] || bad "setup.md 사본 준비 항목이 기대한 문장과 같지 않다: $got"
+  [ "$(item_in "$sk" '^## 0[.] ' '^- [*][*]모양 규칙[*][*], ')" = '- **모양 규칙**, **사본 준비**: [`references/setup.md`](references/setup.md) 대로 정한다.' ] || bad "0단계에 모양 규칙, 사본 준비의 setup.md 가리킴이 없다"
+  for f in '`temp-tree.sh --link` 목록으로' '**판정 무관 경로**(어떤 시험도'; do
+    grep -qF -- "$f" "$sk" && bad "SKILL.md 에 setup.md 로 옮긴 글 '$f' 가 다시 있다"
+  done
+  item_in "$dir/references/setup.md" '^## 모양 규칙, 사본 준비' '^- [*][*]모양 규칙[*][*]:' | joined | grep -qF '**판정 무관 경로**(어떤 시험도 읽지 않는 경로' || bad "setup.md 모양 규칙 항목에 판정 무관 경로 문장이 없다"
   for f in "$dir/references/review-brief.md" "$ib"; do
     got=$(awk '/^---$/ { exit } { print }' "$f" | joined)
     case $got in *"$def"*) ;; *) bad "$(basename "$f") 머리(첫 --- 앞)에 <사본 옵션> 정의가 없다" ;; esac
@@ -1759,11 +1872,14 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
     '     오래 걸리는 것은 서브에이전트(`haiku`/`max`)에 맡기되'
     '     `<세션 scratchpad>/<N>-run` 을 scratch 로 정해 진행 목록 그 줄에 `재실행 scratch <경로>` 로 적고, 로그 파일을 그 안에 남기게 하고'
     '     판정 줄을 네가 직접 읽는다. 하위 에이전트의 "통과" 요약만으로 받지 않는다.'
-    '     그 지시에는 기다림 규칙을 넣는다(implement-brief 의 `**Waiting**` 줄을 그대로 옮긴다): 긴 실행은 그 실행 자체를'
-    '     `run_in_background` 로 띄우고 `&`, `nohup`, `setsid`, `( ... & )` 로 떼어 띄우지 않는다. 로그나 다른 task 출력을'
-    '     폴링하는 루프를 쓰지 않는다(꼭 써야 하면 `timeout` 으로 묶고 기다리는 실행이 끝나면 루프도 끝나게 한다). 마지막이'
-    '     아닌 턴을 끝내며 기다릴 때는 무엇을 기다리고 언제 끝날지 그 실행의 로그 경로와 함께 한 줄로 쓴다. 리포트 전에는 띄운'
-    '     백그라운드 실행이 끝나기를 기다리거나 `TaskStop` 하고, 멈춘 것을 리포트에 적어 아무것도 남기지 않는다.'
+    '     그 지시에는 [`references/inspection.md`](references/inspection.md) 의 "재실행 지시의 기다림 규칙" 을 넣는다.'
+  )
+  local review_wait=(
+    '그 지시에는 기다림 규칙을 넣는다(implement-brief 의 `**Waiting**` 줄을 그대로 옮긴다): 긴 실행은 그 실행 자체를'
+    '`run_in_background` 로 띄우고 `&`, `nohup`, `setsid`, `( ... & )` 로 떼어 띄우지 않는다. 로그나 다른 task 출력을'
+    '폴링하는 루프를 쓰지 않는다(꼭 써야 하면 `timeout` 으로 묶고 기다리는 실행이 끝나면 루프도 끝나게 한다). 마지막이'
+    '아닌 턴을 끝내며 기다릴 때는 무엇을 기다리고 언제 끝날지 그 실행의 로그 경로와 함께 한 줄로 쓴다. 리포트 전에는 띄운'
+    '백그라운드 실행이 끝나기를 기다리거나 `TaskStop` 하고, 멈춘 것을 리포트에 적어 아무것도 남기지 않는다.'
   )
   local review_5=(
     '5. **주장을 재현한다**: 결과를 좌우하는 주장 하나 이상을 사본에서 직접 재현한다. "수정 전에는 빨강" -> 수정 전 커밋'
@@ -1799,9 +1915,26 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
   exact_block '(e) review-brief mutate.sh 문단' "$(awk '/^`mutate.sh` checks the text/ { f = 1 } /^Never write to the PR/ { f = 0 } f' "$rb")" "${mutate_para[@]}"
   # (f) SKILL.md 7단계: 3항 (a) 불릿 전체, 5항 전체
   exact_block '(f) 7단계 3항 (a)' "$(awk '/^   - \(a\) \*\*재실행/ { f = 1 } /^   - \(b\)/ { f = 0 } f' "$sk")" "${review_a[@]}"
+  exact_block '(f) inspection.md 재실행 지시의 기다림 규칙' "$(ref_sec "$dir/references/inspection.md" '재실행 지시의 기다림 규칙' | sed '/^$/d')" "${review_wait[@]}"
+  # 증거 (b), (c) 와 EVIDENCE 라벨은 references/inspection.md 로 옮겼다(#109): 3항에는 가리킴만
+  grep -qxF -- '   - (b) **판정 줄**, (c) **이어 받기**: 1항에 `--verdict` 나 `--carry` 를 주면 [`references/inspection.md`](references/inspection.md) 의 "증거 (b), (c)" 대로 한다.' "$sk" \
+    || bad "(f) 7단계 3항에 증거 (b), (c) 의 inspection.md 가리킴 줄이 없다"
+  for f in '**스스로 계산해**' '`EVIDENCE OK` 는 받고' '이어 받은 결과를 다시'; do
+    grep -qF -- "$f" "$sk" && bad "(f) SKILL.md 에 inspection.md 로 옮긴 증거 글 '$f' 가 다시 있다"
+  done
+  all=$(ref_sec "$dir/references/inspection.md" '증거 (b), (c)' | joined)
+  for f in '- (b) **판정 줄**: 실행기가 실행 시점에 **스스로 계산해** 찍은 40자 SHA 가 든 판정 줄.' '- (c) **이어 받기**: 앞 SHA 의 결과를 받는다.' \
+    '`EVIDENCE OK` 는 받고 `RERUN` 은 다시 돌린다.'; do
+    case $all in *"$f"*) ;; *) bad "(f) inspection.md '증거 (b), (c)' 절에 '${f:0:40}...' 이 없다" ;; esac
+  done
   exact_block '(f) 7단계 5항' "$(awk '/^5\. \*\*주장을 재현한다\*\*/ { f = 1 } /^6\. / { f = 0 } f' "$sk")" "${review_5[@]}"
   # (g) 5단계 계약서 시험 항목 전체
-  exact_block '(g) 5단계 시험 항목' "$(awk '/^- \*\*시험\*\*/ { f = 1 } /^- \*\*PR\*\*/ { f = 0 } f' "$sk")" "${contract_test[@]}"
+  # 시험, PR 항목은 references/contract.md 로 옮겼다(#109): 5단계에는 가리킴만
+  exact_block '(g) contract.md 시험 항목' "$(ref_sec "$dir/references/contract.md" '시험, PR 항목' | awk '/^- \*\*시험\*\*/ { f = 1 } /^- \*\*PR\*\*/ { f = 0 } f')" "${contract_test[@]}"
+  [ "$(awk '/^## 5\. / { f = 1; next } /^## / { f = 0 } f && /^- \*\*시험\*\*/' "$sk")" = '- **시험**, **PR**: [`references/contract.md`](references/contract.md) 의 "시험, PR 항목" 대로 적는다.' ] || bad "(g) 5단계에 시험, PR 항목의 contract.md 가리킴이 없다"
+  for f in '시험마다 **이어 받기' '`커밋별 싼 검사:' '**마지막 PR 의 본문에**'; do
+    grep -qF -- "$f" "$sk" && bad "(g) SKILL.md 에 contract.md 로 옮긴 글 '$f' 가 다시 있다"
+  done
   # (h) sequence 카드 전체
   exact_block '(h) sequence 카드' "$(awk '$0 == "### sequence" { f = 1; next } /^### measure/ { f = 0 } f' "$dc")" "${seq_card[@]}"
 }
@@ -2175,6 +2308,7 @@ CASES=(
   '병합 방식 정적 검사:case_merge_method_static'
   '판단 규칙 정적 검사(숫자 상한 없음):case_judgment_static'
   '오케스트레이터 파일 자리, 판단 위임 정적 검사:case_orch_delegation_static'
+  'SKILL.md 본문 크기 상한 정적 검사:case_body_size_static'
   '사본 준비, <사본 옵션> 정적 검사(venv):case_copy_prep_static'
   '시험 범위 정적 검사(내부 고리 좁게, 최종 전체 한 번):case_test_scope_static'
   'in-flight 7 6 -> 0바이트 claim 이 판정을 막지 않는다:case_flight_empty_claim_file'
