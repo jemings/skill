@@ -1258,10 +1258,10 @@ case_where_stale_hidden_file() { # 숨은 파일 하나만 다르면 STALE
 }
 case_where_file_symlink_followed() { # 파일 링크는 따라간 내용으로 견준다: 같으면 SAME, 한쪽 대상이 달라지면 STALE
   where_setup; where_same_skill_md
-  echo same > "$WINST/skills/agent-dispatch/target"; echo same > "$WH/copy/skills/agent-dispatch/target"
-  ln -s target "$WINST/skills/agent-dispatch/l"; ln -s target "$WH/copy/skills/agent-dispatch/l"
+  echo same > "$WH/t_inst"; echo same > "$WH/t_copy"
+  ln -s "$WH/t_inst" "$WINST/skills/agent-dispatch/l"; ln -s "$WH/t_copy" "$WH/copy/skills/agent-dispatch/l"
   run_where "$(WCOPY)" --where; expect_rc 0; expect_out_has "VERDICT SAME"
-  echo changed > "$WINST/skills/agent-dispatch/target"
+  echo changed > "$WH/t_inst"
   run_where "$(WCOPY)" --where; expect_rc 0; expect_out_has "VERDICT STALE"
 }
 case_where_dir_symlink_loops() { # 자기를 가리키는 디렉터리 링크 둘이 양쪽에 있어도 멈추지 않고 SAME
