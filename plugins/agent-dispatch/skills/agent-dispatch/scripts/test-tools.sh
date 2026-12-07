@@ -484,10 +484,11 @@ t_tree_link_uv_venv() { # uv 가 만든 venv 의 --link 는 editable 이 없어�
   expect_rc 2; expect_err "py/.venv"; expect_err "uv venv"; expect_err "--venv py"
   expect_gone "$T/tmp4"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다"
 }
-t_tree_link_plain_venv() { # uv 표식도 editable 도 없는 venv 는 지금처럼 건다
+t_tree_link_plain_venv() { # uv 표식도 editable 도 없는 venv 와 pyvenv.cfg 가 없는 디렉터리(editable 표식이 있어도)는 지금처럼 건다
   setup_repo; fake_venv .venv 'home = /usr/bin' '{"url":"file:///src","dir_info":{"editable": false}}'
-  run temp-tree.sh add "$T/tmp5" main --link .venv
-  expect_rc 0; expect_last "$(cd "$T" && pwd -P)/tmp5"; [ -L "$T/tmp5/.venv" ] || bad "--link 가 걸리지 않았다"
+  fake_venv site 'home = /usr/bin' '{"url":"file:///src","dir_info":{"editable": true}}'; rm "$T/repo/site/pyvenv.cfg"
+  run temp-tree.sh add "$T/tmp5" main --link .venv --link site
+  expect_rc 0; expect_last "$(cd "$T" && pwd -P)/tmp5"; [ -L "$T/tmp5/.venv" ] && [ -L "$T/tmp5/site" ] || bad "--link 가 걸리지 않았다"
   run temp-tree.sh remove "$T/tmp5"; expect_rc 0; expect_gone "$T/tmp5"; expect_path "$T/repo/.venv/pyvenv.cfg"
 }
 t_tree_venv() { # --venv 는 사본의 DIR 에서 호출자 env 를 떼고 uv sync --offline --frozen 을 돌고, 마지막 줄은 사본 경로, remove 가 지운다
