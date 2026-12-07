@@ -1,0 +1,56 @@
+# 검수 상세 -- 재실행 지시, 증거 (b), (c), 닫힌 예외와 재리뷰
+
+SKILL.md 7단계에서 이어진다. 항 번호(1항, 3항 등)는 SKILL.md 7단계의 것이다.
+
+## 재실행 지시의 기다림 규칙
+
+그 지시에는 기다림 규칙을 넣는다(implement-brief 의 `**Waiting**` 줄을 그대로 옮긴다): 긴 실행은 그 실행 자체를
+`run_in_background` 로 띄우고 `&`, `nohup`, `setsid`, `( ... & )` 로 떼어 띄우지 않는다. 로그나 다른 task 출력을
+폴링하는 루프를 쓰지 않는다(꼭 써야 하면 `timeout` 으로 묶고 기다리는 실행이 끝나면 루프도 끝나게 한다). 마지막이
+아닌 턴을 끝내며 기다릴 때는 무엇을 기다리고 언제 끝날지 그 실행의 로그 경로와 함께 한 줄로 쓴다. 리포트 전에는 띄운
+백그라운드 실행이 끝나기를 기다리거나 `TaskStop` 하고, 멈춘 것을 리포트에 적어 아무것도 남기지 않는다.
+
+## 증거 (b), (c)
+
+- (b) **판정 줄**: 실행기가 실행 시점에 **스스로 계산해** 찍은 40자 SHA 가 든 판정 줄. SHA 가 PR `headRefOid` 와 같고,
+  줄에 계약서의 시험 id 가 들어 있고, 로그가 worktree 밖에 있어야 한다(8단계 뒷정리가 worktree 를 지운다). 에이전트가
+  인자로 넘긴 SHA 를 그대로 찍는 실행기는 안 된다. 실행기 코드에서 SHA 를 계산하는 `file:line` 을 확인한다. 판정은
+  1항에 `--verdict '<로그>=<판정 줄, SHA 자리는 {sha}>'` 를 더해 한다. 판정 줄 글자는 앞뒤 구분자까지 넣어 실패 줄에
+  맞지 않게 고유하게 쓴다(`--verdict` 는 줄의 어디서든 고정 문자열로 찾는다. 예: `통과: {sha}` 는 `불통과: <sha>` 에도
+  맞는다).
+- (c) **이어 받기**: 앞 SHA 의 결과를 받는다. 그 SHA 는 결과가 실제로 생산된 SHA 여야 한다(이어 받은 결과를 다시
+  이어 받지 않는다). 1항에 `--carry <그 SHA> [--may-touch '<계약서가 그 시험에 적은 이어 받기 허용 경로>']...` 를 더해
+  tree diff(`git diff --no-renames --name-only <sha> HEAD`, rename 은 옛 경로와 새 경로 둘 다)로 본다. base 가
+  움직였으면 형제 PR 의 변경도 그 시험의 입력이라 diff 에 든다. tree 가 같으면 받고, 다르면 diff 가 허용 경로에만 맞을
+  때 받는다. 선언이 없으면 tree 가 같을 때만.
+
+`EVIDENCE OK` 는 받고 `RERUN` 은 다시 돌린다. 라벨은 `verdict#<k> <로그>` 나 `carry#<k> <SHA 12자>` 이고 k 는 그
+옵션을 준 순번이다. 이 줄들은 `SHAPE` 와 exit 를 바꾸지 않는다(증거 부족은 PR 결함이 아니라
+"다시 돌려라"다).
+
+## 닫힌 예외와 재리뷰
+
+다음 닫힌 예외에 들 때만 기계 재검사(1, 3, 4항과, 리뷰가 살아남았다고
+한 변이를 `mutate.sh` 로 다시)로 끝낸다. 너의 "뜻이 안 바뀌었다"는 판단은 예외가 아니다. 파일 종류로도 가르지 않는다.
+시험 파일, fixture, 시험이 읽는 문서(SKILL.md 를 읽는 정적 검사 등)가 바뀐 Fix 는 모두 재리뷰한다.
+
+- (i) `git rev-parse <리뷰한 SHA>^{tree}` 와 `HEAD^{tree}` 가 같다(메시지, 이력만 바뀜). base 가 움직였으면 range-diff 가
+  비어 있다.
+- (ii) `리뷰한 SHA` 이후 diff 의 경로가 모두 0단계의 판정 무관 경로에 맞는다. 1항에 `--carry <리뷰한 SHA> --may-touch
+  '<판정 무관 ERE>'...` 를 더해 `EVIDENCE OK carry#<k> ...` 가 나와야 한다.
+- (iii) 구현자가 충돌 없이, 또는 기계적으로 풀었다고 보고한 따라잡기로, 패치가 같다. 명령은 0단계 `병합` 으로 갈린다.
+  - 커밋 보존: `git log -p -U0 --reverse <mb>..<리뷰한 SHA> | git patch-id --stable` 과
+    `git log -p -U0 --reverse <mb'>..HEAD | git patch-id --stable` 의 patch-id 열 목록(순서, 개수 포함)이 같다(`<mb>` 는
+    `git merge-base <리뷰한 SHA> origin/<base>`, `<mb'>` 는 `git merge-base HEAD origin/<base>`). 범위에 merge 커밋이 있거나
+    한쪽이 비면 예외가 아니다. `land.sh` 의 커밋 패치 판정과 같은 명령이다.
+  - 합침(squash): PR 고유 diff 의 patch-id 가 같다:
+    `git diff -U0 $(git merge-base <리뷰한 SHA> origin/<base>) <리뷰한 SHA> | git patch-id --stable` 과
+    `git diff -U0 $(git merge-base HEAD origin/<base>) HEAD | git patch-id --stable` 의 patch-id 열이 같다. 따라잡기 merge 커밋이
+    범위에 있어도 된다. 한쪽이 비면 예외가 아니다. `land.sh` 의 고유 diff 판정과 같은 명령이다.
+
+재리뷰는 1항 `SHAPE OK` 직후(예외 (ii) 는 1항의 `--carry` 로, (i) 은 `rev-parse`, (iii) 은 patch-id 비교로 직접) 3, 4항과 **나란히** 띄운다(새
+직렬 단계가 아니다). 대상은 커밋 보존이면 `리뷰한 SHA` 이후의 diff 다(base 가 움직였으면 `git range-diff`). 합침(squash)이면
+`git diff <리뷰한 SHA>..HEAD` 가 아니라(따라잡기 merge 뒤에는 형제 PR 의 파일까지 끌어온다) PR 고유 diff 둘
+(`git diff $(git merge-base <리뷰한 SHA> origin/<base>) <리뷰한 SHA>` 와 `git diff $(git merge-base HEAD origin/<base>) HEAD`)의
+비교다(review-brief 의 재리뷰 줄). 크기는 첫 리뷰 열보다 한 칸
+아래, 하한 `sonnet`/`high`. 가벼움 PR 은 처음부터 리뷰가 없으니 재리뷰도 없다.

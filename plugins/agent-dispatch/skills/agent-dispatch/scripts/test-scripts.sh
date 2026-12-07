@@ -1122,9 +1122,13 @@ case_agent_prose_static() {
   for f in '<세션 scratchpad>/<N>' '`<scratch>`' '`scratch <경로>`'; do
     case $w in *"$f"*) ;; *) bad "6단계에 '$f' 가 없다" ;; esac
   done
-  w=$(awk '/^   - \(a\) \*\*재실행\*\*/ { f = 1; print; next } f && /^   - \(b\)/ { f = 0 } f' "$sk")
+  # 재실행 지시의 기다림 규칙은 references/inspection.md 로 옮겼다(#109): 3항 (a) 에는 가리킴만
+  w=$(awk '/^   - \(a\) \*\*재실행\*\*/ { f = 1; print; next } f && /^   - \(b\)/ { f = 0 } f' "$sk" | joined)
+  case $w in *'그 지시에는 [`references/inspection.md`](references/inspection.md) 의 "재실행 지시의 기다림 규칙" 을 넣는다.'*) ;; *) bad "7단계 3항 (a) 에 inspection.md 기다림 규칙 가리킴이 없다" ;; esac
+  case $w in *'`nohup`'*|*'폴링하는 루프'*) bad "7단계 3항 (a) 에 inspection.md 로 옮긴 기다림 규칙이 다시 있다" ;; esac
+  w=$(ref_sec "$dir/references/inspection.md" '재실행 지시의 기다림 규칙')
   for f in '`run_in_background`' '`( ... & )`' '`timeout`' '`**Waiting**`' '그 실행의 로그 경로' '마지막이' '기다리거나 `TaskStop` 하고' '멈춘 것을 리포트에 적어'; do
-    case $w in *"$f"*) ;; *) bad "7단계 3항 (a) 에 '$f' 가 없다" ;; esac
+    case $w in *"$f"*) ;; *) bad "inspection.md '재실행 지시의 기다림 규칙' 절에 '$f' 가 없다" ;; esac
   done
   w=$(ref_sec "$wk" '리포트 뒤의 알림' | awk '/^근거:/ { exit } 1')
   for f in '`has not reported yet` 이면 위 감시와 판정 규칙을 따른다' '`report was delivered` 이고 `still running` 이면' \
@@ -1541,12 +1545,21 @@ case_merge_method_static() { # 병합 방식: 0단계 우선순위, 상태 블�
     case $sec in *"$f"*) ;; *) bad "(c) 7단계 1항에 '$f' 가 없다" ;; esac
   done
   # (d) 재리뷰 대상과 예외 (iii): 커밋 보존은 커밋 단위 목록, 합침은 PR 고유 diff 의 patch-id
-  sec=$(awk '/^\*\*걸림\*\*/ { f = 1 } /^## 8\./ { f = 0 } f' "$sk")
+  all=$(awk '/^\*\*걸림\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
+  for f in 'Fix 나 따라잡기 뒤에는 **기본이 재리뷰다**' \
+    'Fix 나 따라잡기가 돌아오면 [`references/inspection.md`](references/inspection.md) 의 "닫힌 예외와 재리뷰" 대로 재리뷰를 띄우거나 기계 재검사로 끝낸다.'; do
+    case $all in *"$f"*) ;; *) bad "(d) 7단계 걸림 문단에 '${f:0:40}...' 이 없다" ;; esac
+  done
+  for f in '(iii) 구현자가' 'patch-id' '재리뷰는 1항 `SHAPE OK` 직후'; do
+    grep -qF -- "$f" "$sk" && bad "(d) SKILL.md 에 inspection.md 로 옮긴 글 '$f' 가 다시 있다"
+  done
+  # 닫힌 예외와 재리뷰 상세(references/inspection.md 의 그 절, #109)
+  sec=$(ref_sec "$dir/references/inspection.md" '닫힌 예외와 재리뷰')
   all=$(printf '%s\n' "$sec" | joined)
   for f in '구현자가 충돌 없이, 또는 기계적으로 풀었다고 보고한 따라잡기로' \
     '`git diff -U0 $(git merge-base <리뷰한 SHA> origin/<base>) <리뷰한 SHA> | git patch-id --stable` 과 `git diff -U0 $(git merge-base HEAD origin/<base>) HEAD | git patch-id --stable`' \
-    '합침(squash)이면 `git diff <리뷰한 SHA>..HEAD` 가 아니라' 'Fix 나 따라잡기 뒤에는 **기본이 재리뷰다**'; do
-    case $all in *"$f"*) ;; *) bad "(d) 7단계 걸림에 '$f' 가 없다" ;; esac
+    '합침(squash)이면 `git diff <리뷰한 SHA>..HEAD` 가 아니라' '다음 닫힌 예외에 들 때만 기계 재검사'; do
+    case $all in *"$f"*) ;; *) bad "(d) inspection.md '닫힌 예외와 재리뷰' 절에 '$f' 가 없다" ;; esac
   done
   # 두 갈래 불릿 전체: 각 갈래가 land.sh 의 어느 판정(커밋 패치 판정, 고유 diff 판정)과 같은 명령인지
   exact_block '(d) 예외 (iii) 커밋 보존 갈래' "$(printf '%s\n' "$sec" | awk '/^  - 커밋 보존:/ { f = 1 } /^  - 합침\(squash\):/ { f = 0 } f')" "${keep_bullet[@]}"
@@ -1618,14 +1631,15 @@ case_judgment_static() { # 상한 문구 부재, 판단 문단의 규칙 문장,
   sec=$(awk '/^리뷰를 거듭해도 같은 지적이/ { f = 1 } /^## 8\./ { f = 0 } f' "$sk" | joined)
   [ -n "$sec" ] || bad "(b) 7단계에 판단 문단이 없다"
   for f in '리뷰를 거듭해도 같은 지적이 남거나 새 지적이 이어지면, 남은 지적의 크기와 성격을 보고 다음 중 하나를 네가 고른다. 숫자 상한은 두지 않는다.' \
-    '- 재리뷰 한 번 더. - **기계 확인**: 남은 지적이 모두 판정 술어(이름 붙은 시험의 빨강->초록, `mutate.sh` 의 SURVIVED->KILLED, 고정 문자열 grep)로 가를 수 있고, 그 술어를 Fix 를 보내기 **전에** 정해 둘 수 있을 때. 이 처리는 위의 닫힌 예외 (i)~(iii) 규칙보다 앞선다. Fix 뒤 그 술어와 1, 3, 4항으로 끝내고, Fix diff 가 지적의 경로에만 닿는지 `pr-check.sh --carry <리뷰한 SHA> --may-touch '\''<지적 경로>'\''` 로 본다.' \
+    '- 재리뷰 한 번 더. - **기계 확인**: 남은 지적이 모두 판정 술어(이름 붙은 시험의 빨강->초록, `mutate.sh` 의 SURVIVED->KILLED, 고정 문자열 grep)로 가를 수 있고, 그 술어를 Fix 를 보내기 **전에** 정해 둘 수 있을 때. 이 처리는 `references/inspection.md` 의 닫힌 예외 (i)~(iii) 규칙보다 앞선다. Fix 뒤 그 술어와 1, 3, 4항으로 끝내고, Fix diff 가 지적의 경로에만 닿는지 `pr-check.sh --carry <리뷰한 SHA> --may-touch '\''<지적 경로>'\''` 로 본다.' \
     '- **다음 PR 첫 할 일**: 같은 이슈에 다음 PR 이 있고 남은 지적이 완료 기준을 깨지 않을 때. 계약서의 그 PR 할 일 맨 앞에 재현, 기대, 출처 PR 과 SHA 를 적는다. 한 번 넘긴 지적은 다시 넘기지 않는다. - 한 칸 올림(등급 절, 올림을 아직 쓰지 않았을 때). - 사람에게 넘긴다(위 처리로 풀리지 않는다고 판단했을 때).' \
     '고른 처리로 풀리지 않은 지적에는 같은 처리를 다시 고르지 않는다.' \
     '착륙한다면 착륙 기록에 `판단:` 한 줄(고른 처리, 남은 지적, 근거 재현)과 `리뷰하지 못한 범위` 를 남긴다.'; do
     case $sec in *"$f"*) ;; *) bad "(b) 판단 문단에 '${f:0:50}...' 문장이 없다" ;; esac
   done
   sec=$(awk '/^\*\*걸림\*\*/ { f = 1 } /^리뷰를 거듭해도 같은 지적이/ { f = 0 } f' "$sk" | joined)
-  case $sec in *'기본이 재리뷰다'*'(iii) 구현자가'*) ;; *) bad "(b) 걸림 문단에 재리뷰 기본과 예외 (iii) 가 없다" ;; esac
+  case $sec in *'기본이 재리뷰다'*'"닫힌 예외와 재리뷰" 대로'*) ;; *) bad "(b) 걸림 문단에 재리뷰 기본과 닫힌 예외 가리킴이 없다" ;; esac
+  ref_sec "$dir/references/inspection.md" '닫힌 예외와 재리뷰' | grep -qF -- '- (iii) 구현자가' || bad "(b) inspection.md 에 예외 (iii) 가 없다"
   # (c) 등급 절: 계기와 올림 규칙(올림은 이슈당 한 번)
   sec=$(awk '/^- \*\*한 칸 올려 다시 보낸다\*\*/ { f = 1; print; next } /^- \*\*사람에게 넘긴다\*\*/ { f = 0 } f' "$sk" | joined)
   case $sec in *'완료 기준을 못 채웠다, 검수에서 되돌려도 같은 지적이 풀리지 않는다고 판단했다.'*) ;; *) bad "(c) 등급 절에 올려 보내는 계기 문장이 없다" ;; esac
@@ -1805,11 +1819,14 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
     '     오래 걸리는 것은 서브에이전트(`haiku`/`max`)에 맡기되'
     '     `<세션 scratchpad>/<N>-run` 을 scratch 로 정해 진행 목록 그 줄에 `재실행 scratch <경로>` 로 적고, 로그 파일을 그 안에 남기게 하고'
     '     판정 줄을 네가 직접 읽는다. 하위 에이전트의 "통과" 요약만으로 받지 않는다.'
-    '     그 지시에는 기다림 규칙을 넣는다(implement-brief 의 `**Waiting**` 줄을 그대로 옮긴다): 긴 실행은 그 실행 자체를'
-    '     `run_in_background` 로 띄우고 `&`, `nohup`, `setsid`, `( ... & )` 로 떼어 띄우지 않는다. 로그나 다른 task 출력을'
-    '     폴링하는 루프를 쓰지 않는다(꼭 써야 하면 `timeout` 으로 묶고 기다리는 실행이 끝나면 루프도 끝나게 한다). 마지막이'
-    '     아닌 턴을 끝내며 기다릴 때는 무엇을 기다리고 언제 끝날지 그 실행의 로그 경로와 함께 한 줄로 쓴다. 리포트 전에는 띄운'
-    '     백그라운드 실행이 끝나기를 기다리거나 `TaskStop` 하고, 멈춘 것을 리포트에 적어 아무것도 남기지 않는다.'
+    '     그 지시에는 [`references/inspection.md`](references/inspection.md) 의 "재실행 지시의 기다림 규칙" 을 넣는다.'
+  )
+  local review_wait=(
+    '그 지시에는 기다림 규칙을 넣는다(implement-brief 의 `**Waiting**` 줄을 그대로 옮긴다): 긴 실행은 그 실행 자체를'
+    '`run_in_background` 로 띄우고 `&`, `nohup`, `setsid`, `( ... & )` 로 떼어 띄우지 않는다. 로그나 다른 task 출력을'
+    '폴링하는 루프를 쓰지 않는다(꼭 써야 하면 `timeout` 으로 묶고 기다리는 실행이 끝나면 루프도 끝나게 한다). 마지막이'
+    '아닌 턴을 끝내며 기다릴 때는 무엇을 기다리고 언제 끝날지 그 실행의 로그 경로와 함께 한 줄로 쓴다. 리포트 전에는 띄운'
+    '백그라운드 실행이 끝나기를 기다리거나 `TaskStop` 하고, 멈춘 것을 리포트에 적어 아무것도 남기지 않는다.'
   )
   local review_5=(
     '5. **주장을 재현한다**: 결과를 좌우하는 주장 하나 이상을 사본에서 직접 재현한다. "수정 전에는 빨강" -> 수정 전 커밋'
@@ -1845,6 +1862,18 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
   exact_block '(e) review-brief mutate.sh 문단' "$(awk '/^`mutate.sh` checks the text/ { f = 1 } /^Never write to the PR/ { f = 0 } f' "$rb")" "${mutate_para[@]}"
   # (f) SKILL.md 7단계: 3항 (a) 불릿 전체, 5항 전체
   exact_block '(f) 7단계 3항 (a)' "$(awk '/^   - \(a\) \*\*재실행/ { f = 1 } /^   - \(b\)/ { f = 0 } f' "$sk")" "${review_a[@]}"
+  exact_block '(f) inspection.md 재실행 지시의 기다림 규칙' "$(ref_sec "$dir/references/inspection.md" '재실행 지시의 기다림 규칙' | sed '/^$/d')" "${review_wait[@]}"
+  # 증거 (b), (c) 와 EVIDENCE 라벨은 references/inspection.md 로 옮겼다(#109): 3항에는 가리킴만
+  grep -qxF -- '   - (b) **판정 줄**, (c) **이어 받기**: 1항에 `--verdict` 나 `--carry` 를 주면 [`references/inspection.md`](references/inspection.md) 의 "증거 (b), (c)" 대로 한다.' "$sk" \
+    || bad "(f) 7단계 3항에 증거 (b), (c) 의 inspection.md 가리킴 줄이 없다"
+  for f in '**스스로 계산해**' '`EVIDENCE OK` 는 받고' '이어 받은 결과를 다시'; do
+    grep -qF -- "$f" "$sk" && bad "(f) SKILL.md 에 inspection.md 로 옮긴 증거 글 '$f' 가 다시 있다"
+  done
+  all=$(ref_sec "$dir/references/inspection.md" '증거 (b), (c)' | joined)
+  for f in '- (b) **판정 줄**: 실행기가 실행 시점에 **스스로 계산해** 찍은 40자 SHA 가 든 판정 줄.' '- (c) **이어 받기**: 앞 SHA 의 결과를 받는다.' \
+    '`EVIDENCE OK` 는 받고 `RERUN` 은 다시 돌린다.'; do
+    case $all in *"$f"*) ;; *) bad "(f) inspection.md '증거 (b), (c)' 절에 '${f:0:40}...' 이 없다" ;; esac
+  done
   exact_block '(f) 7단계 5항' "$(awk '/^5\. \*\*주장을 재현한다\*\*/ { f = 1 } /^6\. / { f = 0 } f' "$sk")" "${review_5[@]}"
   # (g) 5단계 계약서 시험 항목 전체
   exact_block '(g) 5단계 시험 항목' "$(awk '/^- \*\*시험\*\*/ { f = 1 } /^- \*\*PR\*\*/ { f = 0 } f' "$sk")" "${contract_test[@]}"
