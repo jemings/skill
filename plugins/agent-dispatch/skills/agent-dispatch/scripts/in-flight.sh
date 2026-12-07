@@ -25,8 +25,8 @@
 # --where(읽기 전용. 인자를 받지 않고 git, gh, repo 없이 돈다. 언제나 exit 0, 인자를 주면 exit 2). 줄 단위로 낸다:
 #   WHERE plugin|copy <경로>               이 스킬 디렉터리(심볼릭 링크를 푼 실제 경로)가 설치된 플러그인 안인가
 #   INSTALLED <키> <version> <installPath>  $CFG/plugins/installed_plugins.json 의 agent-dispatch@* 항목마다
-#   VERDICT <값>                           PLUGIN 플러그인 / SAME 사본이고 SKILL.md 가 설치본과 같다 /
-#                                          STALE 사본이고 설치본과 SKILL.md 가 다르다 / NONE 사본이고 설치본이 없다 /
+#   VERDICT <값>                           PLUGIN 플러그인 / SAME 사본이고 스킬 디렉터리 내용이 설치본과 같다 /
+#                                          STALE 사본이고 스킬 디렉터리 내용이 설치본과 다르다 / NONE 사본이고 설치본이 없다 /
 #                                          UNKNOWN JSON 이 깨졌거나 jq 가 없다
 #
 # --agent(한 줄 "<판정> <id> <분> <가장 늦은 흔적>", 근거는 그 아래 들여 쓴 줄. 판정은 exit 0, 인자 오류는 exit 2).
@@ -248,6 +248,20 @@ fi
 if [ "$mode" = where ]; then
   [ $# = 0 ] && [ -z "$repo" ] || die "--where 는 인자를 받지 않는다: $*"
   D=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+  shopt -s dotglob
+  tree_files() { # <루트> [상대 디렉터리/] -- 루트 아래 일반 파일의 상대 경로를 줄마다 낸다(숨은 파일 포함)
+    local f
+    for f in "$1/${2:-}"*; do
+      if [ -d "$f" ]; then tree_files "$1" "${f#"$1/"}/"
+      elif [ -f "$f" ]; then echo "${f#"$1/"}"
+      fi
+    done
+  }
+  same_tree() { # <디렉터리> <디렉터리> -- 파일 목록이 같고 파일마다 내용이 같다
+    local list f; list=$(tree_files "$1")
+    [ "$list" = "$(tree_files "$2")" ] || return 1
+    while IFS= read -r f; do [ -z "$f" ] || cmp -s "$1/$f" "$2/$f" || return 1; done <<<"$list"
+  }
   entries= verdict=
   if [ ! -f "$CFG/plugins/installed_plugins.json" ]; then verdict=NONE
   elif ! command -v jq >/dev/null 2>&1; then verdict=UNKNOWN
@@ -265,7 +279,7 @@ if [ "$mode" = where ]; then
       [ -n "$ip" ] || continue
       P=$(CDPATH= cd -- "$ip/skills/agent-dispatch" 2>/dev/null && pwd -P) || continue
       if [ "$P" = "$D" ]; then where=plugin verdict=PLUGIN; break; fi
-      [ "$verdict" = SAME ] || ! cmp -s "$D/SKILL.md" "$P/SKILL.md" 2>/dev/null || verdict=SAME
+      [ "$verdict" = SAME ] || ! same_tree "$D" "$P" || verdict=SAME
     done <<<"$entries"
   fi
   echo "WHERE $where $D"
