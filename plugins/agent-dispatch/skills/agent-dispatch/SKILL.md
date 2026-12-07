@@ -36,7 +36,7 @@ description: >-
 | `frontier.sh` | 범위 질의 + 담당 필터. 이슈마다 READY/BLOCKED/OTHERS. 막힘은 blocked_by 링크와 본문 맨 앞의 선행 줄 둘 다(본문이면 5열에 사유) | 1, 9 |
 | `in-flight.sh` | 다른 세션이 쥐었는지 판정(BUSY/MAYBE/HELD/FREE), claim/release, `--where`, `--peers`, `--agent`(서브에이전트 정체 판정 WORKING/STALLED/UNKNOWN, `--wait` 로 감시) | 0, 1, 5, 6, 7 |
 | `pr-check.sh` | PR 모양: 열림, draft(`--draft`), 대상, HEAD 일치, 깨끗한 트리, 충돌, `Closes #N`, 금지 trailer, 금지 경로. 증거 판정: 판정 줄(`--verdict`), 이어 받기(`--carry`/`--may-touch`) -> EVIDENCE OK/RERUN | 7 |
-| `temp-tree.sh` | 던져 둘 사본(detached worktree) 만들기와 지우기. 의존성 symlink, 복사, 표식 파일 | 7, 리뷰어, 구현자 |
+| `temp-tree.sh` | 던져 둘 사본(detached worktree) 만들기와 지우기. 의존성 symlink, 사본 venv(uv), 복사, 표식 파일 | 7, 리뷰어, 구현자 |
 | `mutate.sh` | 변이 하나를 걸고 시험을 돌린 뒤 되돌린다. KILLED/SURVIVED | 7, 리뷰어 |
 | `land.sh` | 기록을 이슈에 남기고, ready, 대상 변경, 병합(저장소 착륙 명령 또는 gh), 스택 앞 층 닫기, 뒷정리. 저장소 명령(검사, 병합 전)이 있으면 착륙 tip(커밋 보존은 rebase 와 커밋 패치 판정, squash 는 base 를 merge 로 합치고 고유 diff 판정), 검사, 병합 전 커밋, base 이동 시 재시도 | 8 |
 | `wait-prs.sh` | 사람이 넣어야 하는 PR, 남의 PR 을 지켜본다 | 9 |
@@ -179,8 +179,9 @@ bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --where
   `--forbid-trailer`/`--forbid-path` 로 옮긴다. **판정 무관 경로**(어떤 시험도 읽지 않는 경로: version 파일, CHANGELOG
   등)를 ERE 목록으로 정한다. 7단계 "걸림"의 재리뷰 예외 (ii) 가 `--may-touch` 로 쓴다. 시험이 읽는 문서(SKILL.md 를 읽는
   정적 검사, 모든 파일을 읽는 문자 검사 등)는 넣지 않는다.
-- **사본 준비**: 시험을 돌리려면 사본에 걸어야 하는 설치물(`node_modules`, `.venv` 등)을 `temp-tree.sh --link` 목록으로,
-  저장소 밖에서 가져와야 하는 것을 `--copy` 로 정한다.
+- **사본 준비**: 시험을 돌리려면 사본에 걸어야 하는 설치물(`node_modules` 등)을 `temp-tree.sh --link` 목록으로,
+  저장소 밖에서 가져와야 하는 것을 `--copy` 로, uv 프로젝트(`uv.lock` 이 있는 디렉터리)마다 사본 venv 를 `--venv <그 디렉터리>`
+  로 정한다. Python venv 는 `--link` 하지 않는다(링크한 venv 는 사본이 아니라 주 체크아웃의 코드를 돌린다).
 - **원칙**: 서브에이전트에게 넘길 상시 선호(기각한 안을 다시 권하지 않는다, 땜질보다 구조 등).
 
 ## 1. frontier 를 고르고 나눈다
@@ -482,7 +483,7 @@ BUSY 와 세션 이름, `사람 병합 대기 PR #N`), 범위 밖 이유 가운�
 
 ```
 위치 <VERDICT>, <답|해당 없음>
-범위 <지도 #M | 질의 "q">, 담당 <me|조건>, base <b>, 착륙 <--via '<명령>' | gh[ --check '<명령>'][ --pre-merge '<명령>'][ --push-env K=V]...>, 병합 <rebase|squash|merge>, 라벨 <셋>, 모양 <forbid 목록, 판정 무관 ERE>, 사본 <link/copy 목록>, 원칙 <한 줄>
+범위 <지도 #M | 질의 "q">, 담당 <me|조건>, base <b>, 착륙 <--via '<명령>' | gh[ --check '<명령>'][ --pre-merge '<명령>'][ --push-env K=V]...>, 병합 <rebase|squash|merge>, 라벨 <셋>, 모양 <forbid 목록, 판정 무관 ERE>, 사본 <link/copy/venv 목록>, 원칙 <한 줄>
 처리한 착륙: #<PR>(#<이슈>[, 범위 밖 버그][, 유발 #<n>]) ...
 범위 밖으로 낸 이슈(즉시 진행 불가 버그, 버그 아닌 이슈): #<n> <이유> | 없음
 공용화 후보: <손 절차> x<횟수> -> <도구 이슈 #n | 기존 도구 확장 | 일회용> | 없음

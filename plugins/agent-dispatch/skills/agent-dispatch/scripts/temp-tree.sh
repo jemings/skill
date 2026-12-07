@@ -2,19 +2,25 @@
 # temp-tree.sh -- 커밋 하나를 던져 둘 사본(detached worktree)으로 꺼내고, 끝나면 지운다(agent-dispatch 7단계, 리뷰어, 구현자).
 # 검수, 변이, 수정 전 커밋의 빨강 확인처럼 남의 worktree 를 건드리지 않고 다른 커밋을 돌려야 할 때 쓴다. 저장소 안에서 돌린다.
 #
-#   temp-tree.sh add <경로> <커밋> [--link REL]... [--copy SRC:REL]... [--file REL=TEXT]...
+#   temp-tree.sh add <경로> <커밋> [--link REL]... [--copy SRC:REL]... [--file REL=TEXT]... [--venv DIR]...
 #   temp-tree.sh remove <경로>
 #
-#   --link REL       주 체크아웃의 REL(설치된 의존성: node_modules, .venv 따위)을 사본의 같은 자리에 symlink 로 건다.
-#                    사본에서 시험 실행기가 의존성 없이 소리 없이 죽는 것을 막는다
+#   --link REL       주 체크아웃의 REL(설치된 의존성: node_modules 따위)을 사본의 같은 자리에 symlink 로 건다.
+#                    사본에서 시험 실행기가 의존성 없이 소리 없이 죽는 것을 막는다. Python venv 중 uv venv 와 editable
+#                    설치 venv 는 거절한다(exit 2, --venv 를 쓴다): 링크한 venv 는 사본이 아니라 주 체크아웃의 코드를 돌린다
 #   --copy SRC:REL   SRC(파일이나 디렉터리)를 사본의 REL 로 복사한다. symlink 를 거절하는 도구(git apply 등)가 읽을 것은 이것으로
 #   --file REL=TEXT  사본의 REL 에 TEXT 한 줄을 쓴다(표식 파일)
+#   --venv DIR       --link, --copy, --file 을 적용한 뒤 사본의 DIR 에서 uv sync --offline --frozen 을 돌아 사본 venv
+#                    (<사본>/DIR/.venv)를 만든다. 호출자의 UV_PROJECT_ENVIRONMENT 는 넘기지 않고, uv 의 출력은 stderr 로 간다.
+#                    추적되지 않는 uv.lock 은 --copy 로 넣는다. DIR 은 사본 안에 있어야 하고, --venv 를 주면 Python venv
+#                    (pyvenv.cfg 가 있는 것)의 --link 는 표식과 상관없이 거절한다(exit 2): uv 는 DIR 위의 프로젝트 루트 .venv 를 쓴다
 #
-# add 는 마지막 줄에 사본의 절대 경로를 낸다. 경로가 이미 있으면 exit 2. remove 는 --link 로 건 symlink 를 먼저 걷고
+# add 는 마지막 줄에 사본의 절대 경로를 낸다. 경로가 이미 있으면 exit 2. 사본을 만든 뒤의 실패(링크, 복사, 파일, sync)는
+# 사본을 지우고 exit 2 로 끝나므로 같은 명령을 다시 돌릴 수 있다. remove 는 --link 로 건 symlink 를 먼저 걷고
 # git worktree remove --force 로 지운다(주 체크아웃이나 git 이 모르는 경로면 exit 2). 주 체크아웃은
 # git worktree list 의 첫 줄이다.
 # 헤더 규칙: 도움말(-h)은 2행부터 첫 비주석 줄 직전까지 낸다.
-# 필요한 것: bash, git.
+# 필요한 것: bash, git(--venv 는 uv).
 set -euo pipefail
 
 die() { echo "temp-tree: $*" >&2; exit 2; }
@@ -26,16 +32,17 @@ case $cmd in -h|--help) usage; exit 0 ;; add|remove) ;; *) die "add 나 remove �
 main=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}')
 [ -n "$main" ] || die "git 저장소 안에서 돌려라"
 rec() { echo "$(git -C "$1" rev-parse --absolute-git-dir)/temp-tree-links"; }  # 사본의 git 디렉터리 안 -- 작업 트리를 더럽히지 않는다
+drop_links() {
+  local r rel; r=$(rec "$1"); [ -f "$r" ] || return 0
+  while IFS= read -r rel; do if [ -L "$1/$rel" ]; then rm -f "$1/$rel"; fi; done < "$r"
+}
 
 if [ "$cmd" = remove ]; then
   [ $# = 1 ] || die "remove <경로>"
   p=$(cd "$1" 2>/dev/null && pwd -P) || die "경로가 없다: $1"
   [ "$p" != "$(cd "$main" && pwd -P)" ] || die "주 체크아웃은 지우지 않는다: $p"
   git worktree list --porcelain | grep -qxF "worktree $p" || die "git worktree 가 아니다: $p"
-  r=$(rec "$p")
-  if [ -f "$r" ]; then
-    while IFS= read -r rel; do if [ -L "$p/$rel" ]; then rm -f "$p/$rel"; fi; done < "$r"
-  fi
+  drop_links "$p"
   git worktree remove --force "$p"
   echo "removed $p"; exit 0
 fi
@@ -43,20 +50,43 @@ fi
 [ $# -ge 2 ] || die "add <경로> <커밋> [옵션...]"
 path=$1 commit=$2; shift 2
 [ ! -e "$path" ] || die "경로가 이미 있다: $path"
-links=() copies=() files=()
+links=() copies=() files=() venvs=()
 while [ $# -gt 0 ]; do
   case $1 in
     --link) [ -n "${2:-}" ] || die "--link 에 값을 줘라"; links+=("$2"); shift 2 ;;
     --copy) [[ ${2:-} == ?*:?* ]] || die "--copy 는 SRC:REL 이다"; copies+=("$2"); shift 2 ;;
     --file) [[ ${2:-} == ?*=* ]] || die "--file 은 REL=TEXT 다"; files+=("$2"); shift 2 ;;
+    --venv) [ -n "${2:-}" ] || die "--venv 에 값을 줘라"; venvs+=("$2"); shift 2 ;;
     *) die "모르는 인자: $1" ;;
   esac
 done
-for rel in ${links[@]+"${links[@]}"}; do [ -e "$main/$rel" ] || die "주 체크아웃에 $rel 이 없다"; done
+uv_mark='^uv = ' editable_mark='"editable": *true'
+venv_link_refusal() {
+  local v=$main/$1 du
+  [ -f "$v/pyvenv.cfg" ] || return 0
+  if grep -q "$uv_mark" "$v/pyvenv.cfg"; then echo "uv venv"; return 0; fi
+  for du in "$v"/lib/*/site-packages/*.dist-info/direct_url.json; do
+    if [ -f "$du" ] && grep -q "$editable_mark" "$du"; then echo "editable 설치 venv($(basename "$(dirname "$du")"))"; return 0; fi
+  done
+}
+for rel in ${links[@]+"${links[@]}"}; do
+  [ -e "$main/$rel" ] || die "주 체크아웃에 $rel 이 없다"
+  why=$(venv_link_refusal "$rel")
+  [ -z "$why" ] || die "--link $rel 은 $why 라 걸지 않는다(링크한 venv 는 사본이 아니라 주 체크아웃의 코드를 돌린다). --venv $(dirname "$rel") 를 쓴다"
+  [ ${#venvs[@]} -eq 0 ] || [ ! -f "$main/$rel/pyvenv.cfg" ] || die "--link $rel 은 Python venv 라 --venv 와 함께 걸지 않는다(--venv 가 사본 자신의 venv 를 만든다. uv 가 링크한 venv 에 sync 하면 주 체크아웃 venv 가 바뀐다)"
+done
 for c in ${copies[@]+"${copies[@]}"}; do [ -e "${c%%:*}" ] || die "--copy 원본이 없다: ${c%%:*}"; done
+[ ${#venvs[@]} -eq 0 ] || command -v uv >/dev/null || die "--venv 에는 uv 가 필요한데 PATH 에 없다"
 
 git worktree add -q --detach "$path" "$commit"
 p=$(cd "$path" && pwd -P)
+rollback() {
+  drop_links "$p" 2>/dev/null || true
+  git worktree remove --force "$p" >/dev/null 2>&1 || true
+  if [ -e "$p" ]; then rm -rf -- "$p"; git worktree prune; fi
+  exit 2
+}
+trap rollback EXIT
 r=$(rec "$p"); : > "$r"
 for rel in ${links[@]+"${links[@]}"}; do
   mkdir -p "$(dirname "$p/$rel")"
@@ -69,4 +99,10 @@ done
 for f in ${files[@]+"${files[@]}"}; do
   rel=${f%%=*}; mkdir -p "$(dirname "$p/$rel")"; printf '%s\n' "${f#*=}" > "$p/$rel"
 done
+for d in ${venvs[@]+"${venvs[@]}"}; do
+  real=$(cd "$p/$d" 2>/dev/null && pwd -P) || die "사본에 --venv $d 가 없다"
+  case $real/ in "$p"/*) ;; *) die "--venv $d 가 사본 밖($real)이다(--link 로 건 자리에 sync 하면 주 체크아웃이 바뀐다)" ;; esac
+  ( cd "$real" && env -u UV_PROJECT_ENVIRONMENT uv sync --offline --frozen ) >&2 || die "사본의 $d 에서 uv sync 가 졌다"
+done
+trap - EXIT
 echo "$p"

@@ -447,6 +447,125 @@ t_tree_refuses() {
   run temp-tree.sh add "$T/tmp2" main --link nope; expect_rc 2; expect_gone "$T/tmp2"
   mkdir "$T/plain"; run temp-tree.sh remove "$T/plain"; expect_rc 2
 }
+# uv 스텁(UVBIN 을 PATH 앞에 둔 경우에만 보인다). 호출마다 $ST/uv_calls 에 인자, cwd, UV_PROJECT_ENVIRONMENT, uv.lock 내용을 남기고
+# .venv/pyvenv.cfg 를 만든다. $ST/uv_fail 이 있으면 exit 1. stdout 에도 한 줄 낸다(마지막 줄 계약을 지키는지 본다).
+UVBIN=$ROOT/uvbin; mkdir -p "$UVBIN"
+cat > "$UVBIN/uv" <<'STUB'
+#!/usr/bin/env bash
+st=${ST:?}
+{ echo "args: $*"; echo "cwd: $(pwd -P)"; echo "env: ${UV_PROJECT_ENVIRONMENT-unset}"; [ ! -f uv.lock ] || echo "lock: $(cat uv.lock)"; } >> "$st/uv_calls"
+[ ! -f "$st/uv_fail" ] || { echo "error: stub sync failed" >&2; exit 1; }
+mkdir -p .venv && echo "uv = stub" > .venv/pyvenv.cfg
+echo "Resolved 1 package"
+STUB
+chmod +x "$UVBIN/uv"
+nouv_path() { local d out='' ds; IFS=: read -ra ds <<< "$PATH"; for d in "${ds[@]}"; do [ -x "$d/uv" ] || out=${out:+$out:}$d; done; echo "$out"; }
+wt_list() { git -C "$T/repo" worktree list --porcelain; }
+# fake_venv <REL> <pyvenv.cfg 내용> [direct_url.json 내용] -- 주 체크아웃에 가짜 venv 를 만든다
+fake_venv() {
+  local v=$T/repo/$1 di; rm -rf "$v"; di=$v/lib/python3.12/site-packages/x-0.1.0.dist-info; mkdir -p "$di"
+  printf '%s\n' "$2" > "$v/pyvenv.cfg"
+  if [ -n "${3:-}" ]; then printf '%s\n' "$3" > "$di/direct_url.json"; fi
+}
+py_commit() { ( cd "$T/repo" && mkdir -p py && echo '[project]' > py/pyproject.toml && git add py && git commit -qm py ) >/dev/null 2>&1; }
+t_tree_link_editable() { # editable 설치 venv 의 --link 는 두 표기 모두 사본 없이 exit 2 로 거절하고 --venv 를 가리킨다
+  setup_repo; local before form; before=$(wt_list)
+  for form in '"editable":true' '"editable": true'; do
+    fake_venv .venv 'home = /usr/bin' "{\"url\":\"file:///src\",\"dir_info\":{$form}}"
+    run temp-tree.sh add "$T/tmp3" main --link .venv
+    expect_rc 2; expect_err "temp-tree: "; expect_err ".venv"; expect_err "x-0.1.0.dist-info"; expect_err "--venv . 를 쓴다"
+    expect_gone "$T/tmp3"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다($form)"
+  done
+}
+t_tree_link_uv_venv() { # uv 가 만든 venv 의 --link 는 editable 이 없어도 거절하고 REL 의 부모를 --venv 로 가리킨다
+  setup_repo; local before; before=$(wt_list)
+  fake_venv py/.venv "$(printf 'home = /usr/bin\nuv = 0.11.14')"
+  run temp-tree.sh add "$T/tmp4" main --link py/.venv
+  expect_rc 2; expect_err "py/.venv"; expect_err "uv venv"; expect_err "--venv py 를 쓴다"
+  expect_gone "$T/tmp4"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다"
+}
+t_tree_link_plain_venv() { # uv 표식도 editable 도 없는 venv 와 pyvenv.cfg 가 없는 디렉터리(editable 표식이 있어도)는 지금처럼 건다
+  setup_repo; fake_venv .venv 'home = /usr/bin' '{"url":"file:///src","dir_info":{"editable": false}}'
+  fake_venv site 'home = /usr/bin' '{"url":"file:///src","dir_info":{"editable": true}}'; rm "$T/repo/site/pyvenv.cfg"
+  run temp-tree.sh add "$T/tmp5" main --link .venv --link site
+  expect_rc 0; expect_last "$(cd "$T" && pwd -P)/tmp5"; [ -L "$T/tmp5/.venv" ] && [ -L "$T/tmp5/site" ] || bad "--link 가 걸리지 않았다"
+  run temp-tree.sh remove "$T/tmp5"; expect_rc 0; expect_gone "$T/tmp5"; expect_path "$T/repo/.venv/pyvenv.cfg"
+}
+t_tree_venv() { # --venv 는 사본의 DIR 에서 호출자 env 를 떼고 uv sync --offline --frozen 을 돌고, 마지막 줄은 사본 경로, remove 가 지운다
+  setup_repo; py_commit; local p; p=$(cd "$T" && pwd -P)/tmp6
+  UV_PROJECT_ENVIRONMENT=$T/elsewhere PATH="$UVBIN:$PATH" run temp-tree.sh add "$T/tmp6" main --venv py
+  expect_rc 0; expect_last "$p"; expect_not "Resolved"
+  grep -qxF "args: sync --offline --frozen" "$ST/uv_calls" 2>/dev/null || bad "uv 인자가 다르다: $(cat "$ST/uv_calls" 2>/dev/null)"
+  grep -qxF "cwd: $p/py" "$ST/uv_calls" 2>/dev/null || bad "uv 의 cwd 가 사본의 py 가 아니다"
+  grep -qxF "env: unset" "$ST/uv_calls" 2>/dev/null || bad "호출자의 UV_PROJECT_ENVIRONMENT 가 uv 에 갔다"
+  expect_path "$p/py/.venv/pyvenv.cfg"; expect_gone "$T/elsewhere"
+  run temp-tree.sh remove "$T/tmp6"; expect_rc 0; expect_gone "$T/tmp6"
+}
+t_tree_venv_order() { # --copy 로 넣은 uv.lock 을 sync 가 본다(--copy 뒤에 sync 한다)
+  setup_repo; echo L1 > "$T/lock"
+  PATH="$UVBIN:$PATH" run temp-tree.sh add "$T/tmp7" main --venv py --copy "$T/lock:py/uv.lock"
+  expect_rc 0; grep -qxF "lock: L1" "$ST/uv_calls" 2>/dev/null || bad "sync 가 --copy 한 uv.lock 을 보지 못했다: $(cat "$ST/uv_calls" 2>/dev/null)"
+}
+t_tree_venv_no_uv() { # PATH 에 uv 가 없으면 사본을 만들기 전에 exit 2
+  setup_repo; py_commit; local before; before=$(wt_list)
+  PATH=$(nouv_path) run temp-tree.sh add "$T/tmp8" main --venv py
+  expect_rc 2; expect_err "PATH 에 없다"; case $ERR in *"uv sync 가 졌다"*) bad "사전 검사가 아니라 sync 에서 졌다: $ERR" ;; esac
+  expect_gone "$T/tmp8"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다"
+}
+t_tree_venv_sync_fails() { # sync 가 지면 uv 의 메시지를 남기고 사본을 지운 뒤 exit 2, 같은 명령을 다시 돌리면 된다
+  setup_repo; py_commit; local before; before=$(wt_list); touch "$ST/uv_fail"
+  PATH="$UVBIN:$PATH" run temp-tree.sh add "$T/tmp9" main --venv py
+  expect_rc 2; expect_err "stub sync failed"; expect_gone "$T/tmp9"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다"
+  rm -f "$ST/uv_fail"; PATH="$UVBIN:$PATH" run temp-tree.sh add "$T/tmp9" main --venv py
+  expect_rc 0; expect_last "$(cd "$T" && pwd -P)/tmp9"
+}
+t_tree_venv_linked_venv() { # --venv 와 함께 주면 표식 없는 venv 의 --link 도 사전 검사가 사본 없이 거절한다(sync 가 주 체크아웃 venv 에 쓴다)
+  setup_repo; py_commit; local before; before=$(wt_list)
+  fake_venv py/.venv 'home = /usr/bin'
+  PATH="$UVBIN:$PATH" run temp-tree.sh add "$T/tmp11" main --link py/.venv --venv py
+  expect_rc 2; expect_err "--link py/.venv 은 Python venv 라 --venv 와 함께 걸지 않는다"; expect_gone "$T/tmp11"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다"
+  [ ! -s "$ST/uv_calls" ] || bad "uv 가 불렸다"
+  ! grep -q '^uv = stub' "$T/repo/py/.venv/pyvenv.cfg" || bad "주 체크아웃 venv 가 바뀌었다"
+}
+t_tree_venv_linked_venv_subdir() { # uv 는 DIR 위의 프로젝트 루트 .venv 를 쓰므로 DIR 아래가 아닌 venv 링크도 --venv 와 함께면 거절한다
+  setup_repo; py_commit; ( cd "$T/repo" && mkdir -p py/sub && echo s > py/sub/s && git add py && git commit -qm sub ) >/dev/null 2>&1
+  local before; before=$(wt_list); fake_venv py/.venv 'home = /usr/bin'
+  PATH="$UVBIN:$PATH" run temp-tree.sh add "$T/tmp13" main --link py/.venv --venv py/sub
+  expect_rc 2; expect_err "--link py/.venv 은 Python venv 라 --venv 와 함께 걸지 않는다"
+  expect_gone "$T/tmp13"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다"
+  [ ! -s "$ST/uv_calls" ] || bad "uv 가 불렸다"
+  [ "$(cat "$T/repo/py/.venv/pyvenv.cfg")" = 'home = /usr/bin' ] || bad "주 체크아웃 venv 가 바뀌었다"
+}
+t_tree_venv_root() { # --venv . (저장소 루트의 uv 프로젝트)는 사본 루트에서 sync 한다
+  setup_repo; local p; p=$(cd "$T" && pwd -P)/tmp14
+  PATH="$UVBIN:$PATH" run temp-tree.sh add "$T/tmp14" main --venv .
+  expect_rc 0; expect_last "$p"; grep -qxF "cwd: $p" "$ST/uv_calls" 2>/dev/null || bad "uv 의 cwd 가 사본 루트가 아니다"
+  expect_path "$p/.venv/pyvenv.cfg"
+}
+t_tree_venv_sibling() { # 사본과 이름 앞부분이 같은 옆 디렉터리도 사본 밖이다
+  setup_repo; mkdir "$T/tmp15b"; local before; before=$(wt_list)
+  PATH="$UVBIN:$PATH" run temp-tree.sh add "$T/tmp15" main --venv ../tmp15b
+  expect_rc 2; expect_err "사본 밖"; expect_gone "$T/tmp15"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다"
+  [ ! -s "$ST/uv_calls" ] || bad "uv 가 불렸다"; expect_gone "$T/tmp15b/.venv"
+}
+t_tree_venv_missing_dir() { # 사본에 없는 DIR 은 sync 전에 exit 2
+  setup_repo; local before; before=$(wt_list)
+  PATH="$UVBIN:$PATH" run temp-tree.sh add "$T/tmp16" main --venv nope
+  expect_rc 2; expect_err "사본에 --venv nope 가 없다"; expect_gone "$T/tmp16"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다"
+  [ ! -s "$ST/uv_calls" ] || bad "uv 가 불렸다"
+}
+t_tree_venv_linked_dir() { # --venv DIR 자체가 --link 로 건 symlink 면 사본 밖이므로 사본 없이 거절한다
+  setup_repo; local before; before=$(wt_list)
+  mkdir -p "$T/repo/py" && echo '[project]' > "$T/repo/py/pyproject.toml"
+  PATH="$UVBIN:$PATH" run temp-tree.sh add "$T/tmp12" main --link py --venv py
+  expect_rc 2; expect_err "사본 밖"; expect_gone "$T/tmp12"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다"
+  [ ! -s "$ST/uv_calls" ] || bad "uv 가 불렸다"; expect_gone "$T/repo/py/.venv"
+}
+t_tree_rollback() { # worktree add 뒤의 다른 실패(--file 이 쓸 수 없는 자리)도 사본을 남기지 않는다
+  setup_repo; local before; before=$(wt_list)
+  run temp-tree.sh add "$T/tmp10" main --file a/x=1
+  expect_rc 2; expect_gone "$T/tmp10"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다"
+}
 
 # ---- mutate.sh
 mut_setup() { T=$(mktemp -d "$ROOT/m.XXXX"); mkdir "$T/tmp"; printf 'limit=3\nother=1\n' > "$T/f"; printf '#!/bin/sh\ngrep -q "limit=3" %s\n' "$T/f" > "$T/t.sh"; }
@@ -996,6 +1115,7 @@ check_ok check_fails check_forbid_rename check_closes_body check_unknown check_a
 check_verdict_ok check_verdict_short_sha check_verdict_old_sha check_verdict_no_placeholder check_verdict_newline check_verdict_labels
 check_carry_same_tree check_carry_allowed check_carry_outside check_carry_rebased check_carry_bad_sha
 check_carry_ref check_carry_wide_ere check_carry_bad_ere check_carry_rename check_carry_nonascii check_carry_two tree_roundtrip tree_refuses
+tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_fail missing_case_fn'

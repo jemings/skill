@@ -3,6 +3,7 @@
 SKILL.md 6단계에서 이슈마다 채워 보낸다. `<...>` 를 채우고, 종류에 맞는 절차 하나만 남긴다. 병합 갈래(커밋 보존, 합침)는
 0단계 `병합` 값에 맞는 쪽 하나만 남긴다. 이 파일을 가리키지 말고
 내용을 지시문에 그대로 넣는다. `<scripts>` 는 이 스킬의 `scripts/` 절대 경로다.
+`<사본 옵션>` 은 0단계에서 정한 `temp-tree.sh` 의 `--link`/`--copy`/`--venv` 목록이다.
 
 ---
 
@@ -19,7 +20,7 @@ Respond in <언어>.
 - Use absolute paths and `git -C <path>`; never `cd` into the main checkout. Leave every other tree as it is.
 - **Never run a bare `git stash`** (the stash is shared by all worktrees and sessions). Set work aside with a temporary commit.
 - To run an older commit (the pre-fix red check, a base comparison) use a throwaway copy:
-  `bash <scripts>/temp-tree.sh add <scratch>/<name> <commit> <--link/--copy 목록>` and `... remove <path>` when done.
+  `bash <scripts>/temp-tree.sh add <scratch>/<name> <commit> <사본 옵션>` and `... remove <path>` when done.
 - <이어 하기면 남긴다: **Continue existing work.** This issue already has worktree `<경로>` on branch `<브랜치>`<, open PR #<P>>. Work there. First read the PR body and `git log` since the base. Your request: **<Fix -- 항목 / 따라잡기 / Next PR -- 계약서의 <k> 번째 PR>** (see "Follow-up requests"). <한 칸 올림이면: Failed premise: <가정> -- <틀렸다는 증거>. Do not build on that premise again.><유발이면: Regression warning: <원인 이슈/PR/커밋> broke <깨진 동작> while being fixed. Repro: <...>. Missed because: <...>. Add the regression test first (red before the fix), then show it green together with the original fix's test.>>
 
 ## Procedure
