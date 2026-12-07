@@ -249,18 +249,22 @@ if [ "$mode" = where ]; then
   [ $# = 0 ] && [ -z "$repo" ] || die "--where 는 인자를 받지 않는다: $*"
   D=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
   shopt -s dotglob
-  tree_files() { # <루트> [상대 디렉터리/] -- 루트 아래 일반 파일의 상대 경로를 줄마다 낸다(숨은 파일 포함)
-    local f
+  tree_files() { # <루트> [상대 디렉터리/] -- 루트 아래 항목을 "종류 상대경로" 로 줄마다 낸다(숨은 파일 포함). 디렉터리 링크, 깨진 링크는 이름만 낸다
+    local f n
     for f in "$1/${2:-}"*; do
-      if [ -d "$f" ]; then tree_files "$1" "${f#"$1/"}/"
-      elif [ -f "$f" ]; then echo "${f#"$1/"}"
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      n=${f#"$1/"}
+      if [ -L "$f" ] && [ -d "$f" ]; then echo "dirlink $n"
+      elif [ -d "$f" ]; then tree_files "$1" "$n/"
+      elif [ -f "$f" ]; then echo "file $n"
+      else echo "other $n"
       fi
     done
   }
-  same_tree() { # <디렉터리> <디렉터리> -- 파일 목록이 같고 파일마다 내용이 같다
-    local list f; list=$(tree_files "$1")
+  same_tree() { # <디렉터리> <디렉터리> -- 항목 목록이 같고 일반 파일마다 내용이 같다
+    local list kind f; list=$(tree_files "$1")
     [ "$list" = "$(tree_files "$2")" ] || return 1
-    while IFS= read -r f; do [ -z "$f" ] || cmp -s "$1/$f" "$2/$f" || return 1; done <<<"$list"
+    while read -r kind f; do [ "$kind" != file ] || cmp -s "$1/$f" "$2/$f" || return 1; done <<<"$list"
   }
   entries= verdict=
   if [ ! -f "$CFG/plugins/installed_plugins.json" ]; then verdict=NONE
