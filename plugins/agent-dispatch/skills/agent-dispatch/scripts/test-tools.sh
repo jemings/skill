@@ -144,6 +144,16 @@ t_land_needs_human() { # 보호 규칙이 승인을 요구하면 exit 3 이고 w
   run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA"
   expect_rc 3; expect_has "NEEDS_HUMAN #7"; expect_path "$T/wt"
 }
+t_land_needs_human_base_policy() { # 보호 규칙이 base branch policy 를 내세워 막으면 exit 3 이고, 판정 줄의 이유는 그 문구가 든 줄이다(마지막 안내 줄이 아니다)
+  setup_repo; printf '%s\n' 'X Pull request o/r#7 is not mergeable: the base branch policy prohibits the merge.' 'To have the pull request merged after all the requirements have been met, add the `--auto` flag.' 'To use administrator privileges to immediately merge the pull request, add the `--admin` flag.' > "$ST/merge_err"
+  run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA"
+  expect_rc 3; expect_last "NEEDS_HUMAN #7 X Pull request o/r#7 is not mergeable: the base branch policy prohibits the merge."; expect_path "$T/wt"
+}
+t_land_not_mergeable_conflict() { # 충돌로 is not mergeable 이 된 것은 사람 승인이 아니므로 BLOCKED 다
+  setup_repo; echo "X Pull request o/r#7 is not mergeable: the merge commit cannot be cleanly created." > "$ST/merge_err"
+  run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA"
+  expect_rc 1; expect_last "BLOCKED #7 gh pr merge 실패: X Pull request o/r#7 is not mergeable: the merge commit cannot be cleanly created."
+}
 t_land_merge_fail() { # 그 밖의 병합 실패는 BLOCKED
   setup_repo; echo "something else broke" > "$ST/merge_err"; run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA"
   expect_rc 1; expect_has "BLOCKED #7 gh pr merge 실패: something else broke"; expect_path "$T/wt"
@@ -1104,7 +1114,7 @@ t_missing_case_fn() {
   expect_rc 1; expect_has 'FAIL no such case: t_no_such_case 함수가 없다'; expect_not 'PASS no such case'; expect_has 'pass 0 fail 1'
 }
 
-CASES='land_gh land_head_moved land_conflict land_unknown_then_ok land_needs_human land_merge_fail land_gh_transient land_gh_transient_limit land_gh_retry_mergeable land_gh_rounds_arg land_gh_head_modified land_loop_head_modified land_method_squash land_method_explicit land_method_disallowed land_method_merge land_method_unreadable
+CASES='land_gh land_head_moved land_conflict land_unknown_then_ok land_needs_human land_needs_human_base_policy land_not_mergeable_conflict land_merge_fail land_gh_transient land_gh_transient_limit land_gh_retry_mergeable land_gh_rounds_arg land_gh_head_modified land_loop_head_modified land_method_squash land_method_explicit land_method_disallowed land_method_merge land_method_unreadable
 land_via land_via_fails land_via_not_merged land_stack land_keep land_cleanup land_args
 land_loop_retry land_loop_transient land_loop_check_fails land_loop_conflict land_loop_rebase_fails land_loop_base_fail_hook_error land_loop_base_fail_first_error land_loop_base_fail_no_cause land_loop_patch land_loop_rounds land_loop_push_env land_loop_needs_human land_loop_args land_loop_lease land_loop_merged_keeps_tip land_loop_transient_counts land_loop_delete_no_env land_loop_merge_commit land_loop_premerge_bad land_loop_rounds_arg land_loop_env land_loop_conflicting land_loop_term_on_push land_loop_term_on_poll land_loop_term_in_merge
 land_loop_undo_round2 land_loop_undo_round1_noise land_loop_restore_lease land_loop_tip_unseen land_loop_move_other_msg land_loop_merge_commit_no_rebase
