@@ -1455,7 +1455,7 @@ case_dispatch_prose_static() { # 지시문, 규율 카드: 정책 문장, pstack
     case $gr in *"$f"*) ;; *) bad "(j) regression.md '회귀 계기' 절에 '$f' 가 없다" ;; esac
   done
   case $ts5 in *'이슈 사이 계기대로 매긴다'*) ;; *) bad "(j) 1단계 5항에 등급 문구 '이슈 사이 계기대로 매긴다' 가 없다" ;; esac
-  grep -F '1. **착륙 기록**' "$sk" >/dev/null && awk '/^1\. \*\*착륙 기록\*\*/ { f = 1 } /^2\. 넣는다/ { f = 0 } f' "$sk" | grep -qF '계기가 있었으면 계기(이슈 안 / 이슈 사이)와 올린 등급' || bad "(j) 8단계 1항 착륙 기록에 계기 구절이 없다"
+  ref_sec "$dir/references/landing.md" '착륙 기록' | grep -qF '계기가 있었으면 계기(이슈 안 / 이슈 사이)와 올린 등급' || bad "(j) landing.md '착륙 기록' 절에 계기 구절이 없다"
   grep -qF '처리한 착륙: #<PR>(#<이슈>[, 범위 밖 버그][, 유발 #<n>])' "$sk" || bad "(j) 상태 블록 처리한 착륙 꼴에 '[, 유발 #<n>]' 가 없다"
   grep -F 'LANDED #P <sha> ISSUE #N CLOSED' "$sk" | grep -qF '`유발 #<n>` 도 함께 옮긴다' || bad "(j) 8단계 CLOSED 행에 유발 옮기기 구절이 없다"
   case $ts5 in *'`유발 #N(PR #P)`'*) ;; *) bad "(j) 1단계 5항에 '유발 #N(PR #P)' 표식이 없다" ;; esac
@@ -1534,8 +1534,14 @@ case_merge_method_static() { # 병합 방식: 0단계 우선순위, 상태 블�
   local merge_fail_head='#     | base 를 합치지 못했다: <git 오류 한 줄> (rebase 나 squash 의 merge 가 충돌 파일 없이 졌다. 출력은 stderr)'
   local land_head_line='# LAND_BASE_SHA(round 의 base) LAND_SHA(검수한 SHA, 40자) LAND_HEAD(착륙 tip).'
   # (a) 0단계 착륙, 병합 항목 전체: 고리 모드의 착륙 tip 두 갈래, 출처 우선순위, 허용하지 않으면 묻기, --via, 두 갈래와 합침의 따라잡기 조건
-  exact_block '(a) 0단계 착륙 항목' "$(item_in "$sk" '^## 0[.] ' '^- [*][*]착륙[*][*]:')" "${land_item[@]}"
-  exact_block '(a) 0단계 병합 항목' "$(item_in "$sk" '^## 0[.] ' '^- [*][*]병합[*][*]:')" "${merge_item[@]}"
+  # 착륙, 병합 값과 land.sh 인자는 references/landing.md 로 옮겼다(#109): 0단계, 8단계 2항에는 가리킴만
+  local lg=$dir/references/landing.md
+  exact_block '(a) landing.md 착륙 항목' "$(item_in "$lg" '^## 착륙, 병합 값' '^- [*][*]착륙[*][*]:')" "${land_item[@]}"
+  exact_block '(a) landing.md 병합 항목' "$(item_in "$lg" '^## 착륙, 병합 값' '^- [*][*]병합[*][*]:')" "${merge_item[@]}"
+  [ "$(item_in "$sk" '^## 0[.] ' '^- [*][*]착륙[*][*], ')" = '- **착륙**, **병합**: [`references/landing.md`](references/landing.md) 의 "착륙, 병합 값" 대로 정한다.' ] || bad "(a) 0단계에 착륙, 병합 값의 landing.md 가리킴이 없다"
+  for f in '출처 우선순위는 실행 인자' '규칙이 정한 착륙 명령이 하나로 묶여 있으면' '`--method` 는 언제나' '`--keep` 은 계약서에' '시험마다 증거 종류'; do
+    grep -qF -- "$f" "$sk" && bad "(a) SKILL.md 에 landing.md 로 옮긴 글 '$f' 가 다시 있다"
+  done
   # (b) 상태 블록: 병합 칸이 따로 있고 착륙 칸은 실행 경로만 적는다
   grep -qF ', 병합 <rebase|squash|merge>, ' "$sk" || bad "(b) 상태 블록에 '병합 <rebase|squash|merge>' 칸이 없다"
   grep -F '착륙 <--via' "$sk" | grep -qF 'gh <방식>' && bad "(b) 상태 블록 착륙 칸에 방식(gh <방식>)이 남아 있다"
@@ -1566,9 +1572,10 @@ case_merge_method_static() { # 병합 방식: 0단계 우선순위, 상태 블�
   exact_block '(d) 예외 (iii) 합침 갈래' "$(printf '%s\n' "$sec" | awk '/^  - 합침\(squash\):/ { f = 1 } /^$/ { f = 0 } f')" "${squash_bullet[@]}"
   # (e) 8단계 호출 틀은 --method 를 늘 넘기고(--via 와 둘 중 하나), 새 BLOCKED 행이 있다
   sec=$(awk '/^2\. 넣는다/ { f = 1 } f && /^3\. / { exit } f' "$sk" | joined)
-  for f in '--evidence <기록 파일> (--method <0단계 병합> | --via '\''<착륙 명령>'\'')' '`--method` 는 언제나 0단계 `병합` 값을 준다'; do
+  for f in '--evidence <기록 파일> (--method <0단계 병합> | --via '\''<착륙 명령>'\'')' '인자는 [`references/landing.md`](references/landing.md) 의 "land.sh 인자" 대로 채운다.'; do
     case $sec in *"$f"*) ;; *) bad "(e) 8단계 2항에 '$f' 가 없다" ;; esac
   done
+  case $(ref_sec "$lg" 'land.sh 인자' | joined) in *'`--method` 는 언제나 0단계 `병합` 값을 준다'*) ;; *) bad "(e) landing.md 'land.sh 인자' 절에 --method 규칙이 없다" ;; esac
   f=$(grep -E '^\| `BLOCKED \.\.\. 저장소가 <방식> 병합을 허용하지 않는다` \|' "$lr" || true)
   [ -n "$f" ] || bad "(e) 착륙 결과 표에 '저장소가 <방식> 병합을 허용하지 않는다' 행이 없다"
   case $f in *'0단계 `병합`'*'사람에게 묻'*) ;; *) bad "(e) 새 BLOCKED 행의 처리에 0단계 병합 방식 고치기나 사람에게 묻기가 없다: $f" ;; esac
@@ -1651,8 +1658,9 @@ case_judgment_static() { # 상한 문구 부재, 판단 문단의 규칙 문장,
   sec=$(awk '/^\*\*깨끗하다\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
   case $sec in *'맞다. 단 걸림 문단 뒤의 판단 문단이 **다음 PR 첫 할 일** 로 넘긴 지적은, 착륙 기록에 `판단:` 줄이 있으면 받아들인 `blocker`/`major` 로 치지 않는다. 깨끗하면 8단계로 간다.'*) ;; *) bad "(d) 깨끗하다 정의에 다음 PR 첫 할 일 예외 문장이 없다" ;; esac
   # (e) 8단계 1항 착륙 기록
-  sec=$(awk '/^1\. \*\*착륙 기록\*\*/ { f = 1 } /^2\. 넣는다/ { f = 0 } f' "$sk" | joined)
-  case $sec in *'리뷰하지 못한 범위, 걸림 문단 뒤의 판단 문단에서 고른 처리가 있었으면 `판단:` 한 줄.'*) ;; *) bad "(e) 8단계 1항 착륙 기록에 '판단:' 한 줄 문장이 없다" ;; esac
+  awk '/^## 8\./ { f = 1 } f && /^1\. /' "$sk" | head -n 1 | grep -qxF '1. **착륙 기록**을 `<세션 scratchpad>/orch/` 에 파일로 쓴다: 싣는 것은 [`references/landing.md`](references/landing.md) 의 "착륙 기록" 대로다.' || bad "(e) 8단계 1항에 착륙 기록의 landing.md 가리킴이 없다"
+  sec=$(ref_sec "$dir/references/landing.md" '착륙 기록' | joined)
+  case $sec in *'리뷰하지 못한 범위, 걸림 문단 뒤의 판단 문단에서 고른 처리가 있었으면 `판단:` 한 줄.'*) ;; *) bad "(e) landing.md '착륙 기록' 절에 '판단:' 한 줄 문장이 없다" ;; esac
 }
 
 # 오케스트레이터 파일 자리와 agent 마다의 감시 경로, 판단 위임, 사람에게 넘기는 조건, 쓰이지 않는 셈의 부재(#109). 문장은 통째로, 그 절 안에서만 찾는다.
