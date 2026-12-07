@@ -1635,14 +1635,19 @@ case_judgment_static() { # 상한 문구 부재, 판단 문단의 규칙 문장,
     printf '%s\n' "$all" | grep -qE -- "$f" && bad "(a) 상한 꼴 '$f' 가 되살아났다"
   done
   # (b) 7단계 판단 문단: 규칙 문장을 통째로 찾는다
-  sec=$(awk '/^리뷰를 거듭해도 같은 지적이/ { f = 1 } /^## 8\./ { f = 0 } f' "$sk" | joined)
-  [ -n "$sec" ] || bad "(b) 7단계에 판단 문단이 없다"
+  # 판단 문단은 references/inspection.md 의 '판단' 절로 옮겼다(#109): 7단계에는 가리킴만
+  grep -qxF '리뷰를 거듭해도 같은 지적이 남거나 새 지적이 이어지면 [`references/inspection.md`](references/inspection.md) 의 "판단" 대로 다음 처리를 고른다.' "$sk" || bad "(b) 7단계에 판단 절 가리킴이 없다"
+  for f in '숫자 상한은 두지 않는다.' '고른 처리로 풀리지 않은 지적에는' '**기계 확인**:'; do
+    grep -qF -- "$f" "$sk" && bad "(b) SKILL.md 에 inspection.md 로 옮긴 판단 글 '$f' 가 다시 있다"
+  done
+  sec=$(ref_sec "$dir/references/inspection.md" '판단' | joined)
+  [ -n "$sec" ] || bad "(b) inspection.md 에 판단 절이 없다"
   for f in '리뷰를 거듭해도 같은 지적이 남거나 새 지적이 이어지면, 남은 지적의 크기와 성격을 보고 다음 중 하나를 네가 고른다. 숫자 상한은 두지 않는다.' \
     '- 재리뷰 한 번 더. - **기계 확인**: 남은 지적이 모두 판정 술어(이름 붙은 시험의 빨강->초록, `mutate.sh` 의 SURVIVED->KILLED, 고정 문자열 grep)로 가를 수 있고, 그 술어를 Fix 를 보내기 **전에** 정해 둘 수 있을 때. 이 처리는 `references/inspection.md` 의 닫힌 예외 (i)~(iii) 규칙보다 앞선다. Fix 뒤 그 술어와 1, 3, 4항으로 끝내고, Fix diff 가 지적의 경로에만 닿는지 `pr-check.sh --carry <리뷰한 SHA> --may-touch '\''<지적 경로>'\''` 로 본다.' \
     '- **다음 PR 첫 할 일**: 같은 이슈에 다음 PR 이 있고 남은 지적이 완료 기준을 깨지 않을 때. 계약서의 그 PR 할 일 맨 앞에 재현, 기대, 출처 PR 과 SHA 를 적는다. 한 번 넘긴 지적은 다시 넘기지 않는다. - 한 칸 올림(등급 절, 올림을 아직 쓰지 않았을 때). - 사람에게 넘긴다(위 처리로 풀리지 않는다고 판단했을 때).' \
     '고른 처리로 풀리지 않은 지적에는 같은 처리를 다시 고르지 않는다.' \
     '착륙한다면 착륙 기록에 `판단:` 한 줄(고른 처리, 남은 지적, 근거 재현)과 `리뷰하지 못한 범위` 를 남긴다.'; do
-    case $sec in *"$f"*) ;; *) bad "(b) 판단 문단에 '${f:0:50}...' 문장이 없다" ;; esac
+    case $sec in *"$f"*) ;; *) bad "(b) inspection.md 판단 절에 '${f:0:50}...' 문장이 없다" ;; esac
   done
   sec=$(awk '/^\*\*걸림\*\*/ { f = 1 } /^리뷰를 거듭해도 같은 지적이/ { f = 0 } f' "$sk" | joined)
   case $sec in *'기본이 재리뷰다'*'"닫힌 예외와 재리뷰" 대로'*) ;; *) bad "(b) 걸림 문단에 재리뷰 기본과 닫힌 예외 가리킴이 없다" ;; esac
@@ -1651,16 +1656,16 @@ case_judgment_static() { # 상한 문구 부재, 판단 문단의 규칙 문장,
   sec=$(awk '/^- \*\*한 칸 올려 다시 보낸다\*\*/ { f = 1; print; next } /^- \*\*사람에게 넘긴다\*\*/ { f = 0 } f' "$sk" | joined)
   case $sec in *'완료 기준을 못 채웠다, 검수에서 되돌려도 같은 지적이 풀리지 않는다고 판단했다.'*) ;; *) bad "(c) 등급 절에 올려 보내는 계기 문장이 없다" ;; esac
   sec=$(ref_sec "$dir/references/regression.md" '회귀 계기' | joined)
-  for f in '올림은 이슈당 한 번이다(`올림` 으로 센다). 이미 `올림 1` 이거나 가장 높은 등급이면 더 올리지 않고 `Regression warning` 만 싣고, 걸림 문단 뒤의 판단 문단에서 재리뷰, 기계 확인, 다음 PR 첫 할 일 가운데 고르며, 그것으로 풀리지 않는다고 판단할 때만 사람에게 넘긴다. 리뷰 등급은 그대로다.'; do
+  for f in '올림은 이슈당 한 번이다(`올림` 으로 센다). 이미 `올림 1` 이거나 가장 높은 등급이면 더 올리지 않고 `Regression warning` 만 싣고, `references/inspection.md` 의 판단 절에서 재리뷰, 기계 확인, 다음 PR 첫 할 일 가운데 고르며, 그것으로 풀리지 않는다고 판단할 때만 사람에게 넘긴다. 리뷰 등급은 그대로다.'; do
     case $sec in *"$f"*) ;; *) bad "(c) regression.md '회귀 계기' 절에 '${f:0:50}...' 문장이 없다" ;; esac
   done
   # (d) 깨끗하다의 예외
   sec=$(awk '/^\*\*깨끗하다\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
-  case $sec in *'맞다. 단 걸림 문단 뒤의 판단 문단이 **다음 PR 첫 할 일** 로 넘긴 지적은, 착륙 기록에 `판단:` 줄이 있으면 받아들인 `blocker`/`major` 로 치지 않는다. 깨끗하면 8단계로 간다.'*) ;; *) bad "(d) 깨끗하다 정의에 다음 PR 첫 할 일 예외 문장이 없다" ;; esac
+  case $sec in *'맞다. 단 `references/inspection.md` 의 판단 절이 **다음 PR 첫 할 일** 로 넘긴 지적은, 착륙 기록에 `판단:` 줄이 있으면 받아들인 `blocker`/`major` 로 치지 않는다. 깨끗하면 8단계로 간다.'*) ;; *) bad "(d) 깨끗하다 정의에 다음 PR 첫 할 일 예외 문장이 없다" ;; esac
   # (e) 8단계 1항 착륙 기록
   awk '/^## 8\./ { f = 1 } f && /^1\. /' "$sk" | head -n 1 | grep -qxF '1. **착륙 기록**을 `<세션 scratchpad>/orch/` 에 파일로 쓴다: 싣는 것은 [`references/landing.md`](references/landing.md) 의 "착륙 기록" 대로다.' || bad "(e) 8단계 1항에 착륙 기록의 landing.md 가리킴이 없다"
   sec=$(ref_sec "$dir/references/landing.md" '착륙 기록' | joined)
-  case $sec in *'리뷰하지 못한 범위, 걸림 문단 뒤의 판단 문단에서 고른 처리가 있었으면 `판단:` 한 줄.'*) ;; *) bad "(e) landing.md '착륙 기록' 절에 '판단:' 한 줄 문장이 없다" ;; esac
+  case $sec in *'리뷰하지 못한 범위, `references/inspection.md` 의 판단 절에서 고른 처리가 있었으면 `판단:` 한 줄.'*) ;; *) bad "(e) landing.md '착륙 기록' 절에 '판단:' 한 줄 문장이 없다" ;; esac
 }
 
 # 오케스트레이터 파일 자리와 agent 마다의 감시 경로, 판단 위임, 사람에게 넘기는 조건, 쓰이지 않는 셈의 부재(#109). 문장은 통째로, 그 절 안에서만 찾는다.
@@ -1669,7 +1674,7 @@ case_orch_delegation_static() {
   sk=$dir/SKILL.md
   # (a) 등급 절 '사람에게 넘긴다' 항목: 회귀 계기와 풀리지 않는 지적은 판단 문단이 고를 때만 넘긴다
   sec=$(item_in "$sk" '^## 서브에이전트의 크기' '^- [*][*]사람에게 넘긴다[*][*]:' | joined)
-  case $sec in *'회귀 계기와 검수에서 풀리지 않는 지적은 걸림 문단 뒤의 판단 문단이 사람에게 넘기기를 골랐을 때만 넘긴다.'*) ;;
+  case $sec in *'회귀 계기와 검수에서 풀리지 않는 지적은 `references/inspection.md` 의 판단 절이 사람에게 넘기기를 골랐을 때만 넘긴다.'*) ;;
     *) bad "(a) 등급 절 '사람에게 넘긴다' 항목에 판단 문단이 고를 때만 넘긴다는 문장이 없다" ;; esac
   # (b) 되돌림, 리뷰 라운드 셈은 없다: 상태 블록, 진행 목록 문단, watching.md
   blk=$(awk '/^\*\*상태 블록\*\*/ { f = 1 } f' "$sk")
