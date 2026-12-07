@@ -537,12 +537,11 @@ case_peers_outside_git() { # 체크아웃 밖에서 돌리면 이유를 stderr �
   expect_rc 2; expect_out_empty
   case $ERR in *'git 저장소 안에서 돌려라'*) ;; *) bad "stderr 에 이유가 없다: '$ERR'" ;; esac
 }
-# 판정 모드와 --release 도 --peers 가 고친 세션 수집(.cwd 조립)과 모드 분기를 쓴다 -- 그 회귀를 지킨다
 # 사람 지시의 #N: 이 저장소에서 일한 세션은 맨 #N, 다른 저장소의 세션은 이 저장소를 밝힌 참조만 MAYBE
-ask_case() { # <세션 cwd> <지시 글> <기대 출력(일부, 빈 값이면 FREE 만)> [금지할 글]
+ask_case() { # <세션 cwd> <지시 글> <기대 출력(일부, 빈 값이면 FREE 만)> [--repo 값, 기본 o/r]
   peers_setup; live_pid
   fake_session "$LIVE" peer-q sq "$1"; fake_ask sq "$1" "$2"
-  run_flight_at "$PREPO" --repo o/r 7
+  run_flight_at "$PREPO" --repo "${4:-o/r}" 7
   expect_rc 0
   if [ -n "$3" ]; then expect_out_has "$3"; else expect_out '#7 FREE'; fi
   peers_teardown
@@ -558,7 +557,20 @@ case_flight_ask_other_worktree_bare() {
 }
 case_flight_ask_other_repo_qualified() { ask_case "$TMP/other-repo" 'see O/R#7.' '세션 peer-q 의 사람 지시에 o/r#7 참조가 나온다(다른 저장소의 세션) -- 그 세션에 물어 확인'; }
 case_flight_ask_other_repo_url() { ask_case "$TMP/other-repo" 'see https://github.com/o/r/pull/7' '세션 peer-q 의 사람 지시에 o/r#7 참조가 나온다(다른 저장소의 세션) -- 그 세션에 물어 확인'; }
-case_flight_ask_other_repo_not_ours() { ask_case "$TMP/other-repo" 'see o/x#7 and #75 and o/r#75 and o/rr#7 and github.com/o/r/issues/77' ''; }
+case_flight_ask_other_repo_x_prefix() { ask_case "$TMP/other-repo" 'see xo/r#7' ''; }
+case_flight_ask_other_repo_foo_prefix() { ask_case "$TMP/other-repo" 'see foo/r#7' ''; }
+case_flight_ask_other_repo_digit_prefix() { ask_case "$TMP/other-repo" 'see 2o/r#7' ''; }
+case_flight_ask_other_repo_dash_suffix() { ask_case "$TMP/other-repo" 'see o/r-x#7' ''; }
+case_flight_ask_other_repo_underscore_suffix() { ask_case "$TMP/other-repo" 'see o/r_x#7' ''; }
+case_flight_ask_other_repo_dot_prefix() { ask_case "$TMP/other-repo" 'see .o/r#7' ''; }
+case_flight_ask_other_repo_dash_prefix() { ask_case "$TMP/other-repo" 'see -o/r#7' ''; }
+case_flight_ask_other_repo_other_name() { ask_case "$TMP/other-repo" 'see o/x#7' ''; }
+case_flight_ask_other_repo_longer_number() { ask_case "$TMP/other-repo" 'see o/r#77' ''; }
+case_flight_ask_other_repo_longer_url_number() { ask_case "$TMP/other-repo" 'see https://github.com/o/r/issues/77' ''; }
+case_flight_ask_other_repo_second_occurrence() { ask_case "$TMP/other-repo" 'see xo/r#7 then o/r#7' '세션 peer-q 의 사람 지시에 o/r#7 참조가 나온다(다른 저장소의 세션) -- 그 세션에 물어 확인'; }
+case_flight_ask_other_repo_issue_url() { ask_case "$TMP/other-repo" 'https://github.com/o/r/issues/7#issuecomment-1' '세션 peer-q 의 사람 지시에 o/r#7 참조가 나온다(다른 저장소의 세션) -- 그 세션에 물어 확인'; }
+case_flight_ask_repo_case_insensitive() { ask_case "$TMP/other-repo" 'see o/r#7' '#7 MAYBE' O/R; }
+case_flight_ask_same_repo_longer_number() { ask_case "$TMP/repo" 'work on #75 now' ''; }
 case_flight_ask_dot_in_repo() { # repo 의 . 은 아무 글자가 아니다
   peers_setup; live_pid
   fake_session "$LIVE" peer-q sq "$TMP/other-repo"; fake_ask sq "$TMP/other-repo" 'see oXr#7'
@@ -566,6 +578,7 @@ case_flight_ask_dot_in_repo() { # repo 의 . 은 아무 글자가 아니다
   expect_rc 0; expect_out '#7 FREE'
   peers_teardown
 }
+# 판정 모드와 --release 도 --peers 가 고친 세션 수집(.cwd 조립)과 모드 분기를 쓴다 -- 그 회귀를 지킨다
 case_flight_busy_transcript_cwd() { # 기록 cwd 가 그 이슈의 worktree 면 BUSY
   peers_setup; live_pid
   fake_session "$LIVE" peer-b sb "$TMP/elsewhere"; fake_transcript sb "$PWT"
@@ -2337,7 +2350,20 @@ CASES=(
   'in-flight 7: 다른 worktree 세션의 맨 #7 -> MAYBE(이 저장소):case_flight_ask_other_worktree_bare'
   'in-flight 7: 다른 저장소 세션의 o/r#7 -> MAYBE(다른 저장소):case_flight_ask_other_repo_qualified'
   'in-flight 7: 다른 저장소 세션의 이슈 URL -> MAYBE(다른 저장소):case_flight_ask_other_repo_url'
-  'in-flight 7: 다른 저장소 세션의 o/x#7, #77 등 -> FREE:case_flight_ask_other_repo_not_ours'
+  'in-flight 7: 다른 저장소 세션의 xo/r#7 -> FREE:case_flight_ask_other_repo_x_prefix'
+  'in-flight 7: 다른 저장소 세션의 foo/r#7 -> FREE:case_flight_ask_other_repo_foo_prefix'
+  'in-flight 7: 다른 저장소 세션의 2o/r#7 -> FREE:case_flight_ask_other_repo_digit_prefix'
+  'in-flight 7: 다른 저장소 세션의 o/r-x#7 -> FREE:case_flight_ask_other_repo_dash_suffix'
+  'in-flight 7: 다른 저장소 세션의 o/r_x#7 -> FREE:case_flight_ask_other_repo_underscore_suffix'
+  'in-flight 7: 다른 저장소 세션의 .o/r#7 -> FREE:case_flight_ask_other_repo_dot_prefix'
+  'in-flight 7: 다른 저장소 세션의 -o/r#7 -> FREE:case_flight_ask_other_repo_dash_prefix'
+  'in-flight 7: 다른 저장소 세션의 o/x#7 -> FREE:case_flight_ask_other_repo_other_name'
+  'in-flight 7: 다른 저장소 세션의 o/r#77 -> FREE:case_flight_ask_other_repo_longer_number'
+  'in-flight 7: 다른 저장소 세션의 o/r/issues/77 -> FREE:case_flight_ask_other_repo_longer_url_number'
+  'in-flight 7: 다른 저장소 세션의 xo/r#7 뒤의 o/r#7 -> MAYBE(다른 저장소):case_flight_ask_other_repo_second_occurrence'
+  'in-flight 7: 다른 저장소 세션의 issues URL 의 #issuecomment -> MAYBE(다른 저장소):case_flight_ask_other_repo_issue_url'
+  'in-flight 7: --repo O/R 도 소문자 참조를 맞춘다 -> MAYBE:case_flight_ask_repo_case_insensitive'
+  'in-flight 7: 이 저장소 세션의 #75 -> FREE:case_flight_ask_same_repo_longer_number'
   'in-flight 7: repo 의 . 은 이스케이프:case_flight_ask_dot_in_repo'
   'in-flight 5: 세션 파일 cwd 가 worktree -> BUSY:case_flight_busy_session_cwd'
   'in-flight --release 5 -> 표시를 지운다:case_flight_release'
