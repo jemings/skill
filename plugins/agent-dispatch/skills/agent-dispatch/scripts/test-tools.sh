@@ -448,10 +448,10 @@ t_check_carry_two() { # --may-touch 는 바로 앞 --carry 에만 붙고, 같은
   expect_has "RERUN carry#1 ${OLD:0:12}: --may-touch 밖 경로 VERSION"; expect_has "EVIDENCE OK carry#2 ${OLD:0:12}: 1 file changed"
 }
 # CI 판정(--ci): $ST/rollup_<sha>.json 이 GitHub 이 그 커밋에 주는 object 다
-cr() { # cr <이름> <status> <conclusion|-> [startedAt] [workflow] -- CheckRun 노드
+cr() { # cr <이름> <status> <conclusion|-> [startedAt] [workflow] [event] -- CheckRun 노드
   local c=null; [ "$3" = - ] || c="\"$3\""
-  printf '{"__typename":"CheckRun","name":"%s","status":"%s","conclusion":%s,"startedAt":"%s","checkSuite":{"workflowRun":{"event":"pull_request","workflow":{"name":"%s"}}}}' \
-    "$1" "$2" "$c" "${4:-2026-12-01T00:00:00Z}" "${5:-checks}"
+  printf '{"__typename":"CheckRun","name":"%s","status":"%s","conclusion":%s,"startedAt":"%s","checkSuite":{"workflowRun":{"event":"%s","workflow":{"name":"%s"}}}}' \
+    "$1" "$2" "$c" "${4:-2026-12-01T00:00:00Z}" "${6:-pull_request}" "${5:-checks}"
 }
 sc() { printf '{"__typename":"StatusContext","context":"%s","state":"%s","createdAt":"2026-12-01T00:00:00Z"}' "$1" "$2"; } # sc <context> <state>
 rollup_json() { local IFS=,; printf '{"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}}' "$*"; }
@@ -505,6 +505,16 @@ t_check_ci_rerun_dedup() { # 같은 (이름, workflow, event) 는 가장 늦게 
   ci_run; expect_has "EVIDENCE FAIL ci $H12: 실패 test(FAILURE)"
   rollup "$HEAD_SHA" "$(cr test COMPLETED SUCCESS 2026-12-01T00:01:00Z a)" "$(cr test COMPLETED SUCCESS 2026-12-01T00:01:00Z b)"
   ci_run; expect_has "EVIDENCE OK ci $H12: 통과 2, 건너뜀 0"
+}
+t_check_ci_event_dedup() { # (이름, workflow) 가 같아도 event 가 다르면 따로 센다
+  ci_setup
+  rollup "$HEAD_SHA" "$(cr test COMPLETED FAILURE 2026-12-01T00:01:00Z checks push)" "$(cr test COMPLETED SUCCESS 2026-12-01T00:05:00Z)"
+  ci_run; expect_has "EVIDENCE FAIL ci $H12: 실패 test(FAILURE)"
+}
+t_check_ci_status_dedup() { # 같은 context 의 commit status 는 가장 늦은 하나만 본다
+  ci_setup
+  rollup "$HEAD_SHA" '{"__typename":"StatusContext","context":"ext/ci","state":"SUCCESS","createdAt":"2026-12-01T00:05:00Z"}' '{"__typename":"StatusContext","context":"ext/ci","state":"FAILURE","createdAt":"2026-12-01T00:01:00Z"}'
+  ci_run; expect_has "EVIDENCE OK ci $H12: 통과 1, 건너뜀 0"
 }
 t_check_ci_status_context() { # commit status: EXPECTED, PENDING 은 WAIT, ERROR, FAILURE 는 실패
   ci_setup
@@ -1319,7 +1329,7 @@ check_ok check_fails check_forbid_rename check_closes_body check_unknown check_a
 check_verdict_ok check_verdict_short_sha check_verdict_old_sha check_verdict_no_placeholder check_verdict_newline check_verdict_labels
 check_carry_same_tree check_carry_allowed check_carry_outside check_carry_rebased check_carry_bad_sha
 check_carry_ref check_carry_wide_ere check_carry_bad_ere check_carry_rename check_carry_nonascii check_carry_two
-check_ci_off check_ci_pass check_ci_skipped check_ci_fail check_ci_running check_ci_no_result check_ci_unknown check_ci_rerun_dedup check_ci_status_context
+check_ci_off check_ci_pass check_ci_skipped check_ci_fail check_ci_running check_ci_no_result check_ci_unknown check_ci_rerun_dedup check_ci_event_dedup check_ci_status_dedup check_ci_status_context
 check_ci_empty check_ci_priority check_ci_expect check_ci_args check_ci_wait check_ci_wait_head_moved check_ci_query
 check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
