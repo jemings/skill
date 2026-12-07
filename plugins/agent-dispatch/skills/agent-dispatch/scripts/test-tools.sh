@@ -633,6 +633,19 @@ t_check_ci_red_ancestor() { # PR HEAD 의 조상이 아닌 커밋의 빨강은 �
   : > "$ST/calls"; red_run --ci-red "$side:android test"
   expect_rc 0; expect_has "RERUN ci-red#1 ${side:0:12} android test: HEAD 의 조상이 아니다"; expect_not "EVIDENCE"; expect_not_called "api graphql"
 }
+t_check_ci_red_not_first() { # 이름이 맞는 check 가 목록의 첫째가 아니어도 그 check 로 판정한다
+  proof_setup; rollup "$T_SHA" "$(cr 'a lint' COMPLETED SUCCESS)" "$(cr 'android test' COMPLETED FAILURE)"
+  red_run --ci-red "$T_SHA:android test"; expect_has "EVIDENCE OK ci-red#1 ${T_SHA:0:12} android test: 실패(FAILURE)"
+}
+t_check_ci_red_base_tip() { # origin/<base> 의 조상(base 끝)도 받는다: base 가 merge-base 보다 앞서 있어도 base 끝의 check 를 판정한다
+  proof_setup
+  ( cd "$T/repo" && echo s > sibling.sh && git add sibling.sh && git commit -qm "형제 PR" && git push -q origin main ) >/dev/null 2>&1
+  git -C "$T/wt" fetch -q origin; local tip; tip=$(git -C "$T/wt" rev-parse origin/main)
+  git -C "$T/wt" merge-base --is-ancestor "$tip" HEAD && bad "base 끝이 PR HEAD 의 조상이면 이 경우가 아니다"
+  rollup "$tip" "$(cr lint COMPLETED FAILURE)"; red_run --ci-red "$tip:lint"
+  expect_rc 0; expect_has "EVIDENCE OK ci-red#1 ${tip:0:12} lint: 실패(FAILURE), 바뀐 경로 sibling.sh"; expect_not "RERUN"
+  rollup "$tip" "$(cr lint COMPLETED SUCCESS)"; red_run --ci-red "$tip:lint"; expect_has "EVIDENCE FAIL ci-red#1 ${tip:0:12} lint: 통과(SUCCESS)"
+}
 t_check_ci_red_colon() { # 첫 ':' 에서 가르므로 CHECK 에 ':' 가 들어도 된다. 여러 번 주면 순번으로 갈린다
   proof_setup; rollup "$T_SHA" "$(cr 'ios:unit' COMPLETED FAILURE)"; rollup "$M_SHA" "$(cr 'ios:unit' COMPLETED SUCCESS)"
   red_run --ci-red "$T_SHA:ios:unit" --ci-red "$M_SHA:ios:unit"
@@ -1415,7 +1428,7 @@ check_carry_same_tree check_carry_allowed check_carry_outside check_carry_rebase
 check_carry_ref check_carry_wide_ere check_carry_bad_ere check_carry_rename check_carry_nonascii check_carry_two
 check_ci_off check_ci_pass check_ci_skipped check_ci_fail check_ci_running check_ci_no_result check_ci_unknown check_ci_rerun_dedup check_ci_event_dedup check_ci_status_dedup check_ci_status_two_contexts check_ci_status_context
 check_ci_empty check_ci_priority check_ci_expect check_ci_args check_ci_wait check_ci_wait_head_moved check_ci_wait_head_unreadable check_ci_query
-check_ci_red_ok check_ci_red_pass check_ci_red_unusable check_ci_red_ancestor check_ci_red_colon check_ci_red_args check_ci_red_wait
+check_ci_red_ok check_ci_red_pass check_ci_red_unusable check_ci_red_ancestor check_ci_red_not_first check_ci_red_base_tip check_ci_red_colon check_ci_red_args check_ci_red_wait
 check_revert_pair_ok check_revert_pair_differs check_revert_pair_unusable
 check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
