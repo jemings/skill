@@ -1618,6 +1618,23 @@ exact_block() { # <이름> <실제 글> <기대하는 줄>... -- 같지 않으�
   want=$(printf '%s\n' "$@")
   [ "$actual" = "$want" ] || bad "$what 이 기대한 글과 같지 않다"
 }
+# 사본 venv(#108): 0단계 사본 준비 항목은 통째로, 두 지시문의 <사본 옵션> 정의는 문장 전체가 머리(첫 --- 앞)에 있다. 줄바꿈은 한 칸으로 잇는다.
+case_copy_prep_static() { # 0단계 사본 준비 항목, 두 지시문 머리의 <사본 옵션> 정의, 도구 표 temp-tree 행, 상태 블록 사본 칸
+  local dir=$SCRIPTS/.. sk ib f got
+  sk=$dir/SKILL.md ib=$dir/references/implement-brief.md
+  local prep='- **사본 준비**: 시험을 돌리려면 사본에 걸어야 하는 설치물(`node_modules` 등)을 `temp-tree.sh --link` 목록으로, 저장소 밖에서 가져와야 하는 것을 `--copy` 로, uv 프로젝트(`uv.lock` 이 있는 디렉터리)마다 사본 venv 를 `--venv <그 디렉터리>` 로 정한다. Python venv 는 `--link` 하지 않는다(링크한 venv 는 사본이 아니라 주 체크아웃의 코드를 돌린다).'
+  local def='`<사본 옵션>` 은 0단계에서 정한 `temp-tree.sh` 의 `--link`/`--copy`/`--venv` 목록이다.'
+  local row='| `temp-tree.sh` | 던져 둘 사본(detached worktree) 만들기와 지우기. 의존성 symlink, 사본 venv(uv), 복사, 표식 파일 | 7, 리뷰어, 구현자 |'
+  got=$(item_in "$sk" '^## 0[.] ' '^- [*][*]사본 준비[*][*]:' | joined)
+  [ "$got" = "$prep " ] || bad "0단계 사본 준비 항목이 기대한 문장과 같지 않다: $got"
+  for f in "$dir/references/review-brief.md" "$ib"; do
+    got=$(awk '/^---$/ { exit } { print }' "$f" | joined)
+    case $got in *"$def"*) ;; *) bad "$(basename "$f") 머리(첫 --- 앞)에 <사본 옵션> 정의가 없다" ;; esac
+  done
+  grep -qF '<--link/--copy 목록>' "$ib" && bad "implement-brief 에 옛 자리표시 <--link/--copy 목록> 이 남아 있다"
+  f=$(grep -F '| `temp-tree.sh` |' "$sk" || true); [ "$f" = "$row" ] || bad "도구 표의 temp-tree.sh 행이 기대한 글 하나가 아니다: $f"
+  grep -qF ', 사본 <link/copy/venv 목록>, ' "$sk" || bad "상태 블록에 '사본 <link/copy/venv 목록>' 칸이 없다"
+}
 case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록, review-brief 변이 문단, SKILL.md 7단계 3(a), 5항, 5단계 시험 항목, sequence 카드
   local dir=$SCRIPTS/.. sk ib rb dc all rest f
   sk=$dir/SKILL.md ib=$dir/references/implement-brief.md rb=$dir/references/review-brief.md dc=$dir/references/disciplines.md
@@ -2075,6 +2092,7 @@ CASES=(
   '지시문, 규율 카드 정적 검사:case_dispatch_prose_static'
   '병합 방식 정적 검사:case_merge_method_static'
   '판단 규칙 정적 검사(숫자 상한 없음):case_judgment_static'
+  '사본 준비, <사본 옵션> 정적 검사(venv):case_copy_prep_static'
   '시험 범위 정적 검사(내부 고리 좁게, 최종 전체 한 번):case_test_scope_static'
   'in-flight 7 6 -> 0바이트 claim 이 판정을 막지 않는다:case_flight_empty_claim_file'
   'in-flight 7 6 -> 깨진 claim 이 판정을 막지 않는다:case_flight_broken_claim_file'
