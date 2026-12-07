@@ -461,6 +461,10 @@ fake_transcript() {
   local sid=$1 c; shift
   for c; do printf '{"type":"user","cwd":"%s","message":{"content":"hi"}}\n' "$c"; done >> "$PCFG/projects/x/$sid.jsonl"
 }
+# fake_ask <sessionId> <cwd> <글> -- 세션 기록에 그 cwd 에서 사람이 친 지시 한 줄을 더한다
+fake_ask() {
+  printf '{"type":"user","cwd":"%s","message":{"content":"%s"}}\n' "$2" "$3" >> "$PCFG/projects/x/$1.jsonl"
+}
 # fake_claim <파일 이름> <pid> <이름> -- claims/<파일 이름> 에 그 세션이 맡았다는 표시
 fake_claim() {
   printf '{"pid":%s,"procStart":"-","name":"%s","sessionId":"s-%s"}\n' "$2" "$3" "$2" > "$PCFG/agent-dispatch/claims/$1"
@@ -532,6 +536,47 @@ case_peers_outside_git() { # 체크아웃 밖에서 돌리면 이유를 stderr �
   run_flight_at "$TMP/nogit" --peers --repo o/r
   expect_rc 2; expect_out_empty
   case $ERR in *'git 저장소 안에서 돌려라'*) ;; *) bad "stderr 에 이유가 없다: '$ERR'" ;; esac
+}
+# 사람 지시의 #N: 이 저장소에서 일한 세션은 맨 #N, 다른 저장소의 세션은 이 저장소를 밝힌 참조만 MAYBE
+ask_case() { # <세션 cwd> <지시 글> <기대 출력(일부, 빈 값이면 FREE 만)> [--repo 값, 기본 o/r]
+  peers_setup; live_pid
+  fake_session "$LIVE" peer-q sq "$1"; fake_ask sq "$1" "$2"
+  run_flight_at "$PREPO" --repo "${4:-o/r}" 7
+  expect_rc 0
+  if [ -n "$3" ]; then expect_out_has "$3"; else expect_out '#7 FREE'; fi
+  peers_teardown
+}
+case_flight_ask_other_repo_bare() { ask_case "$TMP/other-repo" 'work on #7 now' ''; }
+case_flight_ask_main_checkout_bare() { ask_case "$TMP/repo" 'work on #7 now' '세션 peer-q 의 사람 지시에 #7 이 나온다(이 저장소에서 일한 세션) -- 그 세션에 물어 확인'; }
+case_flight_ask_other_worktree_bare() {
+  peers_setup; git -C "$PREPO" worktree add -q -b feat/9 "$TMP/wt-9"
+  live_pid; fake_session "$LIVE" peer-q sq "$TMP/wt-9"; fake_ask sq "$TMP/wt-9" 'see #7'
+  run_flight_at "$PREPO" --repo o/r 7
+  expect_rc 0; expect_out_has '#7 MAYBE'; expect_out_has '세션 peer-q 의 사람 지시에 #7 이 나온다(이 저장소에서 일한 세션) -- 그 세션에 물어 확인'
+  peers_teardown; git -C "$PREPO" worktree remove --force "$TMP/wt-9"
+}
+case_flight_ask_other_repo_qualified() { ask_case "$TMP/other-repo" 'see O/R#7.' '세션 peer-q 의 사람 지시에 o/r#7 참조가 나온다(다른 저장소의 세션) -- 그 세션에 물어 확인'; }
+case_flight_ask_other_repo_url() { ask_case "$TMP/other-repo" 'see https://github.com/o/r/pull/7' '세션 peer-q 의 사람 지시에 o/r#7 참조가 나온다(다른 저장소의 세션) -- 그 세션에 물어 확인'; }
+case_flight_ask_other_repo_x_prefix() { ask_case "$TMP/other-repo" 'see xo/r#7' ''; }
+case_flight_ask_other_repo_foo_prefix() { ask_case "$TMP/other-repo" 'see foo/r#7' ''; }
+case_flight_ask_other_repo_digit_prefix() { ask_case "$TMP/other-repo" 'see 2o/r#7' ''; }
+case_flight_ask_other_repo_dash_suffix() { ask_case "$TMP/other-repo" 'see o/r-x#7' ''; }
+case_flight_ask_other_repo_underscore_suffix() { ask_case "$TMP/other-repo" 'see o/r_x#7' ''; }
+case_flight_ask_other_repo_dot_prefix() { ask_case "$TMP/other-repo" 'see .o/r#7' ''; }
+case_flight_ask_other_repo_dash_prefix() { ask_case "$TMP/other-repo" 'see -o/r#7' ''; }
+case_flight_ask_other_repo_other_name() { ask_case "$TMP/other-repo" 'see o/x#7' ''; }
+case_flight_ask_other_repo_longer_number() { ask_case "$TMP/other-repo" 'see o/r#77' ''; }
+case_flight_ask_other_repo_longer_url_number() { ask_case "$TMP/other-repo" 'see https://github.com/o/r/issues/77' ''; }
+case_flight_ask_other_repo_second_occurrence() { ask_case "$TMP/other-repo" 'see xo/r#7 then o/r#7' '세션 peer-q 의 사람 지시에 o/r#7 참조가 나온다(다른 저장소의 세션) -- 그 세션에 물어 확인'; }
+case_flight_ask_other_repo_issue_url() { ask_case "$TMP/other-repo" 'https://github.com/o/r/issues/7#issuecomment-1' '세션 peer-q 의 사람 지시에 o/r#7 참조가 나온다(다른 저장소의 세션) -- 그 세션에 물어 확인'; }
+case_flight_ask_repo_case_insensitive() { ask_case "$TMP/other-repo" 'see o/r#7' '#7 MAYBE' O/R; }
+case_flight_ask_same_repo_longer_number() { ask_case "$TMP/repo" 'work on #75 now' ''; }
+case_flight_ask_dot_in_repo() { # repo 의 . 은 아무 글자가 아니다
+  peers_setup; live_pid
+  fake_session "$LIVE" peer-q sq "$TMP/other-repo"; fake_ask sq "$TMP/other-repo" 'see oXr#7'
+  run_flight_at "$PREPO" --repo o.r 7
+  expect_rc 0; expect_out '#7 FREE'
+  peers_teardown
 }
 # 판정 모드와 --release 도 --peers 가 고친 세션 수집(.cwd 조립)과 모드 분기를 쓴다 -- 그 회귀를 지킨다
 case_flight_busy_transcript_cwd() { # 기록 cwd 가 그 이슈의 worktree 면 BUSY
@@ -2300,6 +2345,26 @@ CASES=(
   'in-flight --peers 5 -> exit 2:case_peers_rejects_number'
   'in-flight --peers 를 git 밖에서 -> 이유와 exit 2:case_peers_outside_git'
   'in-flight 5: 기록 cwd 가 worktree -> BUSY:case_flight_busy_transcript_cwd'
+  'in-flight 7: 다른 저장소 세션의 맨 #7 -> FREE:case_flight_ask_other_repo_bare'
+  'in-flight 7: 주 체크아웃 세션의 맨 #7 -> MAYBE(이 저장소):case_flight_ask_main_checkout_bare'
+  'in-flight 7: 다른 worktree 세션의 맨 #7 -> MAYBE(이 저장소):case_flight_ask_other_worktree_bare'
+  'in-flight 7: 다른 저장소 세션의 o/r#7 -> MAYBE(다른 저장소):case_flight_ask_other_repo_qualified'
+  'in-flight 7: 다른 저장소 세션의 이슈 URL -> MAYBE(다른 저장소):case_flight_ask_other_repo_url'
+  'in-flight 7: 다른 저장소 세션의 xo/r#7 -> FREE:case_flight_ask_other_repo_x_prefix'
+  'in-flight 7: 다른 저장소 세션의 foo/r#7 -> FREE:case_flight_ask_other_repo_foo_prefix'
+  'in-flight 7: 다른 저장소 세션의 2o/r#7 -> FREE:case_flight_ask_other_repo_digit_prefix'
+  'in-flight 7: 다른 저장소 세션의 o/r-x#7 -> FREE:case_flight_ask_other_repo_dash_suffix'
+  'in-flight 7: 다른 저장소 세션의 o/r_x#7 -> FREE:case_flight_ask_other_repo_underscore_suffix'
+  'in-flight 7: 다른 저장소 세션의 .o/r#7 -> FREE:case_flight_ask_other_repo_dot_prefix'
+  'in-flight 7: 다른 저장소 세션의 -o/r#7 -> FREE:case_flight_ask_other_repo_dash_prefix'
+  'in-flight 7: 다른 저장소 세션의 o/x#7 -> FREE:case_flight_ask_other_repo_other_name'
+  'in-flight 7: 다른 저장소 세션의 o/r#77 -> FREE:case_flight_ask_other_repo_longer_number'
+  'in-flight 7: 다른 저장소 세션의 o/r/issues/77 -> FREE:case_flight_ask_other_repo_longer_url_number'
+  'in-flight 7: 다른 저장소 세션의 xo/r#7 뒤의 o/r#7 -> MAYBE(다른 저장소):case_flight_ask_other_repo_second_occurrence'
+  'in-flight 7: 다른 저장소 세션의 issues URL 의 #issuecomment -> MAYBE(다른 저장소):case_flight_ask_other_repo_issue_url'
+  'in-flight 7: --repo O/R 도 소문자 참조를 맞춘다 -> MAYBE:case_flight_ask_repo_case_insensitive'
+  'in-flight 7: 이 저장소 세션의 #75 -> FREE:case_flight_ask_same_repo_longer_number'
+  'in-flight 7: repo 의 . 은 이스케이프:case_flight_ask_dot_in_repo'
   'in-flight 5: 세션 파일 cwd 가 worktree -> BUSY:case_flight_busy_session_cwd'
   'in-flight --release 5 -> 표시를 지운다:case_flight_release'
   'in-flight 5: name 이 빈 세션도 기록 cwd 로 BUSY:case_flight_empty_name_busy'
