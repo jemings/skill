@@ -592,6 +592,98 @@ t_check_ci_query() { # 질의가 --jq 가 읽는 필드를 받고, SHA 에 고�
   done
 }
 
+t_check_ci_wait_head_unreadable() { # --ci-wait 중 PR HEAD 를 읽지 못하면 HEAD 가 바뀐 것으로 치지 않고 RERUN 으로 끝난다
+  ci_setup; rollup "$HEAD_SHA" "$(cr lint IN_PROGRESS -)"; cp "$ST/rollup_$HEAD_SHA.json" "$ST/rollup_$HEAD_SHA.next"
+  printf 'touch %s/fail_json_headRefOid\n' "$ST" > "$ST/graphql_hook"
+  ci_run --ci-wait; expect_rc 0; expect_has "RERUN ci $H12: PR HEAD 를 읽지 못했다"; expect_not "HEAD 가 바뀌었다"; expect_not "WAIT"
+}
+# CI 전용 시험의 증명(--ci-red, --revert-pair): T(시험만 넣음), M(변이), R(M 을 되돌림)을 PR 브랜치에 쌓는다
+proof_setup() {
+  ci_setup
+  carry_commit "test(proof): t" t.sh; T_SHA=$HEAD_SHA
+  carry_commit "test(proof): m" b; M_SHA=$HEAD_SHA
+  git -C "$T/wt" revert --no-edit HEAD >/dev/null; carry_head; R_SHA=$HEAD_SHA
+}
+red_run() { run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" "$@"; }
+t_check_ci_red_ok() { # 그 check 가 실패면 EVIDENCE OK 이고, 그 커밋이 바꾼 경로를 싣는다. SHAPE 와 exit 에 세지 않는다
+  proof_setup; rollup "$T_SHA" "$(cr lint COMPLETED SUCCESS)" "$(cr 'android test' COMPLETED FAILURE)"
+  red_run --ci-red "${T_SHA:0:9}:android test"
+  expect_rc 0; expect_last "SHAPE OK"; expect_has "EVIDENCE OK ci-red#1 ${T_SHA:0:12} android test: 실패(FAILURE), 바뀐 경로 t.sh"
+  expect_called "oid=$T_SHA"; expect_not " ci ${H12}"
+}
+t_check_ci_red_pass() { # 빨강이어야 할 check 가 통과면 반증이다
+  proof_setup; rollup "$T_SHA" "$(cr 'android test' COMPLETED SUCCESS)"
+  red_run --ci-red "$T_SHA:android test"; expect_rc 0; expect_has "EVIDENCE FAIL ci-red#1 ${T_SHA:0:12} android test: 통과(SUCCESS), 바뀐 경로 t.sh"
+}
+t_check_ci_red_unusable() { # 없음, 이름 겹침, 취소, STALE, 건너뜀, 모르는 값은 RERUN, 도는 중은 WAIT
+  proof_setup; local l="ci-red#1 ${T_SHA:0:12} android test"
+  rollup "$T_SHA" "$(cr lint COMPLETED FAILURE)"; red_run --ci-red "$T_SHA:android test"; expect_has "RERUN $l: check 가 없다"
+  rollup "$T_SHA" "$(cr 'android test' COMPLETED FAILURE 2026-12-01T00:01:00Z a)" "$(cr 'android test' COMPLETED FAILURE 2026-12-01T00:01:00Z b)"
+  red_run --ci-red "$T_SHA:android test"; expect_has "RERUN $l: 이름이 같은 check 가 2개다"; expect_not "EVIDENCE"
+  local s; for s in CANCELLED STALE SKIPPED NEUTRAL FUTURE_VALUE; do
+    rollup "$T_SHA" "$(cr 'android test' COMPLETED "$s")"; red_run --ci-red "$T_SHA:android test"; expect_has "RERUN $l: "; expect_has "($s)"; expect_not "EVIDENCE"
+  done
+  rollup "$T_SHA" "$(cr 'android test' IN_PROGRESS -)"; red_run --ci-red "$T_SHA:android test"; expect_has "WAIT $l: 도는 중(IN_PROGRESS)"
+  echo '{"statusCheckRollup":null}' > "$ST/rollup_$T_SHA.json"; red_run --ci-red "$T_SHA:android test"; expect_has "RERUN $l: check 가 없다"
+  echo null > "$ST/rollup_$T_SHA.json"; red_run --ci-red "$T_SHA:android test"; expect_has "RERUN $l: GitHub 에 이 커밋이 없다"
+}
+t_check_ci_red_ancestor() { # PR HEAD 의 조상이 아닌 커밋의 빨강은 이 PR 의 증거가 아니다(CI 를 묻지도 않는다)
+  proof_setup; local side
+  side=$(git -C "$T/wt" commit-tree "$T_SHA^{tree}" -p "$T_SHA" -m side); rollup "$side" "$(cr 'android test' COMPLETED FAILURE)"
+  : > "$ST/calls"; red_run --ci-red "$side:android test"
+  expect_rc 0; expect_has "RERUN ci-red#1 ${side:0:12} android test: HEAD 의 조상이 아니다"; expect_not "EVIDENCE"; expect_not_called "api graphql"
+}
+t_check_ci_red_not_first() { # 이름이 맞는 check 가 목록의 첫째가 아니어도 그 check 로 판정한다
+  proof_setup; rollup "$T_SHA" "$(cr 'a lint' COMPLETED SUCCESS)" "$(cr 'android test' COMPLETED FAILURE)"
+  red_run --ci-red "$T_SHA:android test"; expect_has "EVIDENCE OK ci-red#1 ${T_SHA:0:12} android test: 실패(FAILURE)"
+}
+t_check_ci_red_base_tip() { # origin/<base> 의 조상(base 끝)도 받는다: base 가 merge-base 보다 앞서 있어도 base 끝의 check 를 판정한다
+  proof_setup
+  ( cd "$T/repo" && echo s > sibling.sh && git add sibling.sh && git commit -qm "형제 PR" && git push -q origin main ) >/dev/null 2>&1
+  git -C "$T/wt" fetch -q origin; local tip; tip=$(git -C "$T/wt" rev-parse origin/main)
+  git -C "$T/wt" merge-base --is-ancestor "$tip" HEAD && bad "base 끝이 PR HEAD 의 조상이면 이 경우가 아니다"
+  rollup "$tip" "$(cr lint COMPLETED FAILURE)"; red_run --ci-red "$tip:lint"
+  expect_rc 0; expect_has "EVIDENCE OK ci-red#1 ${tip:0:12} lint: 실패(FAILURE), 바뀐 경로 sibling.sh"; expect_not "RERUN"
+  rollup "$tip" "$(cr lint COMPLETED SUCCESS)"; red_run --ci-red "$tip:lint"; expect_has "EVIDENCE FAIL ci-red#1 ${tip:0:12} lint: 통과(SUCCESS)"
+}
+t_check_ci_red_colon() { # 첫 ':' 에서 가르므로 CHECK 에 ':' 가 들어도 된다. 여러 번 주면 순번으로 갈린다
+  proof_setup; rollup "$T_SHA" "$(cr 'ios:unit' COMPLETED FAILURE)"; rollup "$M_SHA" "$(cr 'ios:unit' COMPLETED SUCCESS)"
+  red_run --ci-red "$T_SHA:ios:unit" --ci-red "$M_SHA:ios:unit"
+  expect_has "EVIDENCE OK ci-red#1 ${T_SHA:0:12} ios:unit: 실패(FAILURE)"; expect_has "EVIDENCE FAIL ci-red#2 ${M_SHA:0:12} ios:unit: 통과(SUCCESS), 바뀐 경로 b"
+}
+t_check_ci_red_args() { # SHA 는 7~40자 소문자 16진수 커밋, CHECK 는 비지 않은 한 줄이어야 한다
+  proof_setup; local a
+  for a in "HEAD:android" "${T_SHA:0:6}:android" "deadbeef:android" "$T_SHA" "$T_SHA:" "$T_SHA:a"$'
+'"b"; do
+    red_run --ci-red "$a"; expect_rc 2; expect_err "--ci-red"; expect_not "SHAPE"
+  done
+}
+t_check_ci_red_wait() { # --ci-wait 는 --ci 없이 --ci-red 의 WAIT 에도 듣는다
+  proof_setup; rollup "$T_SHA" "$(cr 'android test' IN_PROGRESS -)"; rollup_json "$(cr 'android test' COMPLETED FAILURE)" > "$ST/rollup_$T_SHA.next"
+  red_run --ci-red "$T_SHA:android test" --ci-wait
+  expect_rc 0; expect_last "SHAPE OK"; expect_has "EVIDENCE OK ci-red#1 ${T_SHA:0:12} android test: 실패(FAILURE)"; expect_not "WAIT"
+  rollup "$T_SHA" "$(cr 'ios:unit' IN_PROGRESS -)"; cp "$ST/rollup_$T_SHA.json" "$ST/rollup_$T_SHA.next"; rollup "$HEAD_SHA" "$(cr lint COMPLETED SUCCESS)"
+  printf 'f=%s/pr_7.json; jq %s "$f" > "$f.t" && mv "$f.t" "$f"\n' "$ST" "'.headRefOid=\"$(printf %040d 1)\"'" > "$ST/graphql_hook"
+  red_run --ci --ci-red "$T_SHA:ios:unit" --ci-wait
+  expect_has "RERUN ci ${HEAD_SHA:0:12}: HEAD 가 바뀌었다"; expect_has "RERUN ci-red#1 ${T_SHA:0:12} ios:unit: HEAD 가 바뀌었다"; expect_not "WAIT"
+}
+t_check_revert_pair_ok() { # tree(R) == tree(M^) 이고 R 이 PR HEAD 의 조상이면 받는다
+  proof_setup; red_run --revert-pair "${M_SHA:0:9}:$R_SHA"
+  expect_rc 0; expect_last "SHAPE OK"; expect_has "EVIDENCE OK revert-pair#1 ${M_SHA:0:12}:${R_SHA:0:12}: tree(R) == tree(M^)"; expect_not_called "api graphql"
+}
+t_check_revert_pair_differs() { # R 이 M 을 다 되돌리지 않았으면 반증이고, 다른 경로를 싣는다
+  proof_setup; carry_commit "fix: 덜 되돌림" b; local r2=$HEAD_SHA
+  red_run --revert-pair "$M_SHA:$r2"; expect_rc 0; expect_has "EVIDENCE FAIL revert-pair#1 ${M_SHA:0:12}:${r2:0:12}: tree(R) 와 tree(M^) 가 다르다: b"
+}
+t_check_revert_pair_unusable() { # R 이 PR HEAD 의 조상이 아니거나 M 이 R 의 조상이 아니면 RERUN
+  proof_setup; local side
+  side=$(git -C "$T/wt" commit-tree "$T_SHA^{tree}" -p "$M_SHA" -m side)
+  red_run --revert-pair "$M_SHA:$side"; expect_has "RERUN revert-pair#1 ${M_SHA:0:12}:${side:0:12}: R 이 HEAD 의 조상이 아니다"; expect_not "EVIDENCE"
+  red_run --revert-pair "$R_SHA:$M_SHA"; expect_has "RERUN revert-pair#1 ${R_SHA:0:12}:${M_SHA:0:12}: M 이 R 의 조상이 아니다"; expect_not "EVIDENCE"
+  local a; for a in "$M_SHA" "$M_SHA:HEAD" "HEAD:$R_SHA" "$M_SHA:deadbeef"; do
+    red_run --revert-pair "$a"; expect_rc 2; expect_err "--revert-pair"; expect_not "SHAPE"
+  done
+}
 # 이력 다시 쓰기(--no-rewrite): 리뷰한 SHA 가 PR HEAD 의 조상이어야 한다. SHAPE 와 exit 에 세지 않는다
 t_check_history_kept() { # 리뷰한 SHA 위에 커밋을 더하거나 merge 해도 조상이다
   setup_repo; git -C "$T/wt" fetch -q origin; carry_commit "fix: more" src.sh
@@ -1335,7 +1427,9 @@ check_verdict_ok check_verdict_short_sha check_verdict_old_sha check_verdict_no_
 check_carry_same_tree check_carry_allowed check_carry_outside check_carry_rebased check_carry_bad_sha
 check_carry_ref check_carry_wide_ere check_carry_bad_ere check_carry_rename check_carry_nonascii check_carry_two
 check_ci_off check_ci_pass check_ci_skipped check_ci_fail check_ci_running check_ci_no_result check_ci_unknown check_ci_rerun_dedup check_ci_event_dedup check_ci_status_dedup check_ci_status_two_contexts check_ci_status_context
-check_ci_empty check_ci_priority check_ci_expect check_ci_args check_ci_wait check_ci_wait_head_moved check_ci_query
+check_ci_empty check_ci_priority check_ci_expect check_ci_args check_ci_wait check_ci_wait_head_moved check_ci_wait_head_unreadable check_ci_query
+check_ci_red_ok check_ci_red_pass check_ci_red_unusable check_ci_red_ancestor check_ci_red_not_first check_ci_red_base_tip check_ci_red_colon check_ci_red_args check_ci_red_wait
+check_revert_pair_ok check_revert_pair_differs check_revert_pair_unusable
 check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query

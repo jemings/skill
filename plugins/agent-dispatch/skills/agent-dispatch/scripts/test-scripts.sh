@@ -1168,9 +1168,11 @@ case_agent_prose_static() {
   for f in '<세션 scratchpad>/<N>' '`<scratch>`' '`scratch <경로>`'; do
     case $w in *"$f"*) ;; *) bad "6단계에 '$f' 가 없다" ;; esac
   done
-  # 재실행 지시의 기다림 규칙은 references/inspection.md 로 옮겼다(#109): 3항 (a) 에는 가리킴만
+  # 재실행 지시의 기다림 규칙은 references/inspection.md 로 옮겼다(#109). 맡기는 문장도 '재실행 맡기기' 절로 옮겼다(#107): 3항 (a) 에는 가리킴만
   w=$(awk '/^   - \(a\) \*\*재실행\*\*/ { f = 1; print; next } f && /^   - \(b\)/ { f = 0 } f' "$sk" | joined)
-  case $w in *'그 지시에는 [`references/inspection.md`](references/inspection.md) 의 "재실행 지시의 기다림 규칙" 을 넣는다.'*) ;; *) bad "7단계 3항 (a) 에 inspection.md 기다림 규칙 가리킴이 없다" ;; esac
+  case $w in *'오래 걸리는 것을 맡기면 `references/inspection.md` 의 "재실행 맡기기" 대로 한다.'*) ;; *) bad "7단계 3항 (a) 에 inspection.md 재실행 맡기기 가리킴이 없다" ;; esac
+  case $(ref_sec "$dir/references/inspection.md" '재실행 맡기기' | joined) in *'그 지시에는 아래 "재실행 지시의 기다림 규칙" 을 넣는다.'*) ;;
+    *) bad "inspection.md '재실행 맡기기' 절에 기다림 규칙 가리킴이 없다" ;; esac
   case $w in *'`nohup`'*|*'폴링하는 루프'*) bad "7단계 3항 (a) 에 inspection.md 로 옮긴 기다림 규칙이 다시 있다" ;; esac
   w=$(ref_sec "$dir/references/inspection.md" '재실행 지시의 기다림 규칙')
   for f in '`run_in_background`' '`( ... & )`' '`timeout`' '`**Waiting**`' '그 실행의 로그 경로' '마지막이' '기다리거나 `TaskStop` 하고' '멈춘 것을 리포트에 적어'; do
@@ -1827,9 +1829,9 @@ case_orch_delegation_static() {
   sec=$(awk '/^2\. \*\*리뷰어를 띄운다\*\*/ { f = 1 } /^3\. \*\*시험을 다시 돌린다\*\*/ { f = 0 } f' "$sk" | joined)
   case $sec in *'리뷰어에게는 `<세션 scratchpad>/<N>-rv` 를 scratch 로 정해 지시문의 `<scratch>` 로 넘기고 진행 목록 그 줄에 `리뷰어 scratch <경로>` 로 적는다.'*) ;;
     *) bad "(f) 7단계 2항에 리뷰어 scratch 를 정하는 문장이 없다" ;; esac
-  sec=$(awk '/^   - \(a\) \*\*재실행\*\*/ { f = 1 } /^   - \(b\)/ { f = 0 } f' "$sk" | joined)
+  sec=$(ref_sec "$dir/references/inspection.md" '재실행 맡기기' | joined)
   case $sec in *'오래 걸리는 것은 서브에이전트(`haiku`/`max`)에 맡기되 `<세션 scratchpad>/<N>-run` 을 scratch 로 정해 진행 목록 그 줄에 `재실행 scratch <경로>` 로 적고, 로그 파일을 그 안에 남기게 하고 판정 줄을 네가 직접 읽는다.'*) ;;
-    *) bad "(f) 7단계 3항 (a) 에 재실행 서브에이전트 scratch 를 정하는 문장이 없다" ;; esac
+    *) bad "(f) inspection.md '재실행 맡기기' 절에 재실행 서브에이전트 scratch 를 정하는 문장이 없다" ;; esac
   awk '/^## 8\./ { f = 1 } f && /^1\. /' "$sk" | head -n 1 | grep -qF '1. **착륙 기록**을 `<세션 scratchpad>/orch/` 에 파일로 쓴다:' || bad "(f) 8단계 1항이 착륙 기록을 orch/ 에 두지 않는다"
   grep -F '#<z> 수정, ' "$sk" | tail -n 1 | grep -qF ', 리뷰어 <id|없음>[, 리뷰어 scratch <경로>][, 재실행 scratch <경로>], ' || bad "(f) 상태 블록 '#<z> 수정' 줄에 리뷰어, 재실행 scratch 칸이 없다"
   # (g) 판단 위임: 0단계 값, 상태 블록 셋째 줄, 4단계 갈래, 9단계 마지막 보고
@@ -1936,7 +1938,7 @@ case_pr_check_ci_static() {
   s7=$(awk '/^## 7\. /{ f = 1; next } /^## /{ f = 0 } f' "$sk")
   # 7단계 1항: 명령 예의 새 옵션. 주는 조건은 inspection.md '1항 옵션' 에만 있다
   sec=$(printf '%s\n' "$s7" | awk '/^1\. \*\*모양\*\*/ { f = 1 } /^2\. / { f = 0 } f' | joined)
-  for f in "[--require-trailer '<ERE>']... [--verdict" "[--ci [--ci-expect <check>]... [--ci-wait]] [--no-rewrite <리뷰한 SHA>]"; do
+  for f in "[--require-trailer '<ERE>']... [--verdict" "[--ci [--ci-expect <check>]...] [--ci-red <sha>:<check>]... [--ci-wait] [--no-rewrite <리뷰한 SHA>] [--revert-pair <M>:<R>]..."; do
     case $sec in *"$f"*) ;; *) bad "7단계 1항 명령 예에 '$f' 가 없다" ;; esac
   done
   got=$(ref_sec "$ins" '1항 옵션' | joined)
@@ -1948,7 +1950,8 @@ case_pr_check_ci_static() {
     grep -qF -- "$f" "$sk" && bad "SKILL.md 에 references 로 둔 글 '$f' 가 있다"
   done
   # 3항 끝 문단, 4항, 7항은 가리킴 한 줄뿐이다
-  exact_block '7단계 3항 끝 문단' "$(printf '%s\n' "$s7" | awk '/^3\. / { f = 1 } /^4\. / { f = 0 } f && p { print } f && /^   - \(b\) / { p = 1 }')" '' \
+  exact_block '7단계 3항 끝 문단' "$(printf '%s\n' "$s7" | awk '/^3\. / { f = 1 } /^4\. / { f = 0 } f && p { print } f && /^   - \(b\) / { p = 1 }')" \
+    '   - (d) **CI 전용**: 계약서에 `CI 전용: <check>` 시험이 있으면 `references/inspection.md` 의 "증거 (d)" 대로 한다.' '' \
     "   기존 시험이나 check 가 실패하면 $ptr 의 \"기존 시험, check 의 실패\" 대로 한다."
   exact_block '7단계 4항' "$(printf '%s\n' "$s7" | awk '/^4\. / { f = 1 } /^5\. / { f = 0 } f')" \
     "4. **계약 대조**: $ptr 의 \"계약 대조, 계약과 다른 점\" 대로 한다."
@@ -1958,7 +1961,11 @@ case_pr_check_ci_static() {
     'PR 이 건드리지 않은 기존 시험이 실패하면 `origin/<base>` 사본에서 같은' \
     '시험을 돌려, 같은 자리에서 같은 메시지로 지면 이 PR 의 걸림이 아니다(1단계대로 이슈를 낸다). PR 이 더하거나 바꾼' \
     '시험, 계약서가 정한 시험의 실패는 언제나 걸림이다.' \
-    '1항의 `EVIDENCE FAIL ci` 도 같다: `origin/<base>` 의 커밋에서도 같은 check 가 지면 이 PR 의 걸림이 아니고 1단계대로 이슈를 낸다.' ''
+    '1항의 `EVIDENCE FAIL ci` 도 같다: 진 check 마다 `git fetch origin <base>` 뒤 1항에 `--ci-red <git rev-parse origin/<base> 의 SHA>:<check>` 를 더해' \
+    '`EVIDENCE OK ci-red#<k>` 면(base 끝에서도 진다) 이 PR 의 걸림이 아니고 1단계대로 이슈를 낸다. `EVIDENCE FAIL` 이면 걸림이다.' \
+    '`WAIT` 이면 `--ci-wait` 를 붙여 다시 가른다.' \
+    '`RERUN ci-red#<k> ...: 결과 없음` 이면 `gh run list --repo <o>/<r> --commit <그 줄의 SHA>` 로 그 run 을 찾아 `gh run rerun <run id>` 로 다시 돌리고 1항을 `--ci-wait` 를 붙여 다시 돈다.' \
+    '그 밖의 `RERUN ci-red#<k>` 면 base 끝에서도 진다는 증거가 없으니 그 check 의 실패를 이 PR 의 걸림으로 본다.' ''
   exact_block "inspection.md '계약 대조, 계약과 다른 점' 절" "$(ref_sec "$ins" '계약 대조, 계약과 다른 점')" '' \
     '- 4항 **계약 대조**: 할 일이 다 들어갔는가, 범위 밖 변경이 없는가, 막힌 파일을 건드리지 않았는가, 바뀐 기존 단언마다 이유가' \
     '  있는가. 구현자의 규율 보고가 계약서의 `규율:` 줄과 맞는가(보고한 바꾼 선택이 diff 의 그 자리에 있는가). 규율 보고는' \
@@ -1976,6 +1983,57 @@ case_pr_check_ci_static() {
     case $got in *"$f"*) ;; *) bad "setup.md 모양 규칙 항목에 '${f:0:60}...' 이 없다" ;; esac
   done
   grep -qF ', 모양 <forbid, require 목록, 판정 무관 ERE, CI 필수 목록|없음>, ' "$sk" || bad "상태 블록 모양 칸에 require 목록과 CI 필수가 없다"
+}
+# CI 전용 시험의 증명과 ci 줄의 RERUN, WAIT(#107 PR 2): 새 문장은 문장 전체를 그 절 안에서만 본다. 증명 절차와
+# 증거 (d) 의 상세는 references/inspection.md 에만 있고 SKILL.md 3항, 5항에는 가리킴만 있다.
+case_ci_proof_static() {
+  local dir=$SCRIPTS/.. sk ins ib rb f got s7
+  sk=$dir/SKILL.md ins=$dir/references/inspection.md ib=$dir/references/implement-brief.md rb=$dir/references/review-brief.md
+  s7=$(awk '/^## 7\. /{ f = 1; next } /^## /{ f = 0 } f' "$sk")
+  got=$(printf '%s\n' "$s7" | awk '/^3\. / { f = 1 } /^4\. / { f = 0 } f' | joined)
+  case $got in *'계약서의 시험마다 PR HEAD 의 증거가 다음 넷 가운데 하나여야 한다. 넷 다 아니면 다시 돌린다.'*) ;; *) bad "7단계 3항에 증거 넷 문장이 없다" ;; esac
+  printf '%s\n' "$s7" | awk '/^3\. / { f = 1 } /^4\. / { f = 0 } f' \
+    | grep -qxF '   - (d) **CI 전용**: 계약서에 `CI 전용: <check>` 시험이 있으면 `references/inspection.md` 의 "증거 (d)" 대로 한다.' \
+    || bad "7단계 3항에 증거 (d) 가리킴 줄이 없다"
+  got=$(awk '/^\*\*깨끗하다\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
+  case $got in *'계약서의 시험이 PR HEAD 에서 초록(시험마다 3항의 증거 (a)~(d) 가운데 하나, base 에서도 지는 것은 이슈로 냄)'*) ;; *) bad "깨끗하다에 증거 (a)~(d) 가 없다" ;; esac
+  for f in 'test(proof)' '하나씩 push' '--revert-pair <M>:<R>`' 'unproven'; do
+    grep -qF -- "$f" "$sk" && bad "SKILL.md 에 references 에 둔 증명 상세 '$f' 가 있다"
+  done
+  got=$(ref_sec "$ins" '1항 옵션' | joined)
+  for f in 'ci 줄이 `RERUN` 이면 이유로 가른다. 결과 없음(취소, STALE)이면 `gh run list --repo <o>/<r> --commit <PR HEAD>` 로 그 run 을 찾아 `gh run rerun <run id>` 로 다시 돌리고 1항을 `--ci-wait` 를 붙여 다시 돈다.' \
+    '건너뛴 필수 check 면 그 check 는 이 PR 에서 건너뛰어지니 0단계 `CI 필수` 에서 빼고 상태 블록을 고친 뒤 1항을 다시 돈다.' \
+    '모르는 상태나 `check 가 100개를 넘는다` 면 `pr-check.sh` 가 가를 수 없으니 그 PR 을 SKILL.md 등급 절의 "사람에게 넘긴다" 대로 넘긴다.' \
+    'ci 줄이 `WAIT` 이고 그 이름이 모두 `(등록 전)` 이면 `--ci-wait` 를 붙이기 전에 같은 명령을 `--ci-expect` 없이 한 번 돈다.' \
+    '그 ci 줄이 `EVIDENCE OK` 나 `EVIDENCE FAIL` 이면 이 PR HEAD 에 생긴 check 가 모두 끝났는데도 그 check 가 없는 것이니 0단계 `CI 필수` 를 workflow 트리거로 다시 정해 상태 블록을 고친 뒤 1항을 다시 돈다.' \
+    '`WAIT` 이나 `RERUN ...: check 가 없다` 면 `--ci-wait` 를 붙인다.' \
+    '`--ci-wait` 가 도는 동안 이 PR 로 돌아올 때마다 같은 확인을 하고, `CI 필수` 를 다시 정하면 그 `--ci-wait` 를 `TaskStop` 한다.'; do
+    case $got in *"$f"*) ;; *) bad "inspection.md '1항 옵션' 절에 '${f:0:60}...' 이 없다" ;; esac
+  done
+  exact_block "inspection.md '증거 (d)' 절" "$(ref_sec "$ins" '증거 (d)')" '' \
+    '- (d) **CI 전용**: 계약서 시험 항목에 `CI 전용: <check>` 로 적힌 시험은 1항에 그 check 를 `CI 필수` 와 별도로' \
+    '  `--ci-expect <check>` 로 더해 `EVIDENCE OK ci` 가 나오면 받는다. 그 시험의 수정 전 빨강과 변이는 "CI 전용 시험의 증명" 대로' \
+    '  받는다.' ''
+  exact_block "inspection.md 'CI 전용 시험의 증명' 절" "$(ref_sec "$ins" 'CI 전용 시험의 증명')" '' \
+    'SKILL.md 7단계 5항에서 이어진다. 로컬에서 못 도는 CI 전용 시험의 "수정 전 빨강" 은 증명 커밋 T(시험만 넣음)로, 변이는' \
+    'M(그 시험이 지키는 결정을 깨는 커밋)과 R(M 을 되돌린 커밋)로 받는다. 구현자가 PR 브랜치에 하나씩 push 하고 리포트에 T, M,' \
+    'R 의 40자 SHA 와 check 이름을 적는다. 1항에 `--ci-red <T>:<check>`, `--revert-pair <M>:<R>`, `--ci-red <M>:<check>`,' \
+    '`--ci-red <R>:<check>` 를 더해 앞의 셋이 `EVIDENCE OK` 이고 `--ci-red <R>:<check>` 가 `EVIDENCE FAIL`(R 에서 통과하고' \
+    'tree(R) == tree(M^) 이니 M^ 이 초록이다)이면 받는다. `--ci-red` 는 빨강의 이유를 보지 않으니 T 가 시험만 넣었는지는' \
+    '`바뀐 경로` 와 T 의 내용을 네가 읽고 판정한다.' \
+    '- 0단계 `병합` 이 커밋 보존이면 증거를 받은 뒤 Fix 로 M, R 을 빼고 T 를 고친 커밋에 접게 한다. 최종 tree 가 같으니 "닫힌' \
+    '  예외와 재리뷰" 의 예외 (i) 에 든다. 증거는 착륙 기록의 `EVIDENCE` 줄로 남기고 뒤 라운드에서 같은 옵션을 다시 주지 않는다.' \
+    '- 0단계 `병합` 이 squash 면 M, R 을 그대로 둔다. 그 메시지가 squash 커밋 본문에 남으므로 증명 커밋 메시지 첫 줄은' \
+    '  `test(proof): ` 로 시작한다.' ''
+  got=$(ref_sec "$dir/references/landing.md" '착륙 기록' | joined)
+  case $got in *'시험마다 증거 종류(7단계 3항의 a/b/c/d)와 근거 -- '*'(d) `EVIDENCE OK ci` 줄과 증명 커밋의 `ci-red`, `revert-pair` 의 `EVIDENCE OK` 줄(`--ci-red <R>:<check>` 는 `EVIDENCE FAIL` 줄).'*) ;;
+    *) bad "landing.md 착륙 기록에 증거 (d) 가 없다" ;; esac
+  awk '/^## Procedure/ { f = 1 } /^\*\*Then:\*\*/ { f = 0 } f' "$ib" \
+    | grep -qxF -- '- <계약서에 `CI 전용:` 이 있으면 남긴다: **CI-only tests** (`<CI 전용 check 이름>`) run only in CI, so prove them with commits on the PR branch: push T (only the test, before the fix) and open the draft PR with T as its head; after the fix, push M (a commit that breaks the decision the test guards) and then R (`git revert` of M). Push T, M and R one at a time, each only after the CI of the one before has finished (a batch push leaves every commit but the head without CI). Start each proof commit message with `test(proof): `. <커밋 보존이면: After the orchestrator accepts the evidence, its Fix request has you drop M and R and fold T into the fix commit.> In your report give the 40-char SHAs of T, M and R and the check name.>' \
+    || bad "implement-brief Procedure 에 CI 전용 증명 줄이 없다"
+  awk '/^1\. \*\*Mutation\*\*/ { f = 1 } /^2\. / { f = 0 } f' "$rb" | joined \
+    | grep -qF -- 'Code that only CI can run (the contract'"'"'s `CI 전용:` tests) cannot be mutated in your copy: list its mutation as `unproven`; the orchestrator judges it with `pr-check.sh --revert-pair`.' \
+    || bad "review-brief 변이 축에 CI 전용 코드의 unproven 문장이 없다"
 }
 case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록, review-brief 변이 문단, SKILL.md 7단계 3(a), 5항, 5단계 시험 항목, sequence 카드
   local dir=$SCRIPTS/.. sk ib rb dc all rest f
@@ -2013,14 +2071,21 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
     '  허용 경로**(ERE, 7단계 3항 (c))를 적을 수 있다. diff 를 보기 **전에**, 여기서 정한다. 시험이 읽는 집합을 열거하지 말고'
     '  diff 가 건드려도 결과가 바뀌지 않는 경로를 적는다(과소 선언이 거짓 승인이 되지 않게). 적지 않으면 tree 가 같을 때만'
     '  이어 받는다. 시험 항목 끝에 `커밋별 싼 검사: <명령> 또는 없음` 을 적는다(초 단위 검사만: import, 컴파일, 수집, lint). 안 적으면 계약서는 없음이다(저장소 규칙이 정한 싼 검사는 그대로 따른다).'
+    '  로컬에서 못 도는 시험(툴체인이 CI 에만 있다: Android, iPad, 실제 ffmpeg 등)은 `CI 전용: <check 이름>` 으로 적는다. 7단계 1항이 그 check 를 `CI 필수` 와 별도로 `--ci-expect` 에 넣는다.'
   )
   local review_a=(
     '   - (a) **재실행**: 너나 네가 띄운 서브에이전트가 PR HEAD 에서 다시 돌린 결과.'
     '     구현자의 좁힌 실행은 증거가 아니다.'
-    '     오래 걸리는 것은 서브에이전트(`haiku`/`max`)에 맡기되'
-    '     `<세션 scratchpad>/<N>-run` 을 scratch 로 정해 진행 목록 그 줄에 `재실행 scratch <경로>` 로 적고, 로그 파일을 그 안에 남기게 하고'
-    '     판정 줄을 네가 직접 읽는다. 하위 에이전트의 "통과" 요약만으로 받지 않는다.'
-    '     그 지시에는 [`references/inspection.md`](references/inspection.md) 의 "재실행 지시의 기다림 규칙" 을 넣는다.'
+    '     오래 걸리는 것을 맡기면 `references/inspection.md` 의 "재실행 맡기기" 대로 한다.'
+  )
+  local review_a_ref=(
+    ''
+    'SKILL.md 7단계 3항 (a) 에서 이어진다.'
+    '오래 걸리는 것은 서브에이전트(`haiku`/`max`)에 맡기되'
+    '`<세션 scratchpad>/<N>-run` 을 scratch 로 정해 진행 목록 그 줄에 `재실행 scratch <경로>` 로 적고, 로그 파일을 그 안에 남기게 하고'
+    '판정 줄을 네가 직접 읽는다. 하위 에이전트의 "통과" 요약만으로 받지 않는다.'
+    '그 지시에는 아래 "재실행 지시의 기다림 규칙" 을 넣는다.'
+    ''
   )
   local review_wait=(
     '그 지시에는 기다림 규칙을 넣는다(implement-brief 의 `**Waiting**` 줄을 그대로 옮긴다): 긴 실행은 그 실행 자체를'
@@ -2033,6 +2098,7 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
     '5. **주장을 재현한다**: 결과를 좌우하는 주장 하나 이상을 사본에서 직접 재현한다. "수정 전에는 빨강" -> 수정 전 커밋'
     '   사본에서 그 시험을 돌린다. "이 시험이 이 결정을 지킨다" -> `mutate.sh` 로 그 결정을 깨 KILLED 인지 본다.'
     '   재현과 변이는 그 주장에 닿는 시험만 돌려도 된다.'
+    '   CI 전용 시험의 빨강과 변이는 `references/inspection.md` 의 "CI 전용 시험의 증명" 대로 받는다.'
   )
   local seq_card=(
     ''
@@ -2063,6 +2129,7 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
   exact_block '(e) review-brief mutate.sh 문단' "$(awk '/^`mutate.sh` checks the text/ { f = 1 } /^Never write to the PR/ { f = 0 } f' "$rb")" "${mutate_para[@]}"
   # (f) SKILL.md 7단계: 3항 (a) 불릿 전체, 5항 전체
   exact_block '(f) 7단계 3항 (a)' "$(awk '/^   - \(a\) \*\*재실행/ { f = 1 } /^   - \(b\)/ { f = 0 } f' "$sk")" "${review_a[@]}"
+  exact_block "(f) inspection.md '재실행 맡기기' 절" "$(ref_sec "$dir/references/inspection.md" '재실행 맡기기')" "${review_a_ref[@]}"
   exact_block '(f) inspection.md 재실행 지시의 기다림 규칙' "$(ref_sec "$dir/references/inspection.md" '재실행 지시의 기다림 규칙' | sed '/^$/d')" "${review_wait[@]}"
   # 증거 (b), (c) 와 EVIDENCE 라벨은 references/inspection.md 로 옮겼다(#109): 3항에는 가리킴만
   grep -qxF -- '   - (b) **판정 줄**, (c) **이어 받기**: 1항에 `--verdict` 나 `--carry` 를 주면 [`references/inspection.md`](references/inspection.md) 의 "증거 (b), (c)" 대로 한다.' "$sk" \
@@ -2488,6 +2555,7 @@ CASES=(
   'SKILL.md 본문 크기 상한 정적 검사:case_body_size_static'
   '사본 준비, <사본 옵션> 정적 검사(venv):case_copy_prep_static'
   'pr-check CI, 이력, 필수 trailer 정적 검사:case_pr_check_ci_static'
+  'CI 전용 시험의 증명 정적 검사:case_ci_proof_static'
   '시험 범위 정적 검사(내부 고리 좁게, 최종 전체 한 번):case_test_scope_static'
   'in-flight 7 6 -> 0바이트 claim 이 판정을 막지 않는다:case_flight_empty_claim_file'
   'in-flight 7 6 -> 깨진 claim 이 판정을 막지 않는다:case_flight_broken_claim_file'

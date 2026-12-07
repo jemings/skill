@@ -247,33 +247,32 @@ worktree, PR 이 생기지 않게 한다.
    bash "${CLAUDE_SKILL_DIR}/scripts/pr-check.sh" --repo <o>/<r> --pr <P> --worktree <wt> --sha <보고한 SHA> \
      --closes <N> [--closes-body] --draft [--base <앞 층 브랜치>] [--forbid-trailer '<ERE>']... [--forbid-path '<ERE>']... \
      [--require-trailer '<ERE>']... [--verdict '<로그>=<글자>']... [--carry <sha> [--may-touch '<ERE>']...]... \
-     [--ci [--ci-expect <check>]... [--ci-wait]] [--no-rewrite <리뷰한 SHA>]
+     [--ci [--ci-expect <check>]...] [--ci-red <sha>:<check>]... [--ci-wait] [--no-rewrite <리뷰한 SHA>] [--revert-pair <M>:<R>]...
    ```
    옵션은 [`references/inspection.md`](references/inspection.md) 의 "1항 옵션" 대로 준다.
 2. **리뷰어를 띄운다**(`SHAPE OK` 직후, 이 PR 에 아직 리뷰가 없을 때): [`references/review-brief.md`](references/review-brief.md)
    를 채워 백그라운드로. 스택이면 스택 전체를 한 리뷰로 본다. 진행 목록에 `리뷰한 SHA` 와 리뷰어 id 를 적는다.
    리뷰어에게는 `<세션 scratchpad>/<N>-rv` 를 scratch 로 정해 지시문의 `<scratch>` 로 넘기고 진행 목록 그 줄에 `리뷰어 scratch <경로>` 로 적는다. Fix,
    따라잡기 뒤의 재리뷰는 아래 "걸림" 문단대로 한다.
-3. **시험을 다시 돌린다**(리뷰어와 나란히): 계약서의 시험마다 PR HEAD 의 증거가 다음 셋 가운데 하나여야 한다. 셋 다
+3. **시험을 다시 돌린다**(리뷰어와 나란히): 계약서의 시험마다 PR HEAD 의 증거가 다음 넷 가운데 하나여야 한다. 넷 다
    아니면 다시 돌린다. 리포트의 숫자를 옮겨 적지 않는다.
    - (a) **재실행**: 너나 네가 띄운 서브에이전트가 PR HEAD 에서 다시 돌린 결과.
      구현자의 좁힌 실행은 증거가 아니다.
-     오래 걸리는 것은 서브에이전트(`haiku`/`max`)에 맡기되
-     `<세션 scratchpad>/<N>-run` 을 scratch 로 정해 진행 목록 그 줄에 `재실행 scratch <경로>` 로 적고, 로그 파일을 그 안에 남기게 하고
-     판정 줄을 네가 직접 읽는다. 하위 에이전트의 "통과" 요약만으로 받지 않는다.
-     그 지시에는 [`references/inspection.md`](references/inspection.md) 의 "재실행 지시의 기다림 규칙" 을 넣는다.
+     오래 걸리는 것을 맡기면 `references/inspection.md` 의 "재실행 맡기기" 대로 한다.
    - (b) **판정 줄**, (c) **이어 받기**: 1항에 `--verdict` 나 `--carry` 를 주면 [`references/inspection.md`](references/inspection.md) 의 "증거 (b), (c)" 대로 한다.
+   - (d) **CI 전용**: 계약서에 `CI 전용: <check>` 시험이 있으면 `references/inspection.md` 의 "증거 (d)" 대로 한다.
 
    기존 시험이나 check 가 실패하면 [`references/inspection.md`](references/inspection.md) 의 "기존 시험, check 의 실패" 대로 한다.
 4. **계약 대조**: [`references/inspection.md`](references/inspection.md) 의 "계약 대조, 계약과 다른 점" 대로 한다.
 5. **주장을 재현한다**: 결과를 좌우하는 주장 하나 이상을 사본에서 직접 재현한다. "수정 전에는 빨강" -> 수정 전 커밋
    사본에서 그 시험을 돌린다. "이 시험이 이 결정을 지킨다" -> `mutate.sh` 로 그 결정을 깨 KILLED 인지 본다.
    재현과 변이는 그 주장에 닿는 시험만 돌려도 된다.
+   CI 전용 시험의 빨강과 변이는 `references/inspection.md` 의 "CI 전용 시험의 증명" 대로 받는다.
 6. **리뷰 결과를 판정한다**: 근거가 선 행은 받고 없는 행은 사유와 함께 기각한다. 계약 안의 `blocker`/`major` 는 Fix 에,
    `minor` 는 착륙 기록의 후속 메모로. 계약 밖으로 재현이 있는 것은 1단계대로 이슈를 내고 Fix 에 넣지 않는다. 단 이 PR 의 Fix 가 들인 회귀는 계약 밖 영역이라도 이 PR 의 Fix 에 넣는다(판정은 `references/regression.md`).
 7. **계약과 다른 점**: `references/inspection.md` 의 "계약 대조, 계약과 다른 점" 대로 한다.
 
-**깨끗하다**는 다음이 모두 참일 때다: `SHAPE OK` / 계약서의 시험이 PR HEAD 에서 초록(시험마다 3항의 증거 (a), (b), (c)
+**깨끗하다**는 다음이 모두 참일 때다: `SHAPE OK` / 계약서의 시험이 PR HEAD 에서 초록(시험마다 3항의 증거 (a)~(d)
 가운데 하나, base 에서도 지는 것은 이슈로 냄) / `CI 필수` 가 있으면 1항의 `EVIDENCE OK ci`(base 에서도 지는 check 는 이슈로 냄) /
 받아들인 계약 안의 `blocker`/`major` 가 없다 / 완료 기준이 채워졌다(보정한 것은 댓글이 있다) / 계약 대조와 재현이
 맞다. 단 `references/inspection.md` 의 판단 절이 **다음 PR 첫 할 일** 로 넘긴 지적은, 착륙 기록에 `판단:` 줄이 있으면 받아들인 `blocker`/`major` 로 치지 않는다. 깨끗하면 8단계로 간다.

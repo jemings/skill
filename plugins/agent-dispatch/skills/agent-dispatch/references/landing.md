@@ -24,8 +24,9 @@ SKILL.md 0단계의 값이다.
 
 SKILL.md 8단계 1항의 착륙 기록 파일에 싣는다.
 
-시험마다 증거 종류(7단계 3항의 a/b/c)와 근거 -- (a) 명령과 결과, (b) 로그 경로와
-**판정 줄 원문 인용**, 실행기에서 SHA 를 계산하는 `file:line`, (c) 이어 받은 SHA 와 `EVIDENCE OK` 줄(diff --stat).
+시험마다 증거 종류(7단계 3항의 a/b/c/d)와 근거 -- (a) 명령과 결과, (b) 로그 경로와
+**판정 줄 원문 인용**, 실행기에서 SHA 를 계산하는 `file:line`, (c) 이어 받은 SHA 와 `EVIDENCE OK` 줄(diff --stat),
+(d) `EVIDENCE OK ci` 줄과 증명 커밋의 `ci-red`, `revert-pair` 의 `EVIDENCE OK` 줄(`--ci-red <R>:<check>` 는 `EVIDENCE FAIL` 줄).
 그리고 재현한 주장, 계기가 있었으면 계기(이슈 안 / 이슈 사이)와 올린 등급, 리뷰 요지(받은 것, 기각한 것과 사유), `minor` 후속 메모, 계약과 다른 점, 리뷰하지 못한 범위, `references/inspection.md` 의 판단 절에서 고른 처리가 있었으면 `판단:` 한 줄. PR 본문이 착륙 명령에 고쳐 써져도 이슈에 남는다.
 계약서에 `규율:` 줄이 있었으면 규율 한 줄(어느 카드가 어떤 선택을 바꿨나)도 싣는다.
 
