@@ -1620,7 +1620,7 @@ case_orch_delegation_static() {
   done
   sec=$(awk '/^맡는 이슈는/ { f = 1 } f && /^$/ { exit } f' "$sk")
   case $sec in *'되돌림'*|*'리뷰 라운드'*) bad "(b) 진행 목록 문단에 되돌림, 리뷰 라운드 셈이 남아 있다" ;; esac
-  grep -qF '리뷰 라운드에 세지' "$dir/references/watching.md" && bad "(b) watching.md 에 리뷰 라운드 셈이 남아 있다"
+  grep -qE '되돌림|리뷰 라운드' "$dir/references/watching.md" && bad "(b) watching.md 에 되돌림, 리뷰 라운드 셈이 남아 있다"
   # (c) 오케스트레이터 파일은 orch/ 에: 로그 규칙 자리('사용 한도, API 오류' 항목)
   sec=$(awk '/^  - \*\*사용 한도, API 오류\*\*/ { f = 1; print; next } f && /^(  )?- / { exit } f' "$sk" | joined)
   case $sec in *'네 파일(지시문, 판정 로그, 네가 돌린 시험 로그, 착륙 기록, `temp-tree.sh` 사본)은 `<세션 scratchpad>/orch/` 에 두고, 어느 agent 의 worktree 나 scratch 에도 두지 않는다(감시가 네 파일을 그 agent 의 흔적으로 센다).'*) ;;
@@ -1631,8 +1631,14 @@ case_orch_delegation_static() {
     '같은 때 도는 agent 는 scratch 를 나눈다(`<N>`, `<N>-rv`, `<N>-run`).'; do
     case $sec in *"$f"*) ;; *) bad "(d) 감시를 건다에 '${f:0:40}...' 문장이 없다" ;; esac
   done
-  for f in '공용 scratch' 'worktree 가 없으면 scratch 만' '그 이슈의 worktree 와 이 scratch'; do
-    grep -qF -- "$f" "$sk" && bad "(d) SKILL.md 에 옛 감시 경로 문구 '$f' 가 남아 있다"
+  sec=$(tr '\n' ' ' < "$sk" | tr -s ' ')
+  for f in '공용 scratch' 'worktree 가 없으면 scratch 만' '그 이슈의 worktree 와 이 scratch' '--path <worktree>'; do
+    case $sec in *"$f"*) bad "(d) SKILL.md 에 옛 감시 경로 문구 '$f' 가 남아 있다" ;; esac
+  done
+  # 감시를 건다, 깨운다 3항의 명령 틀은 그 agent 가 쓰는 곳만 받는다
+  for f in '  - **감시를 건다**' '  - **깨운다**'; do
+    awk -v h="$f" 'index($0, h) == 1 { g = 1; next } g && /^  - \*\*/ { exit } g && /^ *```/ { c = !c; next } g && c' "$sk" \
+      | grep -F 'in-flight.sh" --agent <id>' | grep -qF -- '--agent <id> --path <그 agent 가 쓰는 곳>... ' || bad "(d) '$f' 의 명령 틀이 '--path <그 agent 가 쓰는 곳>...' 이 아니다"
   done
   # (e) 2, 6단계는 감시 경로 문장을 가리키고, 9단계 판정도 감시와 같은 경로를 쓴다
   local ptr='감시의 `--path` 는 "서브에이전트의 알림과 감시" 의 `--path` 문장대로 준다.'
@@ -1658,12 +1664,18 @@ case_orch_delegation_static() {
   [ "$(printf '%s\n' "$blk" | awk '/^범위 </ { getline; print; exit }')" = '판단 위임 <없음 | "<사람의 말>" <YYYY-MM-DD>>' ] || bad "(g) 상태 블록 둘째 줄 다음이 '판단 위임' 줄이 아니다"
   sec=$(awk '/^## 4\. / { f = 1; next } /^## / { f = 0 } f' "$sk" | joined)
   for f in '`판단 위임` 이 있으면 묻지 않는다.' \
-    '3단계의 "사람에게 묻는다" 질문 가운데 환경, 정책, 권한(hook, CI, 배포, 계정)과 1단계 사람 몫이 아닌 것은 기록된 결정을 바꾸거나 기각된 안을 되살리는 것이라도 네가 정한다.' \
+    '3단계의 "사람에게 묻는다" 질문 가운데 사내망, 실기기, 환경, 정책, 권한(hook, CI, 배포, 계정)이 있어야 끝나는 것 말고는 기록된 결정을 바꾸거나 기각된 안을 되살리는 것이라도 네가 정한다.' \
     '읽기 전용 실행으로 가를 수 있으면 그 결과로, 아니면 권고(첫 선택지)를 고른다.' \
     '정한 것은 계약서의 `오케스트레이터 결정(<날짜>)` 절에 결정, 근거, 버린 안으로 적는다.' \
-    '사람에게 남는 질문은 모아 두었다가 고를 frontier 도 진행 중인 일도 없을 때 한 라운드로 묻는다.'; do
+    '사람에게 남는 질문이 걸린 이슈는 진행 목록에 `사람 답(모아 둠), Q<k>` 로 적고 기다린다(아직 묻지 않았다).' \
+    '이 줄은 진행 중인 일에 들지 않는다.' \
+    '고를 frontier 도, 이 줄 말고 진행 중인 일도, 지켜볼 PR 도 없으면 모아 둔 질문을 한 라운드로 묻고 그 줄을 `사람 답, Q<k>` 로 바꾼다.'; do
     case $sec in *"$f"*) ;; *) bad "(g) 4단계에 '${f:0:40}...' 문장이 없다" ;; esac
   done
+  case $sec in *'1단계 사람 몫'*) bad "(g) 4단계 위임 갈래가 아직 '1단계 사람 몫' 으로 가른다" ;; esac
+  [ "$(awk '/^## 1\. / { f = 1; next } /^## / { f = 0 } f && /^\| 사람 몫 \|/' "$sk")" = '| 사람 몫 | 사내망, 실기기, 계정, 사람의 판단이 있어야 끝난다(`판단 위임` 중에는 사람의 판단만으로는 사람 몫이 아니다, 4단계) | `ready-for-human`, 구현하지 않는다 |' ] \
+    || bad "(g) 1단계 갈래 표의 사람 몫 행에 판단 위임 예외가 기대한 글로 없다"
+  printf '%s\n' "$blk" | grep -qxF '  #<y> 사람 답(모아 둠), Q<k>' || bad "(g) 상태 블록 진행 목록에 '#<y> 사람 답(모아 둠), Q<k>' 줄이 없다"
   sec=$(awk '/^\*\*끝낸다\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
   case $sec in *'마지막 보고에는 닫힌 이슈와 PR, 남은 이슈와 이유(사람이 풀어야 할 것 먼저), 지도 실행의 담당 밖 이슈, 함께 처리한 범위 밖 버그, `위임으로 정한 것`(줄마다 결정과 이슈 링크), 정리한 worktree 와 주인 없이 남은 것을 싣는다.'*) ;;
     *) bad "(g) 9단계 끝낸다의 마지막 보고에 '위임으로 정한 것' 이 없다" ;; esac
