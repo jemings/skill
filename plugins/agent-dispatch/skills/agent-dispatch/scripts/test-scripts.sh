@@ -1431,17 +1431,24 @@ case_dispatch_prose_static() { # 지시문, 규율 카드: 정책 문장, pstack
   local gr th line n
   gr=$(awk '/^- \*\*한 칸 올려 다시 보낸다\*\*/ { f = 1; print; next } /^- \*\*사람에게 넘긴다\*\*/ { f = 0 } f' "$sk")
   [ -n "$gr" ] || bad "(j) 등급 절에 '한 칸 올려 다시 보낸다' 항목이 없다"
+  # 회귀 계기 상세는 references/regression.md 로 옮겼다(#109): 본문 항목에는 가리킴만, 상세는 그 파일의 절에
+  case $(printf '%s\n' "$gr" | joined) in *'- Fix 결과에 그 Fix 를 보내던 때의 PR HEAD 에 없던 `blocker`/`major` 가 나오거나, 이 실행에서 넣은 결함 수정이 새 결함을 들였다고 밝혀지면 [`references/regression.md`](references/regression.md) 대로 한다.'*) ;;
+    *) bad "(j) 등급 절 '한 칸 올려 다시 보낸다' 항목에 regression.md 가리킴이 없다" ;; esac
+  for f in '계기 "수정이 새 결함을 들였다"' '이슈 안: ' '이슈 사이: ' '올림은 이슈당 한 번이다' '`Regression warning`' '판정은 짐작이 아니라 재현이다'; do
+    case $(tr '\n' ' ' < "$sk" | tr -s ' ') in *"$f"*) bad "(j) SKILL.md 에 regression.md 로 옮긴 글 '$f' 가 다시 있다" ;; esac
+  done
+  gr=$(ref_sec "$dir/references/regression.md" '회귀 계기')
   for f in '수정이 새 결함을 들였다' '이슈 안: ' '이슈 사이: ' '거짓 시험, 범위 밖 변경, 규칙 위반은 계기가 아니다' '견주어 높은 쪽' '`blocker`/`major`' '`SendMessage` 가 아니라 한 칸 올려' '원인 PR 의 구현 등급보다 한 칸 위' '수정 전 사본에서 재현이 없고' '수정 사본에서 있다' '판정을 못 하면 계기로 치지 않는다' '`Regression warning`' '`올림` 으로 센다' '올림은 이슈당 한 번이다' '더 올리지 않고' '리뷰 등급은 그대로다' '그 Fix 를 보내던 때의 PR HEAD' '동작이 깨졌다고 재현되는' '결함을 고친 Fix 라운드가 든 PR' '`Failed premise` 대신' '원인 PR 등급이 가장 높으면' '모르면 계약서 기준 등급' '진행 목록에 `올림 1` 로 적고' '`올림 0` 이다' '원인 이슈와 PR 을 적는다' '같은 내용을 메시지에 넣는다'; do
-    case $gr in *"$f"*) ;; *) bad "(j) 등급 절 '한 칸 올려 다시 보낸다' 항목에 '$f' 가 없다" ;; esac
+    case $gr in *"$f"*) ;; *) bad "(j) regression.md '회귀 계기' 절에 '$f' 가 없다" ;; esac
   done
   case $ts5 in *'이슈 사이 계기대로 매긴다'*) ;; *) bad "(j) 1단계 5항에 등급 문구 '이슈 사이 계기대로 매긴다' 가 없다" ;; esac
   grep -F '1. **착륙 기록**' "$sk" >/dev/null && awk '/^1\. \*\*착륙 기록\*\*/ { f = 1 } /^2\. 넣는다/ { f = 0 } f' "$sk" | grep -qF '계기가 있었으면 계기(이슈 안 / 이슈 사이)와 올린 등급' || bad "(j) 8단계 1항 착륙 기록에 계기 구절이 없다"
   grep -qF '처리한 착륙: #<PR>(#<이슈>[, 범위 밖 버그][, 유발 #<n>])' "$sk" || bad "(j) 상태 블록 처리한 착륙 꼴에 '[, 유발 #<n>]' 가 없다"
   grep -F 'LANDED #P <sha> ISSUE #N CLOSED' "$sk" | grep -qF '`유발 #<n>` 도 함께 옮긴다' || bad "(j) 8단계 CLOSED 행에 유발 옮기기 구절이 없다"
   case $ts5 in *'`유발 #N(PR #P)`'*) ;; *) bad "(j) 1단계 5항에 '유발 #N(PR #P)' 표식이 없다" ;; esac
-  case $(awk '/^6\. \*\*리뷰 결과를 판정한다\*\*/ { f = 1; print; next } /^7\. / { f = 0 } f' "$sk") in *'이 PR 의 Fix 가 들인 회귀'*'(판정은 등급 절)'*) ;; *) bad "(j) 7단계 6항에 '이 PR 의 Fix 가 들인 회귀' 구절이 없다" ;; esac
+  case $(awk '/^6\. \*\*리뷰 결과를 판정한다\*\*/ { f = 1; print; next } /^7\. / { f = 0 } f' "$sk") in *'이 PR 의 Fix 가 들인 회귀'*'(판정은 `references/regression.md`)'*) ;; *) bad "(j) 7단계 6항에 '이 PR 의 Fix 가 들인 회귀' 구절이 없다" ;; esac
   th=$(awk '/^\*\*걸림\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk")
-  case $th in *'다음 Fix 는 한 칸 올려 다시 보낸다(등급 절의 올림 한 번 규칙대로)'*) ;; *) bad "(j) 7단계 걸림 문단에 '다음 Fix 는 한 칸 올려 다시 보낸다' 가 없다" ;; esac
+  case $th in *'다음 Fix 는 한 칸 올려 다시 보낸다(`references/regression.md` 의 올림 한 번 규칙대로)'*) ;; *) bad "(j) 7단계 걸림 문단에 '다음 Fix 는 한 칸 올려 다시 보낸다' 가 없다" ;; esac
   for f in '#<z> 수정, ' '#<w> 구현 대기'; do
     line=$(grep -F -- "$f" "$sk" | tail -n 1)
     case $line in *'[, 유발 #<n>(PR #<p>)]'*) ;; *) bad "(j) 상태 블록 '$f' 줄에 '[, 유발 #<n>(PR #<p>)]' 가 없다" ;; esac
@@ -1612,9 +1619,10 @@ case_judgment_static() { # 상한 문구 부재, 판단 문단의 규칙 문장,
   case $sec in *'기본이 재리뷰다'*'(iii) 구현자가'*) ;; *) bad "(b) 걸림 문단에 재리뷰 기본과 예외 (iii) 가 없다" ;; esac
   # (c) 등급 절: 계기와 올림 규칙(올림은 이슈당 한 번)
   sec=$(awk '/^- \*\*한 칸 올려 다시 보낸다\*\*/ { f = 1; print; next } /^- \*\*사람에게 넘긴다\*\*/ { f = 0 } f' "$sk" | joined)
-  for f in '완료 기준을 못 채웠다, 검수에서 되돌려도 같은 지적이 풀리지 않는다고 판단했다.' \
-    '올림은 이슈당 한 번이다(`올림` 으로 센다). 이미 `올림 1` 이거나 가장 높은 등급이면 더 올리지 않고 `Regression warning` 만 싣고, 걸림 문단 뒤의 판단 문단에서 재리뷰, 기계 확인, 다음 PR 첫 할 일 가운데 고르며, 그것으로 풀리지 않는다고 판단할 때만 사람에게 넘긴다. 리뷰 등급은 그대로다.'; do
-    case $sec in *"$f"*) ;; *) bad "(c) 등급 절에 '${f:0:50}...' 문장이 없다" ;; esac
+  case $sec in *'완료 기준을 못 채웠다, 검수에서 되돌려도 같은 지적이 풀리지 않는다고 판단했다.'*) ;; *) bad "(c) 등급 절에 올려 보내는 계기 문장이 없다" ;; esac
+  sec=$(ref_sec "$dir/references/regression.md" '회귀 계기' | joined)
+  for f in '올림은 이슈당 한 번이다(`올림` 으로 센다). 이미 `올림 1` 이거나 가장 높은 등급이면 더 올리지 않고 `Regression warning` 만 싣고, 걸림 문단 뒤의 판단 문단에서 재리뷰, 기계 확인, 다음 PR 첫 할 일 가운데 고르며, 그것으로 풀리지 않는다고 판단할 때만 사람에게 넘긴다. 리뷰 등급은 그대로다.'; do
+    case $sec in *"$f"*) ;; *) bad "(c) regression.md '회귀 계기' 절에 '${f:0:50}...' 문장이 없다" ;; esac
   done
   # (d) 깨끗하다의 예외
   sec=$(awk '/^\*\*깨끗하다\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
