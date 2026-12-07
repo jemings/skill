@@ -12,7 +12,8 @@
 #   --file REL=TEXT  사본의 REL 에 TEXT 한 줄을 쓴다(표식 파일)
 #   --venv DIR       --link, --copy, --file 을 적용한 뒤 사본의 DIR 에서 uv sync --offline --frozen 을 돌아 사본 venv
 #                    (<사본>/DIR/.venv)를 만든다. 호출자의 UV_PROJECT_ENVIRONMENT 는 넘기지 않고, uv 의 출력은 stderr 로 간다.
-#                    추적되지 않는 uv.lock 은 --copy 로 넣는다. DIR 과 그 .venv 는 사본 안에 있어야 한다(--link 로 건 자리면 exit 2)
+#                    추적되지 않는 uv.lock 은 --copy 로 넣는다. DIR 은 사본 안에 있어야 하고, --venv 를 주면 Python venv
+#                    (pyvenv.cfg 가 있는 것)의 --link 는 표식과 상관없이 거절한다(exit 2): uv 는 DIR 위의 프로젝트 루트 .venv 를 쓴다
 #
 # add 는 마지막 줄에 사본의 절대 경로를 낸다. 경로가 이미 있으면 exit 2. 사본을 만든 뒤의 실패(링크, 복사, 파일, sync)는
 # 사본을 지우고 exit 2 로 끝나므로 같은 명령을 다시 돌릴 수 있다. remove 는 --link 로 건 symlink 를 먼저 걷고
@@ -72,6 +73,7 @@ for rel in ${links[@]+"${links[@]}"}; do
   [ -e "$main/$rel" ] || die "주 체크아웃에 $rel 이 없다"
   why=$(venv_link_refusal "$rel")
   [ -z "$why" ] || die "--link $rel 은 $why 라 걸지 않는다(링크한 venv 는 사본이 아니라 주 체크아웃의 코드를 돌린다). --venv $(dirname "$rel") 를 쓴다"
+  [ ${#venvs[@]} -eq 0 ] || [ ! -f "$main/$rel/pyvenv.cfg" ] || die "--link $rel 은 Python venv 라 --venv 와 함께 걸지 않는다(--venv 가 사본 자신의 venv 를 만든다. uv 가 링크한 venv 에 sync 하면 주 체크아웃 venv 가 바뀐다)"
 done
 for c in ${copies[@]+"${copies[@]}"}; do [ -e "${c%%:*}" ] || die "--copy 원본이 없다: ${c%%:*}"; done
 [ ${#venvs[@]} -eq 0 ] || command -v uv >/dev/null || die "--venv 에는 uv 가 필요한데 PATH 에 없다"
@@ -100,7 +102,6 @@ done
 for d in ${venvs[@]+"${venvs[@]}"}; do
   real=$(cd "$p/$d" 2>/dev/null && pwd -P) || die "사본에 --venv $d 가 없다"
   case $real/ in "$p"/*) ;; *) die "--venv $d 가 사본 밖($real)이다(--link 로 건 자리에 sync 하면 주 체크아웃이 바뀐다)" ;; esac
-  [ ! -L "$real/.venv" ] || die "--venv $d 의 .venv 가 symlink 다(--link 로 건 venv 에 sync 하면 주 체크아웃 venv 가 바뀐다)"
   ( cd "$real" && env -u UV_PROJECT_ENVIRONMENT uv sync --offline --frozen ) >&2 || die "사본의 $d 에서 uv sync 가 졌다"
 done
 trap - EXIT
