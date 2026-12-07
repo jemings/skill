@@ -1066,7 +1066,7 @@ case_agent_prose_static() {
   [ -n "$sec" ] || bad "SKILL.md 에 '서브에이전트의 알림' 항목이 없다"
   for f in 'in-flight.sh" --agent' '--wait' '`run_in_background`' '감시 <task id>' 'agent 마다 하나' '`TaskStop`' '다시 건다' \
            '`STALLED`' '`SendMessage` 로 깨운다' '--after <깨움 epoch>' '옛 agent 를 `TaskStop`' '`--after` 없이' '참이 될 수 없는' '다시 돌리지 않는다' '두 번 이어졌다' '같은 등급' '올림 계기가 아니다' \
-           '살아 있는 프로세스' '공용 scratch' '사용 한도'; do
+           '살아 있는 프로세스' '사용 한도'; do
     case $sec in *"$f"*) ;; *) bad "'서브에이전트의 알림' 항목에 '$f' 가 없다" ;; esac
   done
   case $sec in *'기다린다"는 정상이다'*) bad "'서브에이전트의 알림' 항목에 백그라운드 대기가 정상이라는 문장이 남았다" ;; esac
@@ -1147,8 +1147,7 @@ case_agent_prose_static() {
   grep -F 'Your scratch directory' "$rb" | grep -qF '`<scratch>`' || bad "review-brief 에 <scratch> 를 정하는 줄이 없다"
   w=$(tr '\n' ' ' < "$sk" | tr -s ' ')
   for f in '"멈춘 자리에서 이어 하라, 끝난 백그라운드 실행의 결과는 다시 돌리지 말라, 지시문의 Output 줄대로 출력은 로그 파일로 받고 필요한 줄만 읽어라, 확인한 것만으로 먼저 보고해도 된다(못 본 것은 미확인으로 적는다)"' \
-           '너도 시험, diff, 서브에이전트 로그는 파일로 받아 판정 줄과 요약만 읽는다(7단계 3항 (a) 와 같다).' \
-           'grilling 처럼 worktree 가 없으면 scratch 만 `--path` 로 준다.'; do
+           '너도 시험, diff, 서브에이전트 로그는 파일로 받아 판정 줄과 요약만 읽는다(7단계 3항 (a) 와 같다).'; do
     case $w in *"$f"*) ;; *) bad "SKILL.md 에 '$f' 가 통째로 없다" ;; esac
   done
   w=$(awk '/^## 2\./ { f = 1; next } /^## 3\./ { f = 0 } f' "$sk" | tr '\n' ' ' | tr -s ' ')
@@ -1569,7 +1568,7 @@ case_merge_method_static() { # 병합 방식: 0단계 우선순위, 상태 블�
 }
 
 # 리뷰 라운드, 되돌림에 숫자 상한이 없고 오케스트레이터가 다음 처리를 판단한다(#87). 구절은 절마다 가둬 찾는다.
-case_judgment_static() { # 상한 문구 부재, 판단 문단의 규칙 문장, 등급 절 계기와 올림, 깨끗하다 예외, 상태 블록, 정의, 착륙 기록
+case_judgment_static() { # 상한 문구 부재, 판단 문단의 규칙 문장, 등급 절 계기와 올림, 깨끗하다 예외, 착륙 기록
   local dir=$SCRIPTS/.. sk f sec all
   sk=$dir/SKILL.md
   # (a) 어디에도 숫자 상한이 없다
@@ -1598,17 +1597,99 @@ case_judgment_static() { # 상한 문구 부재, 판단 문단의 규칙 문장,
     '올림은 이슈당 한 번이다(`올림` 으로 센다). 이미 `올림 1` 이거나 가장 높은 등급이면 더 올리지 않고 `Regression warning` 만 싣고, 걸림 문단 뒤의 판단 문단에서 재리뷰, 기계 확인, 다음 PR 첫 할 일 가운데 고르며, 그것으로 풀리지 않는다고 판단할 때만 사람에게 넘긴다. 리뷰 등급은 그대로다.'; do
     case $sec in *"$f"*) ;; *) bad "(c) 등급 절에 '${f:0:50}...' 문장이 없다" ;; esac
   done
-  # (d) 깨끗하다의 예외, 상태 블록, 정의
+  # (d) 깨끗하다의 예외
   sec=$(awk '/^\*\*깨끗하다\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
   case $sec in *'맞다. 단 걸림 문단 뒤의 판단 문단이 **다음 PR 첫 할 일** 로 넘긴 지적은, 착륙 기록에 `판단:` 줄이 있으면 받아들인 `blocker`/`major` 로 치지 않는다. 깨끗하면 8단계로 간다.'*) ;; *) bad "(d) 깨끗하다 정의에 다음 PR 첫 할 일 예외 문장이 없다" ;; esac
-  f=$(grep -F '#<z> 수정, ' "$sk" | tail -n 1)
-  case $f in *'되돌림 <n>, 리뷰 라운드 <n>, '*) ;; *) bad "(d) 상태 블록 '#<z> 수정' 줄에 '되돌림 <n>, 리뷰 라운드 <n>' 이 없다" ;; esac
-  sec=$(awk '/^맡는 이슈는/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
-  case $sec in *'`되돌림` 과 `리뷰 라운드` 는 정보용으로 센다. `리뷰 라운드` 는 검수에서 네가 띄운 리뷰어의 수(사람이 요청한 Fix 는 세지 않는다)다.'*) ;; *) bad "(d) 진행 목록 문단에 '리뷰 라운드' 정의가 없다" ;; esac
-  # (e) 8단계 1항 착륙 기록, 사람이 요청한 Fix
+  # (e) 8단계 1항 착륙 기록
   sec=$(awk '/^1\. \*\*착륙 기록\*\*/ { f = 1 } /^2\. 넣는다/ { f = 0 } f' "$sk" | joined)
   case $sec in *'리뷰하지 못한 범위, 걸림 문단 뒤의 판단 문단에서 고른 처리가 있었으면 `판단:` 한 줄.'*) ;; *) bad "(e) 8단계 1항 착륙 기록에 '판단:' 한 줄 문장이 없다" ;; esac
-  grep -qF '되돌림, 리뷰 라운드에 세지 않는다' "$dir/references/watching.md" || bad "(e) watching.md 에 사람이 요청한 Fix 는 세지 않는 문장이 없다"
+}
+
+# 오케스트레이터 파일 자리와 agent 마다의 감시 경로, 판단 위임, 사람에게 넘기는 조건, 쓰이지 않는 셈의 부재(#109). 문장은 통째로, 그 절 안에서만 찾는다.
+case_orch_delegation_static() {
+  local dir=$SCRIPTS/.. sk f sec blk
+  sk=$dir/SKILL.md
+  # (a) 등급 절 '사람에게 넘긴다' 항목: 회귀 계기와 풀리지 않는 지적은 판단 문단이 고를 때만 넘긴다
+  sec=$(item_in "$sk" '^## 서브에이전트의 크기' '^- [*][*]사람에게 넘긴다[*][*]:' | joined)
+  case $sec in *'회귀 계기와 검수에서 풀리지 않는 지적은 걸림 문단 뒤의 판단 문단이 사람에게 넘기기를 골랐을 때만 넘긴다.'*) ;;
+    *) bad "(a) 등급 절 '사람에게 넘긴다' 항목에 판단 문단이 고를 때만 넘긴다는 문장이 없다" ;; esac
+  # (b) 되돌림, 리뷰 라운드 셈은 없다: 상태 블록, 진행 목록 문단, watching.md
+  blk=$(awk '/^\*\*상태 블록\*\*/ { f = 1 } f' "$sk")
+  for f in '되돌' '라운드'; do
+    case $blk in *"$f"*) bad "(b) 상태 블록에 '$f' 가 남아 있다" ;; esac
+  done
+  sec=$(awk '/^맡는 이슈는/ { f = 1 } f && /^$/ { exit } f' "$sk")
+  case $sec in *'되돌림'*|*'리뷰 라운드'*) bad "(b) 진행 목록 문단에 되돌림, 리뷰 라운드 셈이 남아 있다" ;; esac
+  grep -qE '되돌림|리뷰 라운드' "$dir/references/watching.md" && bad "(b) watching.md 에 되돌림, 리뷰 라운드 셈이 남아 있다"
+  sec=$(cat "$sk" "$dir"/references/*.md | tr '\n' ' ' | tr -s ' ')
+  for f in '되돌림 <n>' '리뷰 라운드 <n>'; do
+    case $sec in *"$f"*) bad "(b) SKILL.md 나 references 에 '$f' 가 남아 있다" ;; esac
+  done
+  # (c) 오케스트레이터 파일은 orch/ 에: 로그 규칙 자리('사용 한도, API 오류' 항목)
+  sec=$(awk '/^  - \*\*사용 한도, API 오류\*\*/ { f = 1; print; next } f && /^(  )?- / { exit } f' "$sk" | joined)
+  case $sec in *'네 파일(지시문, 판정 로그, 네가 돌린 시험 로그, 착륙 기록, `temp-tree.sh` 사본)은 `<세션 scratchpad>/orch/` 에 두고, 어느 agent 의 worktree 나 scratch 에도 두지 않는다(감시가 네 파일을 그 agent 의 흔적으로 센다).'*) ;;
+    *) bad "(c) '사용 한도, API 오류' 항목에 오케스트레이터 파일 자리 문장이 없다" ;; esac
+  # (d) 감시를 건다: --path 에는 그 agent 가 쓰는 곳만. 옛 문장(공용 scratch, worktree 가 없으면)은 어디에도 없다
+  sec=$(awk '/^  - \*\*감시를 건다\*\*/ { f = 1; print; next } f && /^  - \*\*/ { exit } f' "$sk" | awk '/^ *```/ { c = !c; next } !c' | joined)
+  for f in '`--path` 에는 그 agent 가 쓰는 곳만 준다: 구현자는 그 이슈의 worktree 와 scratch, grilling, 리뷰어, 재실행 서브에이전트는 자기 scratch 만 준다.' \
+    '같은 때 도는 agent 는 scratch 를 나눈다(`<N>`, `<N>-rv`, `<N>-run`).'; do
+    case $sec in *"$f"*) ;; *) bad "(d) 감시를 건다에 '${f:0:40}...' 문장이 없다" ;; esac
+  done
+  sec=$(tr '\n' ' ' < "$sk" | tr -s ' ')
+  for f in '공용 scratch' 'worktree 가 없으면 scratch 만' '그 이슈의 worktree 와 이 scratch' '--path <worktree>'; do
+    case $sec in *"$f"*) bad "(d) SKILL.md 에 옛 감시 경로 문구 '$f' 가 남아 있다" ;; esac
+  done
+  # 감시를 건다, 깨운다 3항의 명령 틀은 그 agent 가 쓰는 곳만 받는다
+  for f in '  - **감시를 건다**' '  - **깨운다**'; do
+    awk -v h="$f" 'index($0, h) == 1 { g = 1; next } g && /^  - \*\*/ { exit } g && /^ *```/ { c = !c; next } g && c' "$sk" \
+      | grep -F 'in-flight.sh" --agent <id>' | grep -qF -- '--agent <id> --path <그 agent 가 쓰는 곳>... ' || bad "(d) '$f' 의 명령 틀이 '--path <그 agent 가 쓰는 곳>...' 이 아니다"
+  done
+  # (e) 2, 6단계는 감시 경로 문장을 가리키고, 9단계 판정도 감시와 같은 경로를 쓴다
+  local ptr='감시의 `--path` 는 "서브에이전트의 알림과 감시" 의 `--path` 문장대로 준다.'
+  for f in '2' '6'; do
+    sec=$(awk -v h="^## $f\\\\. " '/^## / { f = ($0 ~ h) } f' "$sk" | joined)
+    case $sec in *"$ptr"*) ;; *) bad "(e) ${f}단계에 감시 경로를 가리키는 문장이 없다" ;; esac
+  done
+  sec=$(awk '/^## 9\./ { f = 1; next } f' "$sk" | joined)
+  case $sec in *'서브에이전트가 **일하는 중**이라고 쓰려면 그 직전에 `in-flight.sh --agent <id>` 를 그 agent 의 감시와 같은 `--path` 로 `--wait` 없이 한 번 돌려 그 판정 줄(`WORKING ...`)을 근거로 싣는다.'*) ;;
+    *) bad "(e) 9단계 '일하는 중' 판정이 감시와 같은 --path 를 쓰지 않는다" ;; esac
+  # (f) 7단계 2항 리뷰어 scratch, 3항 (a) 재실행 scratch, 8단계 1항 착륙 기록 자리, 상태 블록의 두 scratch 칸
+  sec=$(awk '/^2\. \*\*리뷰어를 띄운다\*\*/ { f = 1 } /^3\. \*\*시험을 다시 돌린다\*\*/ { f = 0 } f' "$sk" | joined)
+  case $sec in *'리뷰어에게는 `<세션 scratchpad>/<N>-rv` 를 scratch 로 정해 지시문의 `<scratch>` 로 넘기고 진행 목록 그 줄에 `리뷰어 scratch <경로>` 로 적는다.'*) ;;
+    *) bad "(f) 7단계 2항에 리뷰어 scratch 를 정하는 문장이 없다" ;; esac
+  sec=$(awk '/^   - \(a\) \*\*재실행\*\*/ { f = 1 } /^   - \(b\)/ { f = 0 } f' "$sk" | joined)
+  case $sec in *'오래 걸리는 것은 서브에이전트(`haiku`/`max`)에 맡기되 `<세션 scratchpad>/<N>-run` 을 scratch 로 정해 진행 목록 그 줄에 `재실행 scratch <경로>` 로 적고, 로그 파일을 그 안에 남기게 하고 판정 줄을 네가 직접 읽는다.'*) ;;
+    *) bad "(f) 7단계 3항 (a) 에 재실행 서브에이전트 scratch 를 정하는 문장이 없다" ;; esac
+  awk '/^## 8\./ { f = 1 } f && /^1\. /' "$sk" | head -n 1 | grep -qF '1. **착륙 기록**을 `<세션 scratchpad>/orch/` 에 파일로 쓴다:' || bad "(f) 8단계 1항이 착륙 기록을 orch/ 에 두지 않는다"
+  grep -F '#<z> 수정, ' "$sk" | tail -n 1 | grep -qF ', 리뷰어 <id|없음>[, 리뷰어 scratch <경로>][, 재실행 scratch <경로>], ' || bad "(f) 상태 블록 '#<z> 수정' 줄에 리뷰어, 재실행 scratch 칸이 없다"
+  # (g) 판단 위임: 0단계 값, 상태 블록 셋째 줄, 4단계 갈래, 9단계 마지막 보고
+  [ "$(item_in "$sk" '^## 0[.] ' '^- [*][*]판단 위임[*][*]:')" = '- **판단 위임**: 사람이 묻지 말고 정하라고 판단을 맡겼으면 그 말을 인용하고 날짜를 적는다. 없으면 `없음`.' ] \
+    || bad "(g) 0단계에 '판단 위임' 값 항목이 기대한 글로 없다"
+  [ "$(printf '%s\n' "$blk" | awk '/^범위 </ { getline; print; exit }')" = '판단 위임 <없음 | "<사람의 말>" <YYYY-MM-DD>>' ] || bad "(g) 상태 블록 둘째 줄 다음이 '판단 위임' 줄이 아니다"
+  sec=$(awk '/^## 4\. / { f = 1; next } /^## / { f = 0 } f' "$sk" | joined)
+  for f in '`판단 위임` 이 있으면 묻지 않는다.' \
+    '3단계의 "사람에게 묻는다" 질문 가운데 사내망, 실기기, 환경, 정책, 권한(hook, CI, 배포, 계정)이 있어야 끝나는 것 말고는 기록된 결정을 바꾸거나 기각된 안을 되살리는 것이라도 네가 정한다.' \
+    '읽기 전용 실행으로 가를 수 있으면 그 결과로, 아니면 권고(첫 선택지)를 고른다.' \
+    '정한 것은 계약서의 `오케스트레이터 결정(<날짜>)` 절에 결정, 근거, 버린 안으로 적는다.' \
+    '0단계 위치 질문, 8단계 권한 요청, 병렬 허락은 위임과 무관하게 사람에게 묻는다.' \
+    '사람에게 남는 질문이 걸린 이슈는 진행 목록에 `사람 답(모아 둠), Q<k>` 로 적고 기다린다(아직 묻지 않았다).' \
+    '진행 중인 일은 서브에이전트가 일하는 진행 목록 줄(grilling, 구현, 검수, 수정, 따라잡기)과 지켜볼 PR 이고, `사람 답(모아 둠)` 줄과 그 줄을 기다리는 줄은 세지 않는다.' \
+    '고를 frontier 도, 이 줄 말고 진행 중인 일도, 지켜볼 PR 도 없으면 모아 둔 질문을 한 라운드로 묻고 그 줄을 `사람 답, Q<k>` 로 바꾼다.'; do
+    case $sec in *"$f"*) ;; *) bad "(g) 4단계에 '${f:0:40}...' 문장이 없다" ;; esac
+  done
+  case $sec in *'1단계 사람 몫'*) bad "(g) 4단계 위임 갈래가 아직 '1단계 사람 몫' 으로 가른다" ;; esac
+  [ "$(awk '/^## 1\. / { f = 1; next } /^## / { f = 0 } f && /^\| 사람 몫 \|/' "$sk")" = '| 사람 몫 | 사내망, 실기기, 계정, 사람의 판단이 있어야 끝난다(`판단 위임` 중에는 사람의 판단만으로는 사람 몫이 아니다(환경, 정책, 권한은 남는다), 4단계) | `ready-for-human`, 구현하지 않는다 |' ] \
+    || bad "(g) 1단계 갈래 표의 사람 몫 행에 판단 위임 예외가 기대한 글로 없다"
+  printf '%s\n' "$blk" | grep -qxF '  #<y> 사람 답(모아 둠), Q<k>' || bad "(g) 상태 블록 진행 목록에 '#<y> 사람 답(모아 둠), Q<k>' 줄이 없다"
+  sec=$(awk '/^맡는 이슈는/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
+  case $sec in *'단계(`grilling`, `사람 답`, `사람 답(모아 둠)`, `구현 대기`, `구현`, `검수`, `수정`, `따라잡기`, `다음 PR 대기`, `사람 병합 대기`)'*) ;;
+    *) bad "(g) 1단계 진행 목록 문단의 단계 목록에 '사람 답(모아 둠)' 이 없다" ;; esac
+  sec=$(awk '/^## 9\./ { f = 1; next } f' "$sk" | joined)
+  case $sec in *'**범위 안에서 열려 있는 이슈**는 보고에 진행 목록의 단계, 이름 붙은 막힘(`blocked_by #N` 또는 `선행 #N(본문)`, `사람 답`, `사람 답(모아 둠)`, `ready-for-human`, BUSY 와 세션 이름, `사람 병합 대기 PR #N`), 범위 밖 이유 가운데 하나로만 적는다.'*) ;;
+    *) bad "(g) 9단계 이름 붙은 막힘 목록에 '사람 답(모아 둠)' 이 없다" ;; esac
+  sec=$(awk '/^\*\*끝낸다\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
+  case $sec in *'마지막 보고에는 닫힌 이슈와 PR, 남은 이슈와 이유(사람이 풀어야 할 것 먼저), 지도 실행의 담당 밖 이슈, 함께 처리한 범위 밖 버그, `위임으로 정한 것`(줄마다 결정과 이슈 링크), 정리한 worktree 와 주인 없이 남은 것을 싣는다.'*) ;;
+    *) bad "(g) 9단계 끝낸다의 마지막 보고에 '위임으로 정한 것' 이 없다" ;; esac
 }
 
 # 시험 범위: 내부 고리는 좁게, 최종 SHA 에서 전체 한 번, 커밋마다 전체는 없다(#80). 규칙이 든 블록은 통째로 같아야 한다(덧붙인 문장, 불릿이 있으면 진다).
@@ -1676,7 +1757,8 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
     '   - (a) **재실행**: 너나 네가 띄운 서브에이전트가 PR HEAD 에서 다시 돌린 결과.'
     '     구현자의 좁힌 실행은 증거가 아니다.'
     '     오래 걸리는 것은 서브에이전트(`haiku`/`max`)에 맡기되'
-    '     로그 파일을 worktree 밖에 남기게 하고 판정 줄을 네가 직접 읽는다. 하위 에이전트의 "통과" 요약만으로 받지 않는다.'
+    '     `<세션 scratchpad>/<N>-run` 을 scratch 로 정해 진행 목록 그 줄에 `재실행 scratch <경로>` 로 적고, 로그 파일을 그 안에 남기게 하고'
+    '     판정 줄을 네가 직접 읽는다. 하위 에이전트의 "통과" 요약만으로 받지 않는다.'
     '     그 지시에는 기다림 규칙을 넣는다(implement-brief 의 `**Waiting**` 줄을 그대로 옮긴다): 긴 실행은 그 실행 자체를'
     '     `run_in_background` 로 띄우고 `&`, `nohup`, `setsid`, `( ... & )` 로 떼어 띄우지 않는다. 로그나 다른 task 출력을'
     '     폴링하는 루프를 쓰지 않는다(꼭 써야 하면 `timeout` 으로 묶고 기다리는 실행이 끝나면 루프도 끝나게 한다). 마지막이'
@@ -2092,6 +2174,7 @@ CASES=(
   '지시문, 규율 카드 정적 검사:case_dispatch_prose_static'
   '병합 방식 정적 검사:case_merge_method_static'
   '판단 규칙 정적 검사(숫자 상한 없음):case_judgment_static'
+  '오케스트레이터 파일 자리, 판단 위임 정적 검사:case_orch_delegation_static'
   '사본 준비, <사본 옵션> 정적 검사(venv):case_copy_prep_static'
   '시험 범위 정적 검사(내부 고리 좁게, 최종 전체 한 번):case_test_scope_static'
   'in-flight 7 6 -> 0바이트 claim 이 판정을 막지 않는다:case_flight_empty_claim_file'
