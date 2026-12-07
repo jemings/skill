@@ -35,7 +35,7 @@ description: >-
 |---|---|---|
 | `frontier.sh` | 범위 질의 + 담당 필터. 이슈마다 READY/BLOCKED/OTHERS. 막힘은 blocked_by 링크와 본문 맨 앞의 선행 줄 둘 다(본문이면 5열에 사유) | 1, 9 |
 | `in-flight.sh` | 다른 세션이 쥐었는지 판정(BUSY/MAYBE/HELD/FREE), claim/release, `--where`, `--peers`, `--agent`(서브에이전트 정체 판정 WORKING/STALLED/UNKNOWN, `--wait` 로 감시) | 0, 1, 5, 6, 7 |
-| `pr-check.sh` | PR 모양: 열림, draft(`--draft`), 대상, HEAD 일치, 깨끗한 트리, 충돌, `Closes #N`, 금지 trailer, 금지 경로. 증거 판정: 판정 줄(`--verdict`), 이어 받기(`--carry`/`--may-touch`) -> EVIDENCE OK/RERUN | 7 |
+| `pr-check.sh` | PR 모양: 열림, draft(`--draft`), 대상, HEAD 일치, 깨끗한 트리, 충돌, `Closes #N`, 금지, 필수 trailer, 금지 경로. 증거 판정: 판정 줄(`--verdict`), 이어 받기(`--carry`/`--may-touch`), CI(HEAD), 이력 -> EVIDENCE OK/FAIL, RERUN, WAIT | 7 |
 | `temp-tree.sh` | 던져 둘 사본(detached worktree) 만들기와 지우기. 의존성 symlink, 사본 venv(uv), 복사, 표식 파일 | 7, 리뷰어, 구현자 |
 | `mutate.sh` | 변이 하나를 걸고 시험을 돌린 뒤 되돌린다. KILLED/SURVIVED | 7, 리뷰어 |
 | `land.sh` | 기록을 이슈에 남기고, ready, 대상 변경, 병합(저장소 착륙 명령 또는 gh), 스택 앞 층 닫기, 뒷정리. 저장소 명령(검사, 병합 전)이 있으면 착륙 tip(커밋 보존은 rebase 와 커밋 패치 판정, squash 는 base 를 merge 로 합치고 고유 diff 판정), 검사, 병합 전 커밋, base 이동 시 재시도 | 8 |
@@ -246,7 +246,8 @@ worktree, PR 이 생기지 않게 한다.
    ```sh
    bash "${CLAUDE_SKILL_DIR}/scripts/pr-check.sh" --repo <o>/<r> --pr <P> --worktree <wt> --sha <보고한 SHA> \
      --closes <N> [--closes-body] --draft [--base <앞 층 브랜치>] [--forbid-trailer '<ERE>']... [--forbid-path '<ERE>']... \
-     [--verdict '<로그>=<글자>']... [--carry <sha> [--may-touch '<ERE>']...]...
+     [--require-trailer '<ERE>']... [--verdict '<로그>=<글자>']... [--carry <sha> [--may-touch '<ERE>']...]... \
+     [--ci [--ci-expect <check>]... [--ci-wait]] [--no-rewrite <리뷰한 SHA>]
    ```
    옵션은 [`references/inspection.md`](references/inspection.md) 의 "1항 옵션" 대로 준다.
 2. **리뷰어를 띄운다**(`SHAPE OK` 직후, 이 PR 에 아직 리뷰가 없을 때): [`references/review-brief.md`](references/review-brief.md)
@@ -263,22 +264,17 @@ worktree, PR 이 생기지 않게 한다.
      그 지시에는 [`references/inspection.md`](references/inspection.md) 의 "재실행 지시의 기다림 규칙" 을 넣는다.
    - (b) **판정 줄**, (c) **이어 받기**: 1항에 `--verdict` 나 `--carry` 를 주면 [`references/inspection.md`](references/inspection.md) 의 "증거 (b), (c)" 대로 한다.
 
-   PR 이 건드리지 않은 기존 시험이 실패하면 `origin/<base>` 사본에서 같은
-   시험을 돌려, 같은 자리에서 같은 메시지로 지면 이 PR 의 걸림이 아니다(1단계대로 이슈를 낸다). PR 이 더하거나 바꾼
-   시험, 계약서가 정한 시험의 실패는 언제나 걸림이다.
-4. **계약 대조**: 할 일이 다 들어갔는가, 범위 밖 변경이 없는가, 막힌 파일을 건드리지 않았는가, 바뀐 기존 단언마다 이유가
-   있는가. 구현자의 규율 보고가 계약서의 `규율:` 줄과 맞는가(보고한 바꾼 선택이 diff 의 그 자리에 있는가). 규율 보고는
-   리뷰어에게 주지 않는다(리뷰어는 계약서와 코드만 본다).
+   기존 시험이나 check 가 실패하면 [`references/inspection.md`](references/inspection.md) 의 "기존 시험, check 의 실패" 대로 한다.
+4. **계약 대조**: [`references/inspection.md`](references/inspection.md) 의 "계약 대조, 계약과 다른 점" 대로 한다.
 5. **주장을 재현한다**: 결과를 좌우하는 주장 하나 이상을 사본에서 직접 재현한다. "수정 전에는 빨강" -> 수정 전 커밋
    사본에서 그 시험을 돌린다. "이 시험이 이 결정을 지킨다" -> `mutate.sh` 로 그 결정을 깨 KILLED 인지 본다.
    재현과 변이는 그 주장에 닿는 시험만 돌려도 된다.
 6. **리뷰 결과를 판정한다**: 근거가 선 행은 받고 없는 행은 사유와 함께 기각한다. 계약 안의 `blocker`/`major` 는 Fix 에,
    `minor` 는 착륙 기록의 후속 메모로. 계약 밖으로 재현이 있는 것은 1단계대로 이슈를 내고 Fix 에 넣지 않는다. 단 이 PR 의 Fix 가 들인 회귀는 계약 밖 영역이라도 이 PR 의 Fix 에 넣는다(판정은 `references/regression.md`).
-7. **계약과 다른 점**: 받아들인 것은 계약서에 반영한다. 범위 밖 회귀 때문에 완료 기준 하나를 채울 수 없으면 그 회귀를
-   이슈로 내고, 기준을 어떻게 보는지(예: "base 와 견주어 새 실패가 없으면 충족")를 이슈 댓글로 남긴다.
+7. **계약과 다른 점**: `references/inspection.md` 의 "계약 대조, 계약과 다른 점" 대로 한다.
 
 **깨끗하다**는 다음이 모두 참일 때다: `SHAPE OK` / 계약서의 시험이 PR HEAD 에서 초록(시험마다 3항의 증거 (a), (b), (c)
-가운데 하나, base 에서도 지는 것은 이슈로 냄) /
+가운데 하나, base 에서도 지는 것은 이슈로 냄) / `CI 필수` 가 있으면 1항의 `EVIDENCE OK ci`(base 에서도 지는 check 는 이슈로 냄) /
 받아들인 계약 안의 `blocker`/`major` 가 없다 / 완료 기준이 채워졌다(보정한 것은 댓글이 있다) / 계약 대조와 재현이
 맞다. 단 `references/inspection.md` 의 판단 절이 **다음 PR 첫 할 일** 로 넘긴 지적은, 착륙 기록에 `판단:` 줄이 있으면 받아들인 `blocker`/`major` 로 치지 않는다. 깨끗하면 8단계로 간다.
 
@@ -332,7 +328,7 @@ Fix 나 따라잡기가 돌아오면 [`references/inspection.md`](references/ins
 
 ```
 위치 <VERDICT>, <답|해당 없음>
-범위 <지도 #M | 질의 "q">, 담당 <me|조건>, base <b>, 착륙 <--via '<명령>' | gh[ --check '<명령>'][ --pre-merge '<명령>'][ --push-env K=V]...>, 병합 <rebase|squash|merge>, 라벨 <셋>, 모양 <forbid 목록, 판정 무관 ERE>, 사본 <link/copy/venv 목록>, 원칙 <한 줄>
+범위 <지도 #M | 질의 "q">, 담당 <me|조건>, base <b>, 착륙 <--via '<명령>' | gh[ --check '<명령>'][ --pre-merge '<명령>'][ --push-env K=V]...>, 병합 <rebase|squash|merge>, 라벨 <셋>, 모양 <forbid, require 목록, 판정 무관 ERE, CI 필수 목록|없음>, 사본 <link/copy/venv 목록>, 원칙 <한 줄>
 판단 위임 <없음 | "<사람의 말>" <YYYY-MM-DD>>
 처리한 착륙: #<PR>(#<이슈>[, 범위 밖 버그][, 유발 #<n>]) ...
 범위 밖으로 낸 이슈(즉시 진행 불가 버그, 버그 아닌 이슈): #<n> <이유> | 없음
