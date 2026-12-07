@@ -430,6 +430,7 @@ case_flight_help() {
   run_script "$1" "$FLIGHT" -h
   expect_rc 0; expect_err_empty
   expect_out_has 'FREE'; expect_out_has 'in-flight.sh --peers [--repo owner/repo]'
+  expect_out_has '스킬 디렉터리 내용이 설치본과 같다'
   case $(printf '%s\n' "$OUT" | tail -n 1) in '필요한 것: '*) ;; *) bad "마지막 줄이 '필요한 것' 이 아니다: '$(printf '%s\n' "$OUT" | tail -n 1)'" ;; esac
 }
 case_flight_no_args() {
@@ -1248,6 +1249,34 @@ case_where_stale_only_in_installed() { # references 파일이 설치본에만 �
 case_where_stale_scripts_file() { # scripts/ 의 파일 하나만 다르면 STALE
   where_setup; where_same_skill_md
   echo new > "$WINST/skills/agent-dispatch/scripts/helper.sh"; echo old > "$WH/copy/skills/agent-dispatch/scripts/helper.sh"
+  run_where "$(WCOPY)" --where; expect_rc 0; expect_out_has "VERDICT STALE"
+}
+case_where_stale_hidden_file() { # 숨은 파일 하나만 다르면 STALE
+  where_setup; where_same_skill_md
+  echo new > "$WINST/skills/agent-dispatch/.hidden"; echo old > "$WH/copy/skills/agent-dispatch/.hidden"
+  run_where "$(WCOPY)" --where; expect_rc 0; expect_out_has "VERDICT STALE"
+}
+case_where_file_symlink_followed() { # 파일 링크는 따라간 내용으로 견준다: 같으면 SAME, 한쪽 대상이 달라지면 STALE
+  where_setup; where_same_skill_md
+  echo same > "$WINST/skills/agent-dispatch/target"; echo same > "$WH/copy/skills/agent-dispatch/target"
+  ln -s target "$WINST/skills/agent-dispatch/l"; ln -s target "$WH/copy/skills/agent-dispatch/l"
+  run_where "$(WCOPY)" --where; expect_rc 0; expect_out_has "VERDICT SAME"
+  echo changed > "$WINST/skills/agent-dispatch/target"
+  run_where "$(WCOPY)" --where; expect_rc 0; expect_out_has "VERDICT STALE"
+}
+case_where_dir_symlink_loops() { # 자기를 가리키는 디렉터리 링크 둘이 양쪽에 있어도 멈추지 않고 SAME
+  where_setup; where_same_skill_md
+  local d; for d in "$WINST" "$WH/copy"; do ln -s . "$d/skills/agent-dispatch/loop1"; ln -s . "$d/skills/agent-dispatch/loop2"; done
+  run_where "$(WCOPY)" --where; expect_rc 0; expect_out_has "VERDICT SAME"
+}
+case_where_stale_dir_symlink_one_side() { # 디렉터리 링크가 한쪽에만 있으면 STALE
+  where_setup; where_same_skill_md
+  ln -s . "$WINST/skills/agent-dispatch/dl"
+  run_where "$(WCOPY)" --where; expect_rc 0; expect_out_has "VERDICT STALE"
+}
+case_where_stale_broken_symlink_installed() { # 깨진 링크가 설치본에만 있으면 STALE
+  where_setup; where_same_skill_md
+  ln -s /nonexistent-114 "$WINST/skills/agent-dispatch/broken"
   run_where "$(WCOPY)" --where; expect_rc 0; expect_out_has "VERDICT STALE"
 }
 case_where_none_no_file() { # installed_plugins.json 이 없으면 NONE
@@ -2317,6 +2346,11 @@ CASES=(
   'in-flight --where: 사본에만 있는 파일은 STALE:case_where_stale_only_in_copy'
   'in-flight --where: 설치본에만 있는 파일은 STALE:case_where_stale_only_in_installed'
   'in-flight --where: scripts 파일 하나만 다른 사본은 STALE:case_where_stale_scripts_file'
+  'in-flight --where: 숨은 파일 하나만 다른 사본은 STALE:case_where_stale_hidden_file'
+  'in-flight --where: 파일 링크는 따라간 내용으로 견준다:case_where_file_symlink_followed'
+  'in-flight --where: 디렉터리 링크 순환이 있어도 SAME:case_where_dir_symlink_loops'
+  'in-flight --where: 디렉터리 링크가 한쪽에만 있으면 STALE:case_where_stale_dir_symlink_one_side'
+  'in-flight --where: 깨진 링크가 설치본에만 있으면 STALE:case_where_stale_broken_symlink_installed'
   'in-flight --where: 파일이 없으면 NONE:case_where_none_no_file'
   'in-flight --where: 항목이 없으면 NONE:case_where_none_no_entry'
   'in-flight --where: 깨진 JSON 은 UNKNOWN, exit 0:case_where_broken_json'
