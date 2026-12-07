@@ -12,7 +12,7 @@
 #   --file REL=TEXT  사본의 REL 에 TEXT 한 줄을 쓴다(표식 파일)
 #   --venv DIR       --link, --copy, --file 을 적용한 뒤 사본의 DIR 에서 uv sync --offline --frozen 을 돌아 사본 venv
 #                    (<사본>/DIR/.venv)를 만든다. 호출자의 UV_PROJECT_ENVIRONMENT 는 넘기지 않고, uv 의 출력은 stderr 로 간다.
-#                    추적되지 않는 uv.lock 은 --copy 로 넣는다
+#                    추적되지 않는 uv.lock 은 --copy 로 넣는다. DIR 과 그 .venv 는 사본 안에 있어야 한다(--link 로 건 자리면 exit 2)
 #
 # add 는 마지막 줄에 사본의 절대 경로를 낸다. 경로가 이미 있으면 exit 2. 사본을 만든 뒤의 실패(링크, 복사, 파일, sync)는
 # 사본을 지우고 exit 2 로 끝나므로 같은 명령을 다시 돌릴 수 있다. remove 는 --link 로 건 symlink 를 먼저 걷고
@@ -98,7 +98,10 @@ for f in ${files[@]+"${files[@]}"}; do
   rel=${f%%=*}; mkdir -p "$(dirname "$p/$rel")"; printf '%s\n' "${f#*=}" > "$p/$rel"
 done
 for d in ${venvs[@]+"${venvs[@]}"}; do
-  ( cd "$p/$d" && env -u UV_PROJECT_ENVIRONMENT uv sync --offline --frozen ) >&2 || die "사본의 $d 에서 uv sync 가 졌다"
+  real=$(cd "$p/$d" 2>/dev/null && pwd -P) || die "사본에 --venv $d 가 없다"
+  case $real/ in "$p"/*) ;; *) die "--venv $d 가 사본 밖($real)이다(--link 로 건 자리에 sync 하면 주 체크아웃이 바뀐다)" ;; esac
+  [ ! -L "$real/.venv" ] || die "--venv $d 의 .venv 가 symlink 다(--link 로 건 venv 에 sync 하면 주 체크아웃 venv 가 바뀐다)"
+  ( cd "$real" && env -u UV_PROJECT_ENVIRONMENT uv sync --offline --frozen ) >&2 || die "사본의 $d 에서 uv sync 가 졌다"
 done
 trap - EXIT
 echo "$p"
