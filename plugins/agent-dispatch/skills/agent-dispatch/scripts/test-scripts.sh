@@ -1724,7 +1724,13 @@ case_orch_delegation_static() {
   [ "$(item_in "$sk" '^## 0[.] ' '^- [*][*]판단 위임[*][*]:')" = '- **판단 위임**: 사람이 묻지 말고 정하라고 판단을 맡겼으면 그 말을 인용하고 날짜를 적는다. 없으면 `없음`.' ] \
     || bad "(g) 0단계에 '판단 위임' 값 항목이 기대한 글로 없다"
   [ "$(printf '%s\n' "$blk" | awk '/^범위 </ { getline; print; exit }')" = '판단 위임 <없음 | "<사람의 말>" <YYYY-MM-DD>>' ] || bad "(g) 상태 블록 둘째 줄 다음이 '판단 위임' 줄이 아니다"
+  # 위임 중의 묻기는 references/judgment-delegation.md 로 옮겼다(#109): 4단계에는 가리킴만
   sec=$(awk '/^## 4\. / { f = 1; next } /^## / { f = 0 } f' "$sk" | joined)
+  case $sec in *'`판단 위임` 이 `없음` 이 아니면 [`references/judgment-delegation.md`](references/judgment-delegation.md) 대로 한다.'*) ;; *) bad "(g) 4단계에 judgment-delegation.md 가리킴이 없다" ;; esac
+  for f in '묻지 않는다.' '사람 답(모아 둠), Q<k>' '진행 중인 일은'; do
+    case $sec in *"$f"*) bad "(g) 4단계에 judgment-delegation.md 로 옮긴 글 '$f' 가 다시 있다" ;; esac
+  done
+  sec=$(ref_sec "$dir/references/judgment-delegation.md" '묻지 않고 정한다' | joined)
   for f in '`판단 위임` 이 있으면 묻지 않는다.' \
     '3단계의 "사람에게 묻는다" 질문 가운데 사내망, 실기기, 환경, 정책, 권한(hook, CI, 배포, 계정)이 있어야 끝나는 것 말고는 기록된 결정을 바꾸거나 기각된 안을 되살리는 것이라도 네가 정한다.' \
     '읽기 전용 실행으로 가를 수 있으면 그 결과로, 아니면 권고(첫 선택지)를 고른다.' \
@@ -1733,10 +1739,10 @@ case_orch_delegation_static() {
     '사람에게 남는 질문이 걸린 이슈는 진행 목록에 `사람 답(모아 둠), Q<k>` 로 적고 기다린다(아직 묻지 않았다).' \
     '진행 중인 일은 서브에이전트가 일하는 진행 목록 줄(grilling, 구현, 검수, 수정, 따라잡기)과 지켜볼 PR 이고, `사람 답(모아 둠)` 줄과 그 줄을 기다리는 줄은 세지 않는다.' \
     '고를 frontier 도, 이 줄 말고 진행 중인 일도, 지켜볼 PR 도 없으면 모아 둔 질문을 한 라운드로 묻고 그 줄을 `사람 답, Q<k>` 로 바꾼다.'; do
-    case $sec in *"$f"*) ;; *) bad "(g) 4단계에 '${f:0:40}...' 문장이 없다" ;; esac
+    case $sec in *"$f"*) ;; *) bad "(g) judgment-delegation.md 에 '${f:0:40}...' 문장이 없다" ;; esac
   done
-  case $sec in *'1단계 사람 몫'*) bad "(g) 4단계 위임 갈래가 아직 '1단계 사람 몫' 으로 가른다" ;; esac
-  [ "$(awk '/^## 1\. / { f = 1; next } /^## / { f = 0 } f && /^\| 사람 몫 \|/' "$sk")" = '| 사람 몫 | 사내망, 실기기, 계정, 사람의 판단이 있어야 끝난다(`판단 위임` 중에는 사람의 판단만으로는 사람 몫이 아니다(환경, 정책, 권한은 남는다), 4단계) | `ready-for-human`, 구현하지 않는다 |' ] \
+  case $sec in *'1단계 사람 몫'*) bad "(g) 위임 갈래가 아직 '1단계 사람 몫' 으로 가른다" ;; esac
+  [ "$(awk '/^## 1\. / { f = 1; next } /^## / { f = 0 } f && /^\| 사람 몫 \|/' "$sk")" = '| 사람 몫 | 사내망, 실기기, 계정, 사람의 판단이 있어야 끝난다(`판단 위임` 중에는 사람의 판단만으로는 사람 몫이 아니다(환경, 정책, 권한은 남는다), `references/judgment-delegation.md`) | `ready-for-human`, 구현하지 않는다 |' ] \
     || bad "(g) 1단계 갈래 표의 사람 몫 행에 판단 위임 예외가 기대한 글로 없다"
   printf '%s\n' "$blk" | grep -qxF '  #<y> 사람 답(모아 둠), Q<k>' || bad "(g) 상태 블록 진행 목록에 '#<y> 사람 답(모아 둠), Q<k>' 줄이 없다"
   sec=$(awk '/^맡는 이슈는/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
