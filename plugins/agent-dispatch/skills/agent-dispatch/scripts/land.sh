@@ -166,11 +166,14 @@ resolve_method() { # -> method. 허용된 방식은 rebase > squash > merge 순�
   case " $allowed " in *" $method "*) ;; *) out "BLOCKED #$pr 저장소가 $method 병합을 허용하지 않는다"; exit 1 ;; esac
 }
 merge_failed() { # <gh pr merge 의 stderr> -- 판정 줄을 내고 끝낸다
-  local line
+  local line policy
   line=$(printf '%s\n' "$1" | grep -v '^\s*$' | tail -1)
   case $1 in
     *"Head branch was modified"*)
       out "BLOCKED #$pr PR HEAD 가 병합 직전에 바뀌었다: $line"; exit 1 ;;
+    *"base branch policy prohibits"*)
+      policy=$(grep -m1 'base branch policy prohibits' <<< "$1")
+      out "NEEDS_HUMAN #$pr $policy"; exit 3 ;;
     *[Rr]eview*|*approv*|*protected*|*"not authorized"*|*"required status"*)
       out "NEEDS_HUMAN #$pr $line"; exit 3 ;;
   esac
