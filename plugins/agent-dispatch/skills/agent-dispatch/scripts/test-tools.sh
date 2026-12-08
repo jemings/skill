@@ -877,7 +877,99 @@ t_tree_rollback() { # worktree add 뒤의 다른 실패(--file 이 쓸 수 없�
   run temp-tree.sh add "$T/tmp10" main --file a/x=1
   expect_rc 2; expect_gone "$T/tmp10"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다"
 }
+# dirty_wt -- wt 에 커밋 안 된 변경을 둔다: 스테이징한 수정(b), 미스테이징 수정(a), 스테이징한 바이너리 추가(s.bin), untracked(u/n, 바이너리 u/z.bin)
+dirty_wt() {
+  ( cd "$T/wt" && echo b2 > b && printf 'x\0y\n' > s.bin && git add b s.bin && echo a2 > a
+    mkdir u && echo n > u/n && printf '\0\1\2' > u/z.bin ) >/dev/null 2>&1
+}
+same_file() { cmp -s "$1" "$2" || bad "$2 가 $1 과 다르다"; }
+t_tree_relocate_moves() { # 커밋 안 된 변경(스테이징, 미스테이징, untracked, 바이너리)이 같은 브랜치의 새 worktree <옛 경로>-r1 로 옮겨진다
+  setup_repo; dirty_wt; local p; p=$(cd "$T" && pwd -P)
+  run temp-tree.sh relocate "$T/wt"
+  expect_rc 0; expect_last "RELOCATED $p/wt-r1 feat $HEAD_SHA"
+  [ "$(git -C "$p/wt-r1" symbolic-ref -q HEAD)" = refs/heads/feat ] || bad "새 worktree 가 feat 에 있지 않다"
+  local f; for f in a b s.bin u/n u/z.bin; do same_file "$p/wt/$f" "$p/wt-r1/$f"; done
+}
+t_tree_relocate_old() { # 옛 worktree 는 detached 이고 표식(새 경로)이 있다. 브랜치는 하나로 남고, 옛 worktree 의 커밋은 브랜치를 움직이지 않는다
+  setup_repo; dirty_wt; local p heads; p=$(cd "$T" && pwd -P); heads=$(git -C "$T/repo" for-each-ref refs/heads)
+  run temp-tree.sh relocate "$T/wt"; expect_rc 0
+  ! git -C "$p/wt" symbolic-ref -q HEAD >/dev/null || bad "옛 worktree 가 detached 가 아니다"
+  [ "$(git -C "$p/wt" rev-parse HEAD)" = "$HEAD_SHA" ] || bad "옛 worktree 의 HEAD 가 바뀌었다"
+  [ "$(cat "$(git -C "$p/wt" rev-parse --absolute-git-dir)/temp-tree-relocated" 2>/dev/null)" = "$p/wt-r1" ] || bad "옛 worktree 에 새 경로 표식이 없다"
+  [ "$(git -C "$T/repo" for-each-ref refs/heads)" = "$heads" ] || bad "브랜치 목록이 바뀌었다"
+  [ "$(wt_list | grep -cxF 'branch refs/heads/feat')" = 1 ] || bad "feat 를 쓰는 worktree 가 하나가 아니다"
+  git -C "$p/wt" commit -qam late >/dev/null 2>&1
+  [ "$(git -C "$T/repo" rev-parse feat)" = "$HEAD_SHA" ] || bad "옛 worktree 의 커밋이 feat 를 움직였다"
+  run temp-tree.sh remove "$T/wt"; expect_rc 0; expect_gone "$T/wt"; expect_path "$p/wt-r1/u/n"
+}
+t_tree_relocate_k() { # 새 경로의 k 는 <옛 경로>-r<k> 가 비어 있는(없는) 가장 작은 수다
+  setup_repo; local p; p=$(cd "$T" && pwd -P); mkdir "$T/wt-r1" "$T/wt-r3"; echo x > "$T/wt-r1/x"
+  run temp-tree.sh relocate "$T/wt"
+  expect_rc 0; expect_last "RELOCATED $p/wt-r2 feat $HEAD_SHA"; expect_gone "$T/wt-r4"
+}
+t_tree_relocate_refuses() { # 옛 경로가 worktree 가 아니면(없는 경로, 일반 디렉터리, 주 체크아웃, detached worktree) 아무것도 만들지 않고 exit 2
+  setup_repo; local before d; mkdir "$T/plain"; git -C "$T/repo" worktree add -q --detach "$T/det" main >/dev/null 2>&1; before=$(wt_list)
+  for d in none plain repo det; do
+    run temp-tree.sh relocate "$T/$d"
+    expect_rc 2; expect_err "temp-tree: "; expect_gone "$T/$d-r1"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다($d)"
+  done
+  [ "$(git -C "$T/repo" symbolic-ref -q HEAD)" = refs/heads/main ] || bad "주 체크아웃이 detached 가 됐다"
+}
+t_tree_relocate_rollback() { # 새 worktree 를 만든 뒤 실패하면 새 worktree 를 지우고 옛 worktree 를 브랜치로 되돌린다. 다시 돌리면 --link, --file 을 새 worktree 에 건다
+  setup_repo; dirty_wt; mkdir -p "$T/repo/deps"; echo dep > "$T/repo/deps/x"; local p before; p=$(cd "$T" && pwd -P); before=$(wt_list)
+  run temp-tree.sh relocate "$T/wt" --file a/x=1
+  expect_rc 2; expect_gone "$T/wt-r1"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다"
+  [ "$(git -C "$p/wt" symbolic-ref -q HEAD)" = refs/heads/feat ] || bad "옛 worktree 가 feat 로 돌아오지 않았다"
+  [ "$(cat "$p/wt/b")" = b2 ] && [ -f "$p/wt/u/n" ] || bad "옛 worktree 의 변경이 사라졌다"
+  expect_gone "$(git -C "$p/wt" rev-parse --absolute-git-dir)/temp-tree-relocated"
+  run temp-tree.sh relocate "$T/wt" --link deps --file .m=v
+  expect_rc 0; expect_last "RELOCATED $p/wt-r1 feat $HEAD_SHA"
+  [ -L "$p/wt-r1/deps" ] && [ "$(cat "$p/wt-r1/.m")" = v ] || bad "--link, --file 이 새 worktree 에 걸리지 않았다"
+}
 
+t_tree_relocate_submodule() { # 서브모듈의 변경(가리키는 커밋, 안의 untracked)은 옮기지 않으므로 아무것도 만들지 않고 exit 2
+  setup_repo; local before
+  git init -q "$T/sub" && git -C "$T/sub" commit -q --allow-empty -m s1
+  ( cd "$T/repo" && git -c protocol.file.allow=always submodule -q add "$T/sub" sub && git commit -qm sub
+    cd "$T/wt" && git merge -q main && git -c protocol.file.allow=always submodule -q update --init ) >/dev/null 2>&1
+  echo in > "$T/wt/sub/inside"; before=$(wt_list)
+  run temp-tree.sh relocate "$T/wt"
+  expect_rc 2; expect_err "서브모듈"; expect_gone "$T/wt-r1"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다(안의 변경)"
+  rm "$T/wt/sub/inside"; git -C "$T/wt/sub" commit -q --allow-empty -m s2
+  run temp-tree.sh relocate "$T/wt"
+  expect_rc 2; expect_err "서브모듈"; expect_gone "$T/wt-r1"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다(가리키는 커밋)"
+  [ "$(git -C "$T/wt" symbolic-ref -q HEAD)" = refs/heads/feat ] || bad "옛 worktree 가 feat 에 있지 않다"
+}
+t_tree_relocate_tag() { # 브랜치와 같은 이름의 태그가 있어도 새 worktree 는 그 브랜치에 있다
+  setup_repo; dirty_wt; local p; p=$(cd "$T" && pwd -P); git -C "$T/repo" tag feat main
+  run temp-tree.sh relocate "$T/wt"
+  expect_rc 0; expect_last "RELOCATED $p/wt-r1 feat $HEAD_SHA"
+  [ "$(git -C "$p/wt-r1" symbolic-ref -q HEAD)" = refs/heads/feat ] || bad "새 worktree 가 feat 에 있지 않다"
+}
+t_tree_relocate_config() { # 사용자 설정(diff.noprefix, apply.whitespace=fix)과 상관없이 변경을 바이트 그대로 옮긴다
+  setup_repo; local p; p=$(cd "$T" && pwd -P)
+  git -C "$T/repo" config diff.noprefix true; git -C "$T/repo" config apply.whitespace fix
+  printf 'a   \nl2\t\n' > "$T/wt/a"; printf 's \n' > "$T/wt/ws"; git -C "$T/wt" add ws
+  run temp-tree.sh relocate "$T/wt"
+  expect_rc 0; same_file "$p/wt/a" "$p/wt-r1/a"; same_file "$p/wt/ws" "$p/wt-r1/ws"
+}
+t_tree_relocate_staged() { # 스테이징한 변경(새 파일, 이름 바꾸기)은 스테이징된 채로, 미스테이징 변경은 미스테이징으로 옮겨진다
+  setup_repo; local p; p=$(cd "$T" && pwd -P)
+  ( cd "$T/wt" && echo n > staged_new && git add staged_new && git mv b b2 && echo a2 > a ) >/dev/null 2>&1
+  run temp-tree.sh relocate "$T/wt"; expect_rc 0
+  [ "$(git -C "$p/wt-r1" diff --cached --name-status HEAD)" = "$(git -C "$p/wt" diff --cached --name-status HEAD)" ] || bad "스테이징이 다르다: $(git -C "$p/wt-r1" diff --cached --name-status HEAD | tr '\n' '|')"
+  [ "$(git -C "$p/wt-r1" diff --name-status)" = "$(git -C "$p/wt" diff --name-status)" ] || bad "미스테이징 변경이 다르다: $(git -C "$p/wt-r1" diff --name-status | tr '\n' '|')"
+  [ -z "$(git -C "$p/wt-r1" ls-files --others --exclude-standard)" ] || bad "스테이징한 것이 untracked 로 왔다: $(git -C "$p/wt-r1" ls-files --others --exclude-standard | tr '\n' '|')"
+}
+t_tree_relocate_overlap() { # 스테이징 패치와 미스테이징 패치가 한 경로를 함께 건드려도(git add -N 한 파일, 디렉터리, ignore 되는 파일, 스테이징한 뒤 다시 고친 파일) git status, git diff, git diff --cached 가 옛 worktree 와 같다
+  setup_repo; local p g; p=$(cd "$T" && pwd -P); echo ign >> "$T/repo/.git/info/exclude"
+  ( cd "$T/wt" && echo n > nf && mkdir d && echo 1 > d/x && echo 2 > d/y && echo i > ign && git add -N nf d && git add -N -f ign
+    echo b2 > b && echo a2 > a && git add a b && echo a3 > a ) >/dev/null 2>&1
+  run temp-tree.sh relocate "$T/wt"; expect_rc 0
+  for g in 'status --porcelain' diff 'diff --cached'; do
+    [ "$(git -C "$p/wt-r1" $g)" = "$(git -C "$p/wt" $g)" ] || bad "git $g 이 다르다: $(git -C "$p/wt-r1" $g | tr '\n' '|')"
+  done
+}
 # ---- mutate.sh
 mut_setup() { T=$(mktemp -d "$ROOT/m.XXXX"); mkdir "$T/tmp"; printf 'limit=3\nother=1\n' > "$T/f"; printf '#!/bin/sh\ngrep -q "limit=3" %s\n' "$T/f" > "$T/t.sh"; }
 t_mut_killed() { mut_setup; TMPDIR=$T/tmp RUN_DIR=$T run mutate.sh --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/t.sh"
@@ -1432,6 +1524,7 @@ check_ci_red_ok check_ci_red_pass check_ci_red_unusable check_ci_red_ancestor ch
 check_revert_pair_ok check_revert_pair_differs check_revert_pair_unusable
 check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
+tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_fail missing_case_fn'
