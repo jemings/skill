@@ -9,12 +9,14 @@
 #   MUTATE='in-flight.sh:s/exit 2/exit 1/' ONLY='git 밖' bash .../test-scripts.sh
 #                                                        $TMP 의 사본에 perl 변이를 걸고 돈다(원본은 그대로). FAIL 이 있으면
 #                                                        MUTANT KILLED(exit 0), 없으면 MUTANT SURVIVED(exit 1), 변이 오류, 무변경, 돈 경우 없음은 exit 2
+#                                                        대상은 wait-prs.sh, in-flight.sh, opencode-state.py 다
 #
 # 경우를 더하는 법:
 #   1. case_<이름>() 함수를 쓴다. 안에서 run_script 로 스크립트를 돌리고 OUT/ERR/RC 를 expect_* 로 대조한다.
 #   2. 아래 CASES 목록에 이름을 적는다.
 #   gh 스텁 응답은 $STUB_DATA 아래 파일로 정한다(set_pr <PR> <state> <mergeable> [<리뷰>] [<댓글>], set_pr_list '<json>').
 #   in-flight 의 세션 fixture(가짜 세션 파일, 세션 기록, claim)는 peers_setup 과 fake_session/fake_transcript/fake_claim 으로 둔다.
+#   OpenCode fixture DB 는 oc_setup 과 oc_session/oc_msg/oc_build 로 둔다(python3 로 만들고, 없으면 그 경우만 SKIP).
 #   bash:3.2 컨테이너에서도 돌릴 경우는 CASES_32 에 적는다 -- run_script 가 알아서 docker 로 돌린다.
 # shellcheck disable=SC2016  # 정적 검사의 시험 입력이 작은따옴표 안의 ${...} 를 담는다
 set -uo pipefail
@@ -22,6 +24,10 @@ set -uo pipefail
 SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 WAIT=$SCRIPTS/wait-prs.sh
 FLIGHT=$SCRIPTS/in-flight.sh
+
+# in-flight.sh 는 조상 프로세스로 하네스를 가린다. 이 하네스를 OpenCode 안에서 돌려도 기존 경우가 Claude Code 경로를 타도록
+# 기본값 claude 를 내보낸다(IN_FLIGHT_HARNESS= 로 비워 돌리면 판별에 맡긴다). 판별을 보는 경우는 경우 안에서 따로 정한다.
+export IN_FLIGHT_HARNESS=${IN_FLIGHT_HARNESS-claude}
 
 TMP=$(mktemp -d)
 trap 'kill ${PEER_PIDS[@]+"${PEER_PIDS[@]}"} 2>/dev/null; rm -rf "$TMP"' EXIT
@@ -36,9 +42,9 @@ if [ -n "${MUTATE:-}" ]; then
     *:*) m_target=${MUTATE%%:*}; m_expr=${MUTATE#*:} ;;
     *) echo "MUTATE 는 '<스크립트 이름>:<perl 식>' 꼴이어야 한다: '$MUTATE'" >&2; exit 2 ;;
   esac
-  case $m_target in wait-prs.sh|in-flight.sh) ;; *) echo "MUTATE 의 대상은 wait-prs.sh 나 in-flight.sh 여야 한다: '$m_target'" >&2; exit 2 ;; esac
+  case $m_target in wait-prs.sh|in-flight.sh|opencode-state.py) ;; *) echo "MUTATE 의 대상은 wait-prs.sh 나 in-flight.sh 여야 한다(in-flight.sh 가 부르는 opencode-state.py 도): '$m_target'" >&2; exit 2 ;; esac
   mkdir -p "$TMP/mutant"
-  cp "$WAIT" "$FLIGHT" "$TMP/mutant/"
+  cp "$WAIT" "$FLIGHT" "$SCRIPTS/opencode-state.py" "$TMP/mutant/"
   timeout 30 perl -pi -e "$m_expr" "$TMP/mutant/$m_target" || { echo "MUTATE 의 perl 식이 실패했거나 30초를 넘겼다: '$m_expr'" >&2; exit 2; }
   if cmp -s "$SCRIPTS/$m_target" "$TMP/mutant/$m_target"; then echo "변이가 아무것도 바꾸지 않았다: '$MUTATE'" >&2; exit 2; fi
   WAIT=$TMP/mutant/wait-prs.sh
@@ -1406,6 +1412,493 @@ case_where_rejects_args() { # 인자를 주면 exit 2
   run_where "$(WCOPY)" --where --repo o/r
   expect_rc 2; expect_out_empty
 }
+# ---- in-flight.sh: OpenCode 어댑터(#118) ----
+# fixture DB 는 test-opencode-fixture.py 가 spec($OCX/spec)으로 $OCX/data/opencode/opencode.db 에 만든다(사내 v2.3.0 schema 의
+# 쓰는 표와 열, 빈 part/session_part, 행은 WAL 에만). 살아 있는 opencode 프로세스는 PATH 앞의 가짜 ps 가 정한다(10분 전에 뜬 것 하나):
+# 이 PC 에 진짜 opencode 서비스가 떠 있어도 판정이 같다. python3 가 없으면 이 절의 경우는 SKIP 이다.
+oc_setup() {
+  command -v python3 >/dev/null || { echo "SKIP python3 없음: $CASE"; SKIP=$((SKIP + 1)); return 1; }
+  peers_setup
+  OCX=$TMP/oc OC_NOW=$(( $(date +%s) * 1000 )) OC_SID=
+  rm -rf "$OCX" "$TMP/nogit"; mkdir -p "$OCX/data/opencode/shell/k1" "$OCX/psbin" "$OCX/bin" "$OCX/home" "$TMP/nogit"
+  : > "$OCX/spec"
+  printf '#!/bin/sh\nif [ "$*" = "-A -o etime=,comm=" ]; then echo "  10:00 opencode"; else exec %s "$@"; fi\n' "$(command -v ps)" > "$OCX/psbin/ps"
+  chmod +x "$OCX/psbin/ps"; ln -s "$BASH" "$OCX/bin/opencode"
+  OC_DB=$OCX/data/opencode/opencode.db
+}
+oc_session() { # <id> <parent|-> <directory> [<time_updated ms, 기본 지금>] [<time_archived|->] [<time_idle|->] [<idle_outcome|->]
+  printf 'session\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-$OC_NOW}" "${5:--}" "${6:--}" "${7:--}" >> "$OCX/spec"
+}
+oc_msg() { printf 'message\t%s\t%s\t%s\t%s\n' "$@" >> "$OCX/spec"; }   # <session> <type> <time_created ms> <data JSON>
+# oc_shell <session> <time ms> <workdir> <command> [<output>] [<state.metadata JSON, 기본 {}>] [<background, 기본 true>]
+# -- assistant 메시지 하나(content[] 안의 셸 도구 흔적)
+oc_shell() {
+  local meta='{}'; [ -z "${6:-}" ] || meta=$6
+  oc_msg "$1" assistant "$2" "{\"time\":{\"created\":$2},\"content\":[{\"type\":\"tool\",\"name\":\"shell\",\"state\":{\"status\":\"completed\",\"input\":{\"command\":\"$4\",\"workdir\":\"$3\",\"background\":${7:-true}},\"output\":\"${5:-}\",\"metadata\":$meta}}]}"
+}
+oc_user() { oc_msg "$1" user "$2" "{\"time\":{\"created\":$2},\"text\":\"$3\"}"; }   # <session> <time ms> <글>
+oc_build() { rm -f "$OC_DB" "$OC_DB-wal" "$OC_DB-shm"; python3 -I "$SCRIPTS/test-opencode-fixture.py" "$OCX/spec" "$OC_DB"; }
+oc_env() { # <명령...> -- fixture 의 env 로 돌린다(IN_FLIGHT_HARNESS 는 부르는 쪽이 정한다)
+  env PATH="$OCX/psbin:$STUB_BIN:$PATH" CLAUDE_CONFIG_DIR="$PCFG" XDG_DATA_HOME="$OCX/data" OPENCODE_SESSION_ID="$OC_SID" \
+    GIT_CEILING_DIRECTORIES="$TMP" "$@"
+}
+oc_env_exec() { # oc_env 와 같되 이 셸을 그 명령으로 바꾼다(run_oc_parent 의 $! 가 가짜 opencode 의 pid 이게)
+  exec env PATH="$OCX/psbin:$STUB_BIN:$PATH" CLAUDE_CONFIG_DIR="$PCFG" XDG_DATA_HOME="$OCX/data" OPENCODE_SESSION_ID="$OC_SID" \
+    GIT_CEILING_DIRECTORIES="$TMP" "$@"; }
+# run_oc_at <디렉터리> [인자...] -- IN_FLIGHT_HARNESS=opencode 로 돌린다
+run_oc_at() {
+  local dir=$1; shift
+  RC=0
+  OUT=$(cd "$dir" && IN_FLIGHT_HARNESS=opencode oc_env timeout 20 bash "$FLIGHT" "$@" 2>"$TMP/se") || RC=$?
+  ERR=$(cat "$TMP/se")
+}
+run_oc_agent() { run_oc_at "$TMP/nogit" --agent "$@"; }
+# run_oc_parent <디렉터리> <스크립트> [인자...] -- IN_FLIGHT_HARNESS 를 비우고(판별에 맡긴다) 이름이 opencode 인 bash 를 부모로 두고
+# 돌린다. 끝나면 그 bash 는 sleep 으로 바뀌어 살아 남는다(그 pid 로 남긴 claim 이 살아 있게). OCPID 에 그 pid
+run_oc_parent() {
+  local dir=$1; shift
+  rm -f "$OCX/fifo"; mkfifo "$OCX/fifo"; exec 7<>"$OCX/fifo"
+  ( cd "$dir" && IN_FLIGHT_HARNESS="${OC_HARNESS-}" OCX="$OCX" oc_env_exec "$OCX/bin/opencode" -c \
+      'timeout 20 bash "$@" >"$OCX/so" 2>"$OCX/se"; echo $? >"$OCX/fifo"; exec sleep 60' opencode "$@" ) &
+  OCPID=$!; PEER_PIDS+=("$!")
+  RC=; read -r -t 25 RC <&7; exec 7<&-
+  OUT=$(cat "$OCX/so" 2>/dev/null); ERR=$(cat "$OCX/se" 2>/dev/null)
+}
+oc_claim_field() { jq -r ".$1" "$PCFG/agent-dispatch/claims/o_r_5.json" 2>/dev/null; }
+
+case_oc_detect_parent() { # IN_FLIGHT_HARNESS 없이: 가장 가까운 조상이 opencode 면 OpenCode(더 먼 조상의 Claude Code 세션 파일보다 앞선다)
+  oc_setup || return 0
+  fake_session $$ far sfar "$PREPO"
+  run_oc_parent "$PREPO" "$FLIGHT" --claim --repo o/r 5
+  expect_rc 0; expect_out 'claimed #5'
+  [ "$(oc_claim_field pid)" = "$OCPID" ] && [ "$(oc_claim_field name)" = - ] || bad "opencode 조상($OCPID)의 claim 이 아니다: $(cat "$PCFG/agent-dispatch/claims/o_r_5.json")"
+  peers_teardown
+}
+case_oc_detect_nearer_claude() { # 세션 파일이 있는 조상이 opencode 조상보다 가까우면 Claude Code 다
+  oc_setup || return 0
+  cat > "$OCX/near.sh" <<'SH'
+#!/bin/bash
+printf '{"pid":%s,"procStart":"-","name":"near","sessionId":"sn","cwd":"%s"}\n' "$$" "$PWD" > "$CLAUDE_CONFIG_DIR/sessions/$$.json"
+bash "$@"; exit $?
+SH
+  run_oc_parent "$PREPO" "$OCX/near.sh" "$FLIGHT" --claim --repo o/r 5
+  expect_rc 0
+  [ "$(oc_claim_field name)" = near ] || bad "가까운 Claude Code 세션(near)의 claim 이 아니다: $(cat "$PCFG/agent-dispatch/claims/o_r_5.json")"
+  peers_teardown
+}
+case_oc_detect_env_claude() { # IN_FLIGHT_HARNESS=claude 면 opencode 조상이 있어도 Claude Code 의 조상(세션 파일)을 찾는다
+  oc_setup || return 0
+  fake_session $$ far sfar "$PREPO"
+  OC_HARNESS=claude run_oc_parent "$PREPO" "$FLIGHT" --claim --repo o/r 5
+  expect_rc 0
+  [ "$(oc_claim_field name)" = far ] || bad "IN_FLIGHT_HARNESS=claude 인데 Claude Code 세션(far)의 claim 이 아니다: $(cat "$PCFG/agent-dispatch/claims/o_r_5.json")"
+  peers_teardown
+}
+case_oc_detect_neither() { # 조상에 세션 파일도 opencode 도 없으면 Claude Code 경로다(부모가 없어진 프로세스로 돌린다)
+  oc_setup || return 0
+  rm -f "$OCX/fifo"; mkfifo "$OCX/fifo"; exec 7<>"$OCX/fifo"
+  ( ( cd "$TMP/nogit" && IN_FLIGHT_HARNESS= OCX="$OCX" oc_env bash -c \
+      'timeout 20 bash "$@" >"$OCX/so" 2>"$OCX/se"; echo $? >"$OCX/fifo"' _ "$FLIGHT" --agent zz9 ) & )
+  RC=; read -r -t 25 RC <&7; exec 7<&-
+  OUT=$(cat "$OCX/so" 2>/dev/null)
+  expect_rc 0
+  expect_out "UNKNOWN zz9 - -"$'\n'"    기록이 없다: $PCFG/projects/*/*/subagents/agent-zz9.jsonl"
+}
+case_oc_detect_bad_env() { # IN_FLIGHT_HARNESS 가 claude, opencode 가 아니면 exit 2
+  oc_setup || return 0
+  RC=0; OUT=$(cd "$TMP/nogit" && IN_FLIGHT_HARNESS=codex oc_env bash "$FLIGHT" --agent zz9 2>"$TMP/se") || RC=$?; ERR=$(cat "$TMP/se")
+  expect_rc 2; expect_out_empty
+  case $ERR in *IN_FLIGHT_HARNESS*) ;; *) bad "stderr 에 이유가 없다: '$ERR'" ;; esac
+}
+
+# --agent <ses_...>: 기록은 session_v2 의 그 세션, 흔적은 마지막 메시지 시각, 기록에 나온 sh_ id 의 .out, --path
+case_oc_agent_working() { # 새 메시지면 WORKING, 가장 늦은 흔적과 기록 칸은 <db>#<id>
+  oc_setup || return 0
+  oc_session ses_a - "$PWT"; oc_session ses_sub ses_a "$PWT"; oc_user ses_sub "$OC_NOW" go; oc_build
+  run_oc_agent ses_sub
+  expect_rc 0; expect_err_empty
+  [ "$(first_line)" = "WORKING ses_sub 0 $OC_DB#ses_sub" ] || bad "첫 줄이 'WORKING ses_sub 0 $OC_DB#ses_sub' 가 아니다: '$OUT'"
+  expect_out_has "    기록 $OC_DB#ses_sub"; expect_out_has '    출력 파일을 찾지 못했다'
+}
+case_oc_agent_stalled() { # 마지막 메시지가 20분 전이면 STALLED 20
+  oc_setup || return 0
+  oc_session ses_sub ses_a "$PWT"; oc_user ses_sub $(( OC_NOW - 1200000 )) go; oc_build
+  run_oc_agent ses_sub
+  expect_rc 0
+  [ "$(first_line)" = "STALLED ses_sub 20 $OC_DB#ses_sub" ] || bad "첫 줄이 'STALLED ses_sub 20 $OC_DB#ses_sub' 가 아니다: '$OUT'"
+}
+case_oc_agent_unknown() { # 그 id 의 세션이 없으면 UNKNOWN, 근거 줄은 <db>#<id>
+  oc_setup || return 0
+  oc_session ses_sub ses_a "$PWT"; oc_user ses_sub "$OC_NOW" go; oc_build
+  run_oc_agent ses_none
+  expect_rc 0; expect_out "UNKNOWN ses_none - -"$'\n'"    기록이 없다: $OC_DB#ses_none"
+}
+case_oc_agent_shell_out() { # background 셸 도구의 state.metadata 값이 통째로 sh_ id 면 그 .out 이 흔적이다(mtime 과 마지막 줄). 기록에 없는 남의 .out, 포그라운드 셸의 id 는 아니다
+  oc_setup || return 0
+  local old=$(( OC_NOW - 1200000 )) k=$OCX/data/opencode/shell/k1
+  local mine=$k/sh_mine1.out theirs=$k/sh_theirs.out fg=$k/sh_fg1.out
+  oc_session ses_sub ses_a "$PWT"
+  oc_shell ses_sub "$old" "$PWT" 'npm test' '' '{"shellID":"sh_mine1"}'
+  oc_shell ses_sub "$old" "$PWT" 'make' '' '{"shellID":"sh_gone1"}'
+  oc_shell ses_sub "$old" "$PWT" 'ls' '' '{"shellID":"sh_fg1"}' false
+  oc_build
+  printf 'step 1\nstep 2 ok\n' > "$mine"; : > "$theirs"; : > "$fg"
+  run_oc_agent ses_sub
+  expect_rc 0
+  [ "$(first_line)" = "WORKING ses_sub 0 $mine" ] || bad "기록에 나온 .out 이 새것이면 'WORKING ses_sub 0 $mine' 여야 한다: '$OUT'"
+  expect_out_has "    출력 파일 1개, 가장 늦은 것 "; expect_out_has '    출력 마지막 줄 step 2 ok'
+  stale "$mine"
+  run_oc_agent ses_sub
+  [ "$(first_line)" = "STALLED ses_sub 20 $OC_DB#ses_sub" ] || bad "남의 .out($theirs)이나 포그라운드 셸의 .out($fg)만 새것이면 'STALLED ses_sub 20 $OC_DB#ses_sub' 여야 한다: '$OUT'"
+  rm -f "$mine"
+  run_oc_agent ses_sub
+  expect_out_has '    출력 파일을 찾지 못했다'
+}
+case_oc_agent_api_error() { # 마지막 assistant 의 error 가 근거 줄(판정은 그대로). 뒤에 이어 한 assistant 가 있으면 없다
+  oc_setup || return 0
+  oc_session ses_sub ses_a "$PWT"
+  oc_msg ses_sub assistant "$OC_NOW" "{\"time\":{\"created\":$OC_NOW},\"content\":[],\"error\":{\"name\":\"APIError\",\"data\":{\"message\":\"usage limit reached\\nmore\"}}}"
+  oc_build
+  run_oc_agent ses_sub
+  expect_rc 0
+  [ "$(first_line)" = "WORKING ses_sub 0 $OC_DB#ses_sub" ] || bad "판정이 바뀌었다: '$OUT'"
+  expect_out_has '    API 오류 APIError usage limit reached'
+  oc_msg ses_sub assistant "$OC_NOW" "{\"time\":{\"created\":$OC_NOW},\"content\":[]}"
+  oc_build
+  run_oc_agent ses_sub
+  expect_rc 0
+  [ "$(first_line)" = "WORKING ses_sub 0 $OC_DB#ses_sub" ] || bad "오류 뒤에 이어 한 기록의 판정이 'WORKING ses_sub 0 $OC_DB#ses_sub' 가 아니다: '$OUT'"
+  case $OUT in *'API 오류'*) bad "오류 뒤에 이어 했는데 API 오류 줄이 남았다: '$OUT'" ;; esac
+}
+case_oc_agent_shell_listing() { # 셸 출력(state.output)에 나온 남의 sh_ id 는 흔적이 아니다
+  oc_setup || return 0
+  local old=$(( OC_NOW - 1200000 )) theirs=$OCX/data/opencode/shell/k1/sh_theirs.out
+  oc_session ses_sub ses_a "$PWT"; oc_shell ses_sub "$old" "$PWT" 'ls ~/.local/share/opencode/shell/k1' 'sh_theirs.out'; oc_build
+  echo busy > "$theirs"
+  run_oc_agent ses_sub
+  [ "$(first_line)" = "STALLED ses_sub 20 $OC_DB#ses_sub" ] || bad "남의 .out 이 흔적이 됐다: '$OUT'"
+}
+# oc_title_other <session> <time ms> -- background 셸의 title, metadata 글에 남의 sh_ id 가 든 항목(tail -f 로 남의 출력을 본다)
+oc_title_other() {
+  oc_msg "$1" assistant "$2" "{\"time\":{\"created\":$2},\"content\":[{\"type\":\"tool\",\"name\":\"shell\",\"state\":{\"title\":\"tail -f shell/k1/sh_theirs.out\",\"input\":{\"command\":\"tail -f shell/k1/sh_theirs.out\",\"background\":true},\"metadata\":{\"description\":\"watch sh_theirs\",\"output\":\"\"}}}]}"
+}
+case_oc_shell_id_title_text() { # background 셸의 title, metadata 글(통째로 id 가 아닌 값)에 든 남의 sh_ id 는 흔적이 아니다
+  oc_setup || return 0
+  local old=$(( OC_NOW - 1200000 ))
+  oc_session ses_sub ses_a "$PWT"; oc_title_other ses_sub "$old"; oc_build
+  echo busy > "$OCX/data/opencode/shell/k1/sh_theirs.out"
+  run_oc_agent ses_sub
+  expect_rc 0
+  [ "$(first_line)" = "STALLED ses_sub 20 $OC_DB#ses_sub" ] || bad "남의 .out 이 흔적이 됐다: '$OUT'"
+}
+case_oc_shell_id_metadata_listing() { # background 셸의 metadata.output 목록에 든 남의 sh_ id 는 흔적이 아니다
+  oc_setup || return 0
+  local old=$(( OC_NOW - 1200000 ))
+  oc_session ses_sub ses_a "$PWT"; oc_shell ses_sub "$old" "$PWT" 'ls shell/k1 &' '' '{"output":"sh_theirs.out\n"}'; oc_build
+  echo busy > "$OCX/data/opencode/shell/k1/sh_theirs.out"
+  run_oc_agent ses_sub
+  expect_rc 0
+  [ "$(first_line)" = "STALLED ses_sub 20 $OC_DB#ses_sub" ] || bad "남의 .out 이 흔적이 됐다: '$OUT'"
+}
+case_oc_shell_id_title() { # background 셸의 title 이 통째로 sh_ id 면 그 .out 이 흔적이다(옆 항목 title 글의 남의 id 는 아니다)
+  oc_setup || return 0
+  local old=$(( OC_NOW - 1200000 )) k=$OCX/data/opencode/shell/k1
+  oc_session ses_sub ses_a "$PWT"
+  oc_msg ses_sub assistant "$old" "{\"time\":{\"created\":$old},\"content\":[{\"type\":\"tool\",\"name\":\"shell\",\"state\":{\"title\":\"sh_t1\",\"input\":{\"command\":\"make\",\"background\":true},\"output\":\"\"}}]}"
+  oc_title_other ses_sub "$old"; oc_build
+  echo busy > "$k/sh_theirs.out"; echo 'title ok' > "$k/sh_t1.out"
+  run_oc_agent ses_sub
+  expect_rc 0
+  [ "$(first_line)" = "WORKING ses_sub 0 $k/sh_t1.out" ] || bad "첫 줄이 'WORKING ses_sub 0 $k/sh_t1.out' 가 아니다: '$OUT'"
+  expect_out_has '    출력 파일 1개, 가장 늦은 것 '; expect_out_has '    출력 마지막 줄 title ok'
+}
+case_oc_shell_id_metadata_nested() { # background 셸의 metadata 안쪽(객체 안 목록) 값이 통째로 sh_ id 면 그 .out 이 흔적이다(옆 항목 목록 글의 남의 id 는 아니다)
+  oc_setup || return 0
+  local old=$(( OC_NOW - 1200000 )) k=$OCX/data/opencode/shell/k1
+  oc_session ses_sub ses_a "$PWT"
+  oc_shell ses_sub "$old" "$PWT" 'make' '' '{"shell":{"ids":["sh_n1"]}}'
+  oc_shell ses_sub "$old" "$PWT" 'ls shell/k1 &' '' '{"output":"sh_theirs.out\n"}'; oc_build
+  echo busy > "$k/sh_theirs.out"; echo 'nested ok' > "$k/sh_n1.out"
+  run_oc_agent ses_sub
+  expect_rc 0
+  [ "$(first_line)" = "WORKING ses_sub 0 $k/sh_n1.out" ] || bad "첫 줄이 'WORKING ses_sub 0 $k/sh_n1.out' 가 아니다: '$OUT'"
+  expect_out_has '    출력 파일 1개, 가장 늦은 것 '; expect_out_has '    출력 마지막 줄 nested ok'
+}
+case_oc_content_not_list() { # content 가 목록이 아닌 assistant 행은 셸 도구가 없는 것으로 본다(helper 가 멈추지 않는다)
+  oc_setup || return 0
+  oc_session ses_sub ses_a "$PWT"; oc_msg ses_sub assistant "$OC_NOW" "{\"time\":{\"created\":$OC_NOW},\"content\":5}"
+  oc_session ses_wd - "$TMP/elsewhere"; oc_shell ses_wd "$OC_NOW" "$PWT" 'make'
+  oc_msg ses_wd assistant "$OC_NOW" "{\"time\":{\"created\":$OC_NOW},\"content\":5}"; oc_build
+  run_oc_agent ses_sub
+  expect_rc 0
+  [ "$(first_line)" = "WORKING ses_sub 0 $OC_DB#ses_sub" ] || bad "첫 줄이 'WORKING ses_sub 0 $OC_DB#ses_sub' 가 아니다: '$OUT'"
+  run_oc_at "$PREPO" --peers --repo o/r
+  expect_rc 0; expect_out "ses_wd"$'\t'"기록 cwd $PWT"
+}
+case_oc_agent_wake_reply() { # --after: 그 뒤 마지막 assistant time.created 면 응답, 없으면 응답 없음, time.created 를 못 읽은 assistant 가 있으면 판정 불가
+  oc_setup || return 0
+  local w=$(( OC_NOW / 1000 - 600 ))
+  oc_session ses_sub ses_a "$PWT"
+  oc_msg ses_sub assistant $(( (w - 60) * 1000 )) "{\"time\":{\"created\":$(( (w - 60) * 1000 ))},\"content\":[]}"
+  oc_user ses_sub $(( w * 1000 )) wake; oc_build
+  run_oc_agent ses_sub --after "$w"
+  expect_rc 0; expect_out_has '    깨움 뒤 응답 없음'
+  oc_msg ses_sub assistant $(( (w + 120) * 1000 + 5 )) "{\"time\":{\"created\":$(( (w + 120) * 1000 + 5 ))},\"content\":[]}"
+  oc_build
+  run_oc_agent ses_sub --after "$w"
+  expect_out_has "    깨움 뒤 응답 $(fmt_epoch $(( w + 120 )))"
+  : > "$OCX/spec"; oc_session ses_sub ses_a "$PWT"; oc_user ses_sub $(( w * 1000 )) wake
+  oc_msg ses_sub assistant $(( (w + 5) * 1000 )) '{"content":[]}'
+  oc_build
+  run_oc_agent ses_sub --after "$w"
+  expect_out_has '    깨움 뒤 응답 판정 불가(timestamp 를 읽지 못한 assistant 기록 1개)'
+}
+
+# 판정, --peers: 살아 있는 최상위 OpenCode 세션이 Claude Code 세션과 같은 판정 로직을 탄다(#112 의 같은 저장소, 다른 저장소 갈래 포함)
+case_oc_peers() { # directory, 셸 workdir 이 worktree 면 낸다. 하위 세션, 보관된 세션, 낡은 세션, 자기 세션은 빼고 Claude Code 세션도 함께 낸다
+  oc_setup || return 0; live_pid
+  fake_session "$LIVE" peer-a sa "$PWT/src"
+  oc_session ses_dir - "$PWT/src"; oc_user ses_dir "$OC_NOW" hi
+  oc_session ses_wd - "$TMP/elsewhere" "$OC_NOW" - "$OC_NOW" succeeded; oc_shell ses_wd "$OC_NOW" "$PWT" 'make'
+  oc_session ses_child ses_dir "$PWT"; oc_user ses_child "$OC_NOW" hi
+  oc_session ses_arch - "$PWT" "$OC_NOW" "$OC_NOW"; oc_user ses_arch "$OC_NOW" hi
+  oc_session ses_old - "$PWT" $(( OC_NOW - 1200000 )); oc_user ses_old "$OC_NOW" hi
+  oc_session ses_me - "$PWT"; oc_user ses_me "$OC_NOW" hi
+  oc_build; OC_SID=ses_me
+  run_oc_at "$PREPO" --peers --repo o/r
+  expect_rc 0; expect_err_empty
+  expect_out "peer-a"$'\t'"세션 파일 cwd $PWT/src"$'\n'"ses_dir"$'\t'"세션 파일 cwd $PWT/src"$'\n'"ses_wd(마지막 idle $(fmt_epoch $(( OC_NOW / 1000 ))) succeeded)"$'\t'"기록 cwd $PWT"
+  peers_teardown
+}
+case_oc_empty_session() { # 메시지 행이 없는 세션은 건너뛴다(근거가 되지 않는다). 옆 세션은 그대로 판정하고, --agent 는 기록 없음 근거를 낸다
+  oc_setup || return 0
+  oc_session ses_empty - "$PWT"
+  oc_session ses_wd - "$TMP/elsewhere"; oc_shell ses_wd "$OC_NOW" "$PWT" 'make'; oc_build
+  run_oc_at "$PREPO" --repo o/r 5
+  expect_rc 0; expect_out_has '#5 BUSY'; expect_out_has "세션 ses_wd 이 worktree $PWT 에서 일한다"
+  case $OUT in *ses_empty*) bad "메시지 없는 세션이 근거가 됐다: '$OUT'" ;; esac
+  run_oc_at "$PREPO" --peers --repo o/r
+  expect_rc 0; expect_out "ses_wd"$'\t'"기록 cwd $PWT"
+  run_oc_agent ses_empty
+  expect_rc 0
+  [ "$(first_line)" = 'UNKNOWN ses_empty - -' ] || bad "첫 줄이 'UNKNOWN ses_empty - -' 가 아니다: '$OUT'"
+  expect_out_has "    기록 없음: $OC_DB#ses_empty 에 메시지 행이 없다"
+}
+case_oc_unknown_types() { # 행은 있는데 아는 type 이 없는 세션은 그 세션만 판정 불가: 판정은 MAYBE 와 근거 줄, --peers 도 근거 줄, --agent 는 UNKNOWN. 옆 세션은 그대로
+  oc_setup || return 0
+  local why='세션 ses_odd 의 메시지에 아는 type 이 없다: frob'
+  oc_session ses_odd - "$TMP/elsewhere"; oc_msg ses_odd frob "$OC_NOW" '{}'
+  oc_session ses_wd - "$TMP/elsewhere"; oc_shell ses_wd "$OC_NOW" "$PWT" 'make'; oc_build
+  run_oc_at "$PREPO" --repo o/r 5 6
+  expect_rc 0; expect_out_has '#5 BUSY'; expect_out_has "세션 ses_wd 이 worktree $PWT 에서 일한다"; expect_out_has '#6 MAYBE'
+  expect_out_has "    세션 ses_odd 의 OpenCode 기록을 판정하지 못했다($why) -- 그 세션에 물어 확인"
+  run_oc_at "$PREPO" --peers --repo o/r
+  expect_rc 0; expect_out "ses_odd"$'\t'"기록 판정 불가($why)"$'\n'"ses_wd"$'\t'"기록 cwd $PWT"
+  run_oc_agent ses_odd
+  expect_rc 0; expect_out "UNKNOWN ses_odd - -"$'\n'"    OpenCode 기록을 읽지 못했다($why)"
+}
+case_oc_ps_unusable() { # ps -A -o etime=,comm= 가 실패하면(procps 없는 환경 등) 판정과 --peers 는 이유를 내고 exit 2(거짓 FREE 대신)
+  oc_setup || return 0
+  printf '#!/bin/sh\nif [ "$*" = "-A -o etime=,comm=" ]; then echo "ps: unrecognized option" >&2; exit 1; fi\nexec %s "$@"\n' "$(command -v ps)" > "$OCX/psbin/ps"
+  oc_session ses_wd - "$TMP/elsewhere"; oc_shell ses_wd "$OC_NOW" "$PWT" 'make'; oc_build
+  run_oc_at "$PREPO" --repo o/r 5
+  expect_rc 2; expect_out_empty
+  case $ERR in *'살아 있는 opencode 프로세스를 읽지 못했다'*) ;; *) bad "stderr 에 이유가 없다: '$ERR'" ;; esac
+  run_oc_at "$PREPO" --peers --repo o/r
+  expect_rc 2; expect_out_empty
+}
+case_oc_odd_rows() { # 이상한 행은 그 세션에서 끝난다: lone surrogate 는 바꿔 쓰고 읽으며, 깊은 중첩 JSON 은 그 세션만 판정 불가. 판정, --peers 는 exit 0, 옆 세션의 BUSY 는 그대로
+  oc_setup || return 0
+  local deep why='세션 ses_deep 의 메시지를 읽지 못했다: 메시지 JSON 의 중첩이 너무 깊다'
+  deep=$(python3 -I -c 'print("[" * 200000 + "]" * 200000)')
+  oc_session ses_deep - "$TMP/elsewhere"; oc_msg ses_deep assistant "$OC_NOW" "{\"content\":$deep}"
+  oc_session ses_sur - "$TMP/repo"; oc_msg ses_sur user "$OC_NOW" '{"text":"work on #5 \ud83d now"}'
+  oc_session ses_wd - "$TMP/elsewhere"; oc_shell ses_wd "$OC_NOW" "$PWT" 'make'; oc_build
+  run_oc_at "$PREPO" --repo o/r 5
+  expect_rc 0; expect_out_has '#5 BUSY'; expect_out_has "세션 ses_wd 이 worktree $PWT 에서 일한다"
+  expect_out_has '세션 ses_sur 의 사람 지시에 #5 이 나온다'
+  expect_out_has "    세션 ses_deep 의 OpenCode 기록을 판정하지 못했다($why) -- 그 세션에 물어 확인"
+  case $OUT in *'ses_sur 의 OpenCode 기록을 판정하지 못했다'*) bad "surrogate 행 하나로 ses_sur 가 판정 불가가 됐다: '$OUT'" ;; esac
+  run_oc_at "$PREPO" --peers --repo o/r
+  expect_rc 0
+  expect_out "ses_deep"$'\t'"기록 판정 불가($why)"$'\n'"ses_sur"$'\t'"세션 파일 cwd $TMP/repo"$'\n'"ses_wd"$'\t'"기록 cwd $PWT"
+  run_oc_agent ses_deep
+  expect_rc 0; expect_out "UNKNOWN ses_deep - -"$'\n'"    OpenCode 기록을 읽지 못했다($why)"
+}
+case_oc_ps_no_opencode() { # opencode 조상이 있는데 ps 가 exit 0 으로 끝나며 opencode 줄을 내지 않으면 세션을 말없이 버리지 않고 이유와 exit 2
+  oc_setup || return 0
+  printf '#!/bin/sh\nif [ "$*" = "-A -o etime=,comm=" ]; then echo "  10:00 node"; exit 0; fi\nexec %s "$@"\n' "$(command -v ps)" > "$OCX/psbin/ps"
+  oc_session ses_wd - "$TMP/elsewhere"; oc_shell ses_wd "$OC_NOW" "$PWT" 'make'; oc_build
+  run_oc_parent "$PREPO" "$FLIGHT" --repo o/r 5
+  expect_rc 2; expect_out_empty
+  case $ERR in *'살아 있는 opencode 프로세스를 읽지 못했다'*) ;; *) bad "stderr 에 이유가 없다: '$ERR'" ;; esac
+  peers_teardown
+}
+case_oc_busy_maybe() { # 셸 workdir 이 그 worktree 면 BUSY, 셸 command 가 그 경로를 담으면 MAYBE
+  oc_setup || return 0
+  oc_session ses_wd - "$TMP/elsewhere"; oc_shell ses_wd "$OC_NOW" "$PWT" 'make'
+  oc_build
+  run_oc_at "$PREPO" --repo o/r 5
+  expect_rc 0; expect_out_has '#5 BUSY'; expect_out_has "세션 ses_wd 이 worktree $PWT 에서 일한다"
+  : > "$OCX/spec"; oc_session ses_cmd - "$TMP/elsewhere"; oc_shell ses_cmd "$OC_NOW" "$TMP/elsewhere" "ls $PWT/x"
+  oc_build
+  run_oc_at "$PREPO" --repo o/r 5
+  expect_out_has '#5 MAYBE'; expect_out_has "세션 ses_cmd 이 worktree $PWT 로 명령을 돌렸다"
+}
+oc_ask_case() { # <세션 directory> <user 글> <기대 출력(일부)>
+  oc_setup || return 0
+  oc_session ses_q - "$1"; oc_user ses_q "$OC_NOW" "$2"; oc_build
+  run_oc_at "$PREPO" --repo o/r 7
+  expect_rc 0; expect_out_has '#7 MAYBE'; expect_out_has "$3"
+}
+case_oc_ask_same_repo() { oc_ask_case "$TMP/repo" 'work on #7 now' '세션 ses_q 의 사람 지시에 #7 이 나온다(이 저장소에서 일한 세션) -- 그 세션에 물어 확인'; }
+case_oc_ask_other_repo_bare() { # 다른 저장소 세션의 맨 #7 은 짚지 않고, 같은 글을 친 이 저장소 세션만 MAYBE 로 짚는다
+  oc_setup || return 0
+  oc_session ses_q - "$TMP/other-repo"; oc_user ses_q "$OC_NOW" 'work on #7 now'
+  oc_session ses_same - "$TMP/repo"; oc_user ses_same "$OC_NOW" 'work on #7 now'; oc_build
+  run_oc_at "$PREPO" --repo o/r 7
+  expect_rc 0; expect_out_has '#7 MAYBE'; expect_out_has '세션 ses_same 의 사람 지시에 #7 이 나온다'
+  case $OUT in *'세션 ses_q '*) bad "다른 저장소 세션 ses_q 의 맨 #7 을 짚었다: '$OUT'" ;; esac
+}
+case_oc_ask_other_repo_qualified() { oc_ask_case "$TMP/other-repo" 'see o/r#7' '세션 ses_q 의 사람 지시에 o/r#7 참조가 나온다(다른 저장소의 세션) -- 그 세션에 물어 확인'; }
+
+# --claim/--release: 가장 가까운 opencode 조상의 pid, procStart, sessionId(OPENCODE_SESSION_ID 또는 -), name -
+case_oc_claim() { # OpenCode 판별에서 exit 0, Claude Code 경로가 그 claim 을 BUSY 로 읽고, OpenCode 경로는 같은 sessionId 면 자기 것으로 읽는다
+  oc_setup || return 0; oc_build
+  OC_SID=ses_me run_oc_parent "$PREPO" "$FLIGHT" --claim --repo o/r 5
+  expect_rc 0; expect_out 'claimed #5'
+  local st; st=$(sed 's/.*) //' "/proc/$OCPID/stat" 2>/dev/null | awk '{print $20}')
+  [ "$(oc_claim_field pid) $(oc_claim_field procStart) $(oc_claim_field name) $(oc_claim_field sessionId)" = "$OCPID ${st:--} - ses_me" ] \
+    || bad "claim 이 'pid procStart - ses_me' 가 아니다: $(cat "$PCFG/agent-dispatch/claims/o_r_5.json")"
+  run_flight_at "$PREPO" --repo o/r 5
+  expect_rc 0; expect_out_has '#5 BUSY'; expect_out_has 'claim: 세션 - 이 맡았다'
+  OC_SID=ses_me; run_oc_at "$PREPO" --repo o/r 5
+  expect_rc 0; expect_out_has 'claim: 이 세션'
+  OC_SID=ses_other; run_oc_at "$PREPO" --repo o/r 5
+  expect_out_has '#5 BUSY'; expect_out_has 'claim: 세션 - 이 맡았다'
+  run_oc_parent "$PREPO" "$FLIGHT" --release --repo o/r 5
+  expect_rc 0; expect_out 'released #5'
+  [ ! -e "$PCFG/agent-dispatch/claims/o_r_5.json" ] || bad "--release 뒤에 claim 파일이 남았다"
+  peers_teardown
+}
+case_oc_inherited_env_claude() { # Claude Code 경로가 OpenCode 셸의 OPENCODE_SESSION_ID 를 물려받아도 그 세션의 claim 은 BUSY 다
+  oc_setup || return 0; oc_build
+  OC_SID=ses_me run_oc_parent "$PREPO" "$FLIGHT" --claim --repo o/r 5
+  expect_rc 0
+  RC=0; OUT=$(cd "$PREPO" && OPENCODE_SESSION_ID=ses_me IN_FLIGHT_HARNESS=claude env PATH="$STUB_BIN:$PATH" CLAUDE_CONFIG_DIR="$PCFG" GIT_CEILING_DIRECTORIES="$TMP" timeout 20 bash "$FLIGHT" --repo o/r 5 2>"$TMP/se") || RC=$?
+  ERR=$(cat "$TMP/se")
+  expect_rc 0; expect_out_has '#5 BUSY'
+  peers_teardown
+}
+case_oc_claim_no_session_id() { # OPENCODE_SESSION_ID 가 없으면 sessionId 는 -
+  oc_setup || return 0
+  run_oc_parent "$PREPO" "$FLIGHT" --claim --repo o/r 5
+  expect_rc 0; [ "$(oc_claim_field sessionId)" = - ] || bad "sessionId 가 - 가 아니다: $(cat "$PCFG/agent-dispatch/claims/o_r_5.json")"
+  peers_teardown
+}
+case_oc_peers_claim_by_session() { # --peers 의 claim 은 OpenCode 세션끼리 sessionId 로 맞춘다(같은 서비스 pid 의 다른 세션에 붙이지 않는다)
+  oc_setup || return 0; live_pid
+  printf '{"pid":%s,"procStart":"-","name":"-","sessionId":"ses_p"}\n' "$LIVE" > "$PCFG/agent-dispatch/claims/o_r_5.json"
+  oc_session ses_p - "$TMP/elsewhere"; oc_user ses_p "$OC_NOW" hi
+  oc_session ses_q - "$PWT"; oc_user ses_q "$OC_NOW" hi
+  oc_build
+  run_oc_at "$PREPO" --peers --repo o/r
+  expect_rc 0; expect_out "ses_p"$'\t'"claim #5"$'\n'"ses_q"$'\t'"세션 파일 cwd $PWT"
+  peers_teardown
+}
+case_state_dir_env() { # AGENT_DISPATCH_STATE_DIR 를 주면 claim 을 그 아래 claims 에 두고, --claim/--release/판정/--peers 가 같다
+  peers_setup; live_pid
+  local sd=$TMP/state
+  rm -rf "$sd"; fake_session $$ me sme "$PREPO"; fake_session "$LIVE" peer-c sc "$TMP/elsewhere"
+  AGENT_DISPATCH_STATE_DIR=$sd run_flight_at "$PREPO" --claim --repo o/r 5
+  expect_rc 0; expect_out 'claimed #5'
+  [ -f "$sd/claims/o_r_5.json" ] && [ ! -e "$PCFG/agent-dispatch/claims/o_r_5.json" ] || bad "claim 이 $sd/claims 에 있지 않다"
+  AGENT_DISPATCH_STATE_DIR=$sd run_flight_at "$PREPO" --repo o/r 5
+  expect_out_has 'claim: 이 세션'
+  printf '{"pid":%s,"procStart":"-","name":"peer-c","sessionId":"sc"}\n' "$LIVE" > "$sd/claims/o_r_6.json"
+  AGENT_DISPATCH_STATE_DIR=$sd run_flight_at "$PREPO" --peers --repo o/r
+  expect_out "peer-c"$'\t'"claim #6"
+  AGENT_DISPATCH_STATE_DIR=$sd run_flight_at "$PREPO" --release --repo o/r 5
+  expect_rc 0; [ ! -e "$sd/claims/o_r_5.json" ] || bad "--release 뒤에 claim 파일이 남았다"
+  peers_teardown
+}
+
+case_claim_sessionid_not_string() { # claim 의 sessionId 가 문자열이 아니어도 Claude Code 경로는 전처럼 읽는다(판정 BUSY, --peers 의 claim)
+  peers_setup; live_pid
+  fake_session "$LIVE" peer-c sc "$TMP/elsewhere"
+  printf '{"pid":%s,"procStart":"-","name":"peer-c","sessionId":{"x":1}}\n' "$LIVE" > "$PCFG/agent-dispatch/claims/o_r_5.json"
+  run_flight_at "$PREPO" --repo o/r 5
+  expect_rc 0; expect_out_has '#5 BUSY'; expect_out_has 'claim: 세션 peer-c 이 맡았다'
+  run_peers
+  expect_out "peer-c"$'\t'"claim #5"
+  peers_teardown
+}
+
+# 읽지 못함: DB 없음, 쓰는 열 없음, python3 없음 -> --agent 는 UNKNOWN 과 이유, 판정과 --peers 는 exit 2(거짓 FREE 대신 판정 거부)
+oc_unreadable_check() { # <이유 일부>
+  run_oc_agent ses_sub
+  expect_rc 0; [ "$(first_line)" = 'UNKNOWN ses_sub - -' ] || bad "첫 줄이 'UNKNOWN ses_sub - -' 가 아니다: '$OUT'"
+  expect_out_has "    OpenCode 기록을 읽지 못했다($1"
+  run_oc_at "$PREPO" --repo o/r 5
+  expect_rc 2; expect_out_empty
+  case $ERR in *"OpenCode 기록을 읽지 못했다($1"*) ;; *) bad "판정의 stderr 에 이유가 없다: '$ERR'" ;; esac
+  run_oc_at "$PREPO" --peers --repo o/r
+  expect_rc 2; expect_out_empty
+}
+case_oc_schema_column() { # 쓰는 열 하나(session_v2.time_idle)가 없으면 이유에 그 열과 migration
+  oc_setup || return 0
+  oc_session ses_sub ses_a "$PWT"; oc_user ses_sub "$OC_NOW" go; printf 'drop\tsession_v2\ttime_idle\n' >> "$OCX/spec"; oc_build
+  oc_unreadable_check '쓰는 열이 없다: session_v2.time_idle (migration 20261201000000_fixture)'
+}
+case_oc_no_db() { # DB 가 없으면 이유에 그 경로
+  oc_setup || return 0
+  oc_unreadable_check "DB 가 없다: $OC_DB"
+}
+case_oc_no_python() { # python3 가 PATH 에 없으면 이유 python3 가 없다
+  oc_setup || return 0
+  oc_session ses_sub ses_a "$PWT"; oc_user ses_sub "$OC_NOW" go; oc_build
+  local d n f; mkdir -p "$OCX/nopy"
+  for d in ${PATH//:/ }; do for f in "$d"/*; do n=${f##*/}
+    case $n in python*) continue ;; esac
+    [ -e "$OCX/nopy/$n" ] || ln -s "$f" "$OCX/nopy/$n" 2>/dev/null
+  done; done
+  local keep=$PATH; PATH=$OCX/nopy
+  oc_unreadable_check 'python3 가 없다'
+  PATH=$keep
+}
+
+# --where: 스킬 루트의 agent-dispatch symlink 대상이 설치본이다(Claude Code 의 installed_plugins.json 은 보지 않는다). PATH 에는 dirname, cmp 만
+run_oc_where() { # <스크립트 디렉터리>
+  local d=$WH/ocmin; rm -rf "$d"; mkdir "$d"; ln -s "$(command -v dirname)" "$d/dirname"; ln -s "$(command -v cmp)" "$d/cmp"
+  RC=0
+  OUT=$(cd "$TMP/nogit" && PATH=$d HOME=$WH/home XDG_CONFIG_HOME=$WH/home/.config IN_FLIGHT_HARNESS=opencode CLAUDE_CONFIG_DIR=$WH/cfg "$BASH" "$1/in-flight.sh" --where 2>"$TMP/se") || RC=$?
+  ERR=$(cat "$TMP/se")
+}
+oc_where_link() { mkdir -p "$WH/home/$1"; ln -s "$2" "$WH/home/$1/agent-dispatch"; }   # <홈 아래 스킬 루트> <대상>
+case_oc_where_plugin() { # ~/.agents/skills 의 symlink 가 이 스킬 디렉터리면 PLUGIN
+  where_setup; oc_where_link .agents/skills "$WH/copy/skills/agent-dispatch"
+  run_oc_where "$(WCOPY)"
+  expect_rc 0; expect_err_empty
+  expect_out "WHERE plugin $WH/copy/skills/agent-dispatch"$'\n'"INSTALLED opencode:$WH/home/.agents/skills - $WH/copy/skills/agent-dispatch"$'\n'"VERDICT PLUGIN"
+}
+case_oc_where_same() { # ~/.config/opencode/skills 의 symlink 대상이 내용이 같은 다른 디렉터리면 SAME
+  where_setup; where_same_skill_md; oc_where_link .config/opencode/skills "$WINST/skills/agent-dispatch"
+  run_oc_where "$(WCOPY)"
+  expect_rc 0
+  expect_out "WHERE copy $WH/copy/skills/agent-dispatch"$'\n'"INSTALLED opencode:$WH/home/.config/opencode/skills - $WINST/skills/agent-dispatch"$'\n'"VERDICT SAME"
+}
+case_oc_where_stale() { # ~/.claude/skills 의 symlink 대상과 내용이 다르면 STALE
+  where_setup; oc_where_link .claude/skills "$WINST/skills/agent-dispatch"
+  run_oc_where "$(WCOPY)"
+  expect_rc 0
+  expect_out "WHERE copy $WH/copy/skills/agent-dispatch"$'\n'"INSTALLED opencode:$WH/home/.claude/skills - $WINST/skills/agent-dispatch"$'\n'"VERDICT STALE"
+}
+case_oc_where_none() { # 스킬 루트에 symlink 가 없으면 NONE(Claude Code 의 플러그인 설치 기록이 있어도)
+  where_setup; mkdir -p "$WH/home/.agents/skills/agent-dispatch"
+  run_oc_where "$(WCOPY)"
+  expect_rc 0; expect_out "WHERE copy $WH/copy/skills/agent-dispatch"$'\n'"VERDICT NONE"
+}
+
 case_where_skill_static() { # SKILL.md: CLAUDE_PLUGIN_ROOT 0건, 호출은 CLAUDE_SKILL_DIR, 0단계에 --where 와 쓰기 금지
   local sk=$SCRIPTS/../SKILL.md bad_calls n_calls step0
   [ -f "$sk" ] || { bad "SKILL.md 가 없다: $sk"; return; }
@@ -2401,12 +2894,12 @@ case_mutate_meta_inherit() { # 하네스 자신의 안쪽 실행은 바깥 MUTAT
 }
 
 # ---- 실행 ----
-run_case() { # <표시 이름> <함수> [인자...]
-  local label=$1; shift
+run_case() { # <표시 이름> <함수> [인자...] -- 경우가 SKIP 을 올리면(그 줄은 경우가 낸다) PASS 로 세지 않는다
+  local label=$1 skipped=$SKIP; shift
   CASE=$label BAD=0
   rm -rf "$STUB_DATA"; mkdir -p "$STUB_DATA"   # 앞 경우의 fixture 가 남지 않게
   if declare -F "$1" >/dev/null; then "$@"; else bad "$1 함수가 없다"; fi
-  if [ $BAD = 0 ]; then PASS=$((PASS + 1)); printf 'PASS %s\n' "$label"; else FAIL=$((FAIL + 1)); fi
+  if [ $BAD != 0 ]; then FAIL=$((FAIL + 1)); elif [ "$SKIP" = "$skipped" ]; then PASS=$((PASS + 1)); printf 'PASS %s\n' "$label"; fi
 }
 
 # CASES 에 적힌 함수가 없으면(오타, 이름 바꾸기, 지운 함수) 그 경우를 FAIL 로 센다. 이 하네스의 복사본에 없는 함수를 끼워 돌려 본다.
@@ -2564,6 +3057,46 @@ CASES=(
   'in-flight --claim -> 0바이트 자기 세션 파일이면 실패하고 아무것도 남기지 않는다:case_flight_claim_empty_self'
   'in-flight --claim -> pid 없는 자기 세션 파일이면 실패하고 아무것도 남기지 않는다:case_flight_claim_nopid_self'
   'in-flight --claim -> 표시 자리가 디렉터리면 실패하고 아무것도 더하지 않는다:case_flight_claim_dir_slot'
+  'in-flight OpenCode 판별: 가장 가까운 조상이 opencode 면 OpenCode(먼 Claude Code 세션보다 앞선다):case_oc_detect_parent'
+  'in-flight OpenCode 판별: 세션 파일 조상이 더 가까우면 Claude Code:case_oc_detect_nearer_claude'
+  'in-flight OpenCode 판별: IN_FLIGHT_HARNESS=claude 면 opencode 조상이 있어도 Claude Code:case_oc_detect_env_claude'
+  'in-flight OpenCode 판별: 조상에 둘 다 없으면 Claude Code 경로:case_oc_detect_neither'
+  'in-flight OpenCode 판별: 모르는 IN_FLIGHT_HARNESS 는 exit 2:case_oc_detect_bad_env'
+  'in-flight OpenCode --agent -> 새 메시지면 WORKING, 기록 <db>#<id>:case_oc_agent_working'
+  'in-flight OpenCode --agent -> 마지막 메시지가 20분 전이면 STALLED:case_oc_agent_stalled'
+  'in-flight OpenCode --agent -> 세션이 없으면 UNKNOWN:case_oc_agent_unknown'
+  'in-flight OpenCode --agent -> background 셸이 metadata 에 적은 sh_ id 의 .out 이 흔적(남의 것, 포그라운드는 아니다):case_oc_agent_shell_out'
+  'in-flight OpenCode --agent -> 마지막 assistant 의 error 가 API 오류 근거 줄:case_oc_agent_api_error'
+  'in-flight OpenCode --agent -> 셸 출력에 나온 남의 sh_ id 는 흔적이 아니다:case_oc_agent_shell_listing'
+  'in-flight OpenCode --agent -> title, metadata 글에 든 남의 sh_ id 는 흔적이 아니다:case_oc_shell_id_title_text'
+  'in-flight OpenCode --agent -> metadata.output 목록의 남의 sh_ id 는 흔적이 아니다:case_oc_shell_id_metadata_listing'
+  'in-flight OpenCode --agent -> title 이 통째로 sh_ id 면 흔적:case_oc_shell_id_title'
+  'in-flight OpenCode --agent -> metadata 안쪽 값이 통째로 sh_ id 면 흔적:case_oc_shell_id_metadata_nested'
+  'in-flight OpenCode content 가 목록이 아니면 셸 도구 없음(--agent, --peers 가 멈추지 않는다):case_oc_content_not_list'
+  'in-flight OpenCode --agent --after -> 깨움 뒤 응답, 응답 없음, 판정 불가:case_oc_agent_wake_reply'
+  'in-flight OpenCode --peers -> 최상위 산 세션만, 자기 세션 빼고, Claude Code 세션도 함께:case_oc_peers'
+  'in-flight OpenCode 메시지 없는 세션은 건너뛰고 옆 세션은 판정, --agent 는 기록 없음:case_oc_empty_session'
+  'in-flight OpenCode 아는 type 이 없는 세션만 판정 불가(MAYBE, --peers 근거, --agent UNKNOWN):case_oc_unknown_types'
+  'in-flight OpenCode ps 로 opencode 프로세스를 못 읽으면 판정과 --peers 는 exit 2:case_oc_ps_unusable'
+  'in-flight OpenCode opencode 조상이 있는데 ps 에 opencode 가 없으면 exit 2:case_oc_ps_no_opencode'
+  'in-flight OpenCode 이상한 행(surrogate, 깊은 중첩)은 그 세션에서 끝나고 판정, --peers 는 exit 0:case_oc_odd_rows'
+  'in-flight OpenCode 5 -> 셸 workdir 이면 BUSY, 셸 command 면 MAYBE:case_oc_busy_maybe'
+  'in-flight OpenCode 7 -> 이 저장소 세션의 맨 #7 은 MAYBE:case_oc_ask_same_repo'
+  'in-flight OpenCode 7 -> 다른 저장소 세션의 맨 #7 은 짚지 않는다:case_oc_ask_other_repo_bare'
+  'in-flight OpenCode 7 -> 다른 저장소 세션의 o/r#7 은 MAYBE:case_oc_ask_other_repo_qualified'
+  'in-flight OpenCode --claim -> exit 0, Claude Code 경로는 BUSY, 같은 sessionId 는 자기 것:case_oc_claim'
+  'in-flight OpenCode --claim -> OPENCODE_SESSION_ID 가 없으면 sessionId -:case_oc_claim_no_session_id'
+  'in-flight OpenCode --claim -> 물려받은 OPENCODE_SESSION_ID 가 있어도 Claude Code 경로는 BUSY:case_oc_inherited_env_claude'
+  'in-flight OpenCode --peers -> claim 은 sessionId 로 그 세션에만:case_oc_peers_claim_by_session'
+  'in-flight AGENT_DISPATCH_STATE_DIR -> claim 자리를 옮겨도 --claim/--release/판정/--peers 가 같다:case_state_dir_env'
+  'in-flight 5 -> claim 의 sessionId 가 문자열이 아니어도 BUSY 와 --peers claim:case_claim_sessionid_not_string'
+  'in-flight OpenCode 쓰는 열이 없으면 --agent UNKNOWN 과 이유, 판정과 --peers 는 exit 2:case_oc_schema_column'
+  'in-flight OpenCode DB 가 없으면 --agent UNKNOWN 과 이유, 판정과 --peers 는 exit 2:case_oc_no_db'
+  'in-flight OpenCode python3 가 없으면 --agent UNKNOWN 과 이유, 판정과 --peers 는 exit 2:case_oc_no_python'
+  'in-flight OpenCode --where -> ~/.agents/skills symlink 가 이 디렉터리면 PLUGIN:case_oc_where_plugin'
+  'in-flight OpenCode --where -> 내용이 같은 symlink 대상이면 SAME:case_oc_where_same'
+  'in-flight OpenCode --where -> 내용이 다른 symlink 대상이면 STALE:case_oc_where_stale'
+  'in-flight OpenCode --where -> symlink 가 없으면 NONE:case_oc_where_none'
   '정적 검사: 빈 배열 펼침 없음:case_static_empty_array'
   '정적 검사: 검사기 자체:case_static_detects'
   '정적 검사: land.sh 의 BLOCKED 줄마다 착륙 결과 표 행:case_land_blocked_rows'

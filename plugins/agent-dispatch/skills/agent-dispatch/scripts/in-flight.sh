@@ -62,8 +62,27 @@
 # 근거: ~/.claude/sessions/<pid>.json(살아 있는 세션 -- pid 와 procStart 로 확인), 그 세션 기록
 # ~/.claude/projects/*/<sessionId>.jsonl 의 cwd, 사람 지시, git worktree, 브랜치, gh 의 열린 PR.
 # 세션 파일의 cwd 는 기동 디렉터리라 worktree 로 옮겨 간 세션을 가리지 못한다 -- 그래서 기록의 cwd 를 본다.
+# claim 은 ${AGENT_DISPATCH_STATE_DIR:-$CFG/agent-dispatch}/claims 에 둔다.
+#
+# 하네스 판별: $$ 에서 조상으로 올라가며 먼저 나오는 것 -- 세션 파일 $CFG/sessions/<pid>.json 이 있는 pid 면 Claude Code,
+# 실행 파일 이름(comm)이 opencode 인 pid 면 OpenCode 다. 둘 다 없으면 Claude Code 로 돈다(/proc 를 읽고, 없으면 ps).
+# IN_FLIGHT_HARNESS=claude|opencode 는 하네스를 고정한다(시험용. 조상은 그 하네스의 것만 찾는다).
+# Claude Code 로 판별되면 OpenCode 기록을 읽지 않는다. OpenCode 에서는 opencode-state.py 가
+# ${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db 를 읽기 전용으로 읽는다:
+#   판정, --peers 는 Claude Code 세션과 함께 살아 있는 최상위 OpenCode 세션(가장 오래된 opencode 프로세스가 뜬 뒤에
+#   갱신됐고 보관되지 않은 것, $OPENCODE_SESSION_ID 는 뺀다)을 본다. 이름은 세션 id 에 마지막 idle 을 붙인 것이다.
+#   --agent <ses_...> 의 기록은 그 세션이고(근거 줄 "기록 <db>#<id>", 흔적은 마지막 메시지 시각), task 출력은 그 기록의
+#   background 셸 도구의 state.metadata/title 값 가운데 통째로 sh_ id 인 것의 .../opencode/shell/<키>/<id>.out 이다
+#   (근거 줄 "출력 마지막 줄 <글>").
+#   DB, 쓰는 열, python3 가 없으면 --agent 는 "UNKNOWN <id> - -" 와 "OpenCode 기록을 읽지 못했다(<이유>)", 판정과 --peers 는 exit 2
+#   (ps 로 opencode 프로세스를 못 읽거나 ps 에 opencode 가 없어도 exit 2). 메시지 행이 없는 세션은 근거가 되지 않고(--agent 는 "기록 없음"), 아는 type 이
+#   없거나 메시지를 읽지 못한(깊은 중첩 JSON 등) 세션은 그 세션만 판정 불가다(판정 MAYBE, --peers "기록 판정 불가",
+#   --agent UNKNOWN).
+#   --claim 은 가장 가까운 opencode 조상의 pid, procStart 에 sessionId $OPENCODE_SESSION_ID(없으면 -), name - 를 적고,
+#   자기 claim 은 그 sessionId 로 가린다. --where 는 스킬 루트 ~/.claude/skills, ${XDG_CONFIG_HOME:-~/.config}/opencode/skills,
+#   ~/.agents/skills 의 agent-dispatch symlink 대상을 설치본으로 본다(INSTALLED opencode:<루트> - <대상>, python3 없이 돈다).
 # 헤더 규칙: 도움말(-h)은 2행부터 첫 비주석 줄 직전까지 낸다 -- 헤더 안에 빈 줄이나 비주석 줄을 두면 거기서 끊긴다.
-# 필요한 것: bash 4+, jq, git, gh(--agent 는 jq 만).
+# 필요한 것: bash 4+, jq, git, gh(--agent 는 jq 만). OpenCode 에서는 python3(sqlite3 모듈)도(--where 는 빼고).
 set -euo pipefail
 
 die() { echo "in-flight: $*" >&2; exit 2; }
@@ -72,8 +91,35 @@ usage() { awk 'NR >= 2 { if ($0 !~ /^#/) exit; print }' "$0" | sed 's/^# \{0,1\}
 CFG=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 SESS=$CFG/sessions
 PROJ=$CFG/projects
-CLAIMS=$CFG/agent-dispatch/claims
+CLAIMS=${AGENT_DISPATCH_STATE_DIR:-$CFG/agent-dispatch}/claims
 TAIL=${IN_FLIGHT_TAIL:-600}   # 세션 기록에서 "최근"으로 볼 줄 수
+OC_DATA=${XDG_DATA_HOME:-$HOME/.local/share}/opencode
+
+# proc_info <pid> -- 그 프로세스의 ppid, comm, start(/proc 의 starttime, /proc 가 없으면 -)를 채운다
+proc_info() {
+  local s f
+  if [ -r "/proc/$1/stat" ]; then
+    read -r s < "/proc/$1/stat" && read -r comm < "/proc/$1/comm" || return 1
+    read -r -a f <<<"${s##*') '}"
+    ppid=${f[1]} start=${f[19]}
+  else
+    read -r ppid comm < <(ps -o ppid=,comm= -p "$1" 2>/dev/null) || return 1
+    start=-
+  fi
+}
+# 하네스 판별(머리 주석). HARNESS 와 그 하네스의 조상 pid 를 채운다: self_pid(Claude Code 세션), oc_pid/oc_start(opencode)
+detect_harness() {
+  local want=${IN_FLIGHT_HARNESS:-} p=$$ ppid comm start
+  case $want in ''|claude|opencode) ;; *) die "IN_FLIGHT_HARNESS 는 claude 나 opencode 다: '$want'" ;; esac
+  HARNESS=${want:-claude} self_pid= oc_pid= oc_start=-
+  while [ -n "$p" ] && [ "$p" -gt 1 ]; do
+    if [ "$want" != opencode ] && [ -f "$SESS/$p.json" ]; then HARNESS=claude self_pid=$p; return 0; fi
+    proc_info "$p" || return 0
+    if [ "$want" != claude ] && [ "${comm##*/}" = opencode ]; then HARNESS=opencode oc_pid=$p oc_start=$start; return 0; fi
+    p=$ppid
+  done
+}
+oc_helper() { python3 -I "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/opencode-state.py" "$@"; }
 
 mode=check repo=
 has_agent=0 agent= paths=() idle_min=15 after=0 wait_mode=0 interval=60 interval_given=0 agent_only=
@@ -101,6 +147,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
+detect_harness
 
 # ---- --agent: 서브에이전트가 정체했는가. git, gh 없이 돈다 ----
 # 흔적 행은 "<mtime 초> <경로>" 다. GNU stat 은 -c, BSD(macOS) stat 은 -f 를 쓴다
@@ -176,18 +223,44 @@ reply_since() {
     | "\([$ts[] | numbers | select(. >= $since)] | last // "-") \([$ts[] | nulls] | length)"' "$1"
 }
 
-judge_agent() {
-  local log now out_rows rows row t latest base age verdict mins o p err n
-  local -a outs=() ev=()
-  log=$(find "$PROJ" -mindepth 4 -maxdepth 4 -path "*/subagents/agent-$agent.jsonl" -print -quit 2>/dev/null || true)
-  if [ -z "$log" ]; then
+# 기록에서 판정 재료를 모은다: rec(기록), rec_row(기록 자체의 흔적 행), outs(task 출력), err(API 오류),
+# reply(깨움 뒤 응답 "<epoch 초|-> <시각을 못 읽은 assistant 수>", 못 읽으면 빈 값). 기록이 없거나 못 읽으면 UNKNOWN 을 내고 exit 1
+claude_record() {
+  local o
+  rec=$(find "$PROJ" -mindepth 4 -maxdepth 4 -path "*/subagents/agent-$agent.jsonl" -print -quit 2>/dev/null || true)
+  if [ -z "$rec" ]; then
     printf 'UNKNOWN %s - -\n    기록이 없다: %s\n' "$agent" "$PROJ/*/*/subagents/agent-$agent.jsonl"
-    return
+    return 1
   fi
-  while IFS= read -r o; do outs+=("$o"); done < <(task_outputs "$log")
+  while IFS= read -r o; do outs+=("$o"); done < <(task_outputs "$rec")
+  rec_row=$(stat_rows "$rec") err=$(api_error "$rec")
+  [ "$after" = 0 ] || reply=$(reply_since "$rec" "$after") || reply=
+}
+opencode_record() {
+  local res rc=0 k v
+  rec=$OC_DATA/opencode.db#$agent
+  if command -v python3 >/dev/null 2>&1; then res=$(oc_helper agent "$OC_DATA" "$agent" "$after") || rc=$?
+  else res='python3 가 없다' rc=3; fi
+  case $rc in
+    0) ;;
+    4) printf 'UNKNOWN %s - -\n    기록이 없다: %s\n' "$agent" "$rec"; return 1 ;;
+    *) printf 'UNKNOWN %s - -\n    OpenCode 기록을 읽지 못했다(%s)\n' "$agent" "${res:-opencode-state.py 가 exit $rc}"; return 1 ;;
+  esac
+  while IFS=$'\t' read -r k v; do
+    case $k in
+      empty) rec_note="기록 없음: $rec 에 메시지 행이 없다" ;; last) rec_row="$v $rec" ;; out) outs+=("$v") ;;
+      error) err=$v ;; reply) reply=$v ;;
+    esac
+  done <<<"$res"
+}
+
+judge_agent() {
+  local rec rec_row= rec_note= err= reply= now out_rows rows row t latest base age verdict mins o p n
+  local -a outs=() ev=()
   now=$(date +%s)
+  if [ "$HARNESS" = opencode ]; then opencode_record || return 0; else claude_record || return 0; fi
   out_rows=$(stat_rows ${outs[@]+"${outs[@]}"} | clamp_rows "$now")
-  rows=$({ stat_rows "$log"; path_rows; } | clamp_rows "$now"; printf '%s\n' "$out_rows")
+  rows=$({ printf '%s\n' "$rec_row"; path_rows; } | clamp_rows "$now"; printf '%s\n' "$out_rows")
   row=$(printf '%s\n' "$rows" | usable_rows | latest_row)
   if [ -z "$row" ]; then
     verdict=UNKNOWN mins=- latest=-
@@ -201,20 +274,23 @@ judge_agent() {
     ev+=("가장 늦은 흔적 $(fmt_time "$t") $latest")
     [ "$base" = "$t" ] || ev+=("기준 시각 $(fmt_time "$base") (--after)")
   fi
-  ev+=("기록 $log")
+  ev+=("기록 $rec")
+  [ -z "$rec_note" ] || ev+=("$rec_note")
   if [ ${#outs[@]} = 0 ]; then ev+=("출력 파일을 찾지 못했다")
   else
     row=$(printf '%s\n' "$out_rows" | usable_rows | latest_row)
     if [ -z "$row" ]; then ev+=("출력 파일 ${#outs[@]}개")
-    else read -r t o <<<"$row"; ev+=("출력 파일 ${#outs[@]}개, 가장 늦은 것 $(fmt_time "$t") $o"); fi
+    else
+      read -r t o <<<"$row"; ev+=("출력 파일 ${#outs[@]}개, 가장 늦은 것 $(fmt_time "$t") $o")
+      [ "$HARNESS" != opencode ] || ev+=("출력 마지막 줄 $(tail -n 1 -- "$o" 2>/dev/null)")
+    fi
   fi
   while read -r _ t o; do ev+=("미래 시각 흔적 $(fmt_time "$t") $o"); done < <(printf '%s\n' "$rows" | awk '$1 == "F"')
   for p in ${paths[@]+"${paths[@]}"}; do [ -e "$p" ] || ev+=("경로가 없다: $p"); done
   while IFS= read -r p; do ev+=("$p"); done < <(procs_on_paths)
-  err=$(api_error "$log"); [ -z "$err" ] || ev+=("API 오류 $err")
+  [ -z "$err" ] || ev+=("API 오류 $err")
   if [ "$after" != 0 ]; then
-    o=$(reply_since "$log" "$after") || o=
-    read -r t n <<<"$o"
+    read -r t n <<<"$reply"
     if [ -z "$t" ]; then ev+=("깨움 뒤 응답 판정 불가(기록을 읽지 못했다)")
     elif [ "$t" != - ]; then ev+=("깨움 뒤 응답 $(fmt_time "$t")")
     elif [ "$n" != 0 ]; then ev+=("깨움 뒤 응답 판정 불가(timestamp 를 읽지 못한 assistant 기록 ${n}개)")
@@ -266,6 +342,21 @@ if [ "$mode" = where ]; then
     [ "$list" = "$(tree_files "$2")" ] || return 1
     while read -r kind f; do [ "$kind" != file ] || cmp -s "$1/$f" "$2/$f" || return 1; done <<<"$list"
   }
+  if [ "$HARNESS" = opencode ]; then
+    where=copy verdict=NONE installed=()
+    for r in "$HOME/.claude/skills" "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills" "$HOME/.agents/skills"; do
+      [ -L "$r/agent-dispatch" ] || continue
+      P=$(CDPATH= cd -- "$r/agent-dispatch" 2>/dev/null && pwd -P) || continue
+      installed+=("INSTALLED opencode:$r - $P")
+      if [ "$P" = "$D" ]; then where=plugin verdict=PLUGIN
+      else case $verdict in PLUGIN|SAME) ;; *) if same_tree "$D" "$P"; then verdict=SAME; else verdict=STALE; fi ;; esac
+      fi
+    done
+    echo "WHERE $where $D"
+    [ ${#installed[@]} = 0 ] || printf '%s\n' ${installed[@]+"${installed[@]}"}
+    echo "VERDICT $verdict"
+    exit 0
+  fi
   entries= verdict=
   if [ ! -f "$CFG/plugins/installed_plugins.json" ]; then verdict=NONE
   elif ! command -v jq >/dev/null 2>&1; then verdict=UNKNOWN
@@ -306,16 +397,13 @@ alive() {
   [ "$(sed 's/.*) //' "/proc/$1/stat" | awk '{print $20}')" = "$2" ]
 }
 
-# 이 세션: 조상 프로세스 가운데 세션 파일이 있는 첫 것
-self_pid=
-p=$$
-while [ -n "$p" ] && [ "$p" -gt 1 ]; do
-  [ -f "$SESS/$p.json" ] && { self_pid=$p; break; }
-  p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ') || break
-done
+# 이 세션(detect_harness 가 찾은 조상): Claude Code 는 self_pid, OpenCode 는 자기 세션 id(claim 의 sessionId)로 가린다
+self_sid=
+[ "$HARNESS" != opencode ] || self_sid=${OPENCODE_SESSION_ID:-}
 
 if [ "$mode" = claim ] || [ "$mode" = release ]; then
-  [ -n "$self_pid" ] || die "이 프로세스의 Claude Code 세션을 찾지 못했다"
+  if [ "$HARNESS" = opencode ]; then [ -n "$oc_pid" ] || die "이 프로세스의 opencode 조상을 찾지 못했다"
+  else [ -n "$self_pid" ] || die "이 프로세스의 Claude Code 세션을 찾지 못했다"; fi
   mkdir -p "$CLAIMS"
   for n; do
     f="$CLAIMS/${key}_$n.json"
@@ -324,8 +412,13 @@ if [ "$mode" = claim ] || [ "$mode" = release ]; then
       # 점으로 시작해 --peers 의 "${key}_*.json" 과 판정의 "${key}_$n.json" 어느 쪽에도 걸리지 않는다.
       [ ! -d "$f" ] || die "표시 자리가 디렉터리다: $f"
       t=$(mktemp "$CLAIMS/.${key}_$n.XXXXXX")
-      # .pid 가 없는 세션 파일(0바이트, {})은 jq 가 exit 0 으로 빈 claim 이나 pid null 을 낸다 -- -e 와 select 로 막는다
-      jq -e 'select(.pid != null) | {pid, procStart: (.procStart // "-"), name, sessionId}' "$SESS/$self_pid.json" > "$t" || { rm -f "$t"; die "세션 파일을 읽지 못해 #$n 을 표시하지 못했다: $SESS/$self_pid.json"; }
+      if [ "$HARNESS" = opencode ]; then
+        jq -n --argjson pid "$oc_pid" --arg ps "$oc_start" --arg sid "${OPENCODE_SESSION_ID:--}" \
+          '{pid: $pid, procStart: $ps, name: "-", sessionId: $sid}' > "$t"
+      else
+        # .pid 가 없는 세션 파일(0바이트, {})은 jq 가 exit 0 으로 빈 claim 이나 pid null 을 낸다 -- -e 와 select 로 막는다
+        jq -e 'select(.pid != null) | {pid, procStart: (.procStart // "-"), name, sessionId}' "$SESS/$self_pid.json" > "$t" || { rm -f "$t"; die "세션 파일을 읽지 못해 #$n 을 표시하지 못했다: $SESS/$self_pid.json"; }
+      fi
       mv -f "$t" "$f"
       echo "claimed #$n"
     else
@@ -341,13 +434,14 @@ command -v git >/dev/null || die "git 이 필요하다"
 # 살아 있는 다른 세션: 이름, pid, 최근 cwd 목록(세션 파일 .scwd, 기록 .tcwd, 둘을 합친 .cwd), 최근 기록 원문, 사람 지시
 # -- 임시 파일에 한 번만 뽑아 둔다
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-names=() pids=()
+names=() pids=() sids=()   # sids: OpenCode 세션의 id(claim 의 sessionId 로 견준다). Claude Code 세션은 빈 값이고 pid 로 견준다
+unk=()                     # unk[i]: 기록을 판정하지 못한 OpenCode 세션의 이유(아는 type 이 없다)
 for f in "$SESS"/*.json; do
   [ -e "$f" ] || continue
   IFS=$'\t' read -r pid pstart name sid < <(jq -r '[.pid, .procStart, .name, .sessionId] | map(if . == null or . == "" then "-" else . end) | @tsv' "$f") || continue
   [ "$pid" = "$self_pid" ] && continue
   alive "$pid" "$pstart" || continue
-  i=${#names[@]}; names+=("$name"); pids+=("$pid")
+  i=${#names[@]}; names+=("$name"); pids+=("$pid"); sids+=("")
   jq -r '.cwd // empty' "$f" > "$tmp/$i.scwd"
   : > "$tmp/$i.tcwd"
   t=$(find "$PROJ" -maxdepth 2 -name "$sid.jsonl" -print -quit 2>/dev/null)
@@ -368,6 +462,27 @@ for f in "$SESS"/*.json; do
   fi
   sort -u "$tmp/$i.scwd" "$tmp/$i.tcwd" > "$tmp/$i.cwd"
 done
+# 살아 있는 opencode 프로세스 가운데 가장 오래된 것이 뜬 시각(epoch 초, etime 의 초 단위를 넉넉히 1초 앞으로). 없으면 빈 값
+opencode_since() {
+  ps -A -o etime=,comm= 2>/dev/null | awk -v now="$(date +%s)" '{ n = split($2, c, "/") } c[n] == "opencode" {
+      e = $1; d = 0; if (index(e, "-")) { split(e, x, "-"); d = x[1]; e = x[2] }
+      m = split(e, t, ":"); s = t[m] + 60 * t[m - 1] + (m == 3 ? 3600 * t[1] : 0) + 86400 * d
+      if (s > max) max = s; found = 1 }
+    END { if (found) print now - max - 1 }'
+}
+# OpenCode 에서는 살아 있는 최상위 OpenCode 세션도 같은 중간 파일로 더한다(판정 로직은 위와 같다)
+if [ "$HARNESS" = opencode ]; then
+  command -v python3 >/dev/null 2>&1 || die "OpenCode 기록을 읽지 못했다(python3 가 없다)"
+  since=$(opencode_since) || die "살아 있는 opencode 프로세스를 읽지 못했다(ps -A -o etime=,comm= 가 실패했다)"
+  [ -n "$since" ] || die "살아 있는 opencode 프로세스를 읽지 못했다(ps -A -o etime=,comm= 에 opencode 가 없다)"
+  oc=$(oc_helper sessions "$OC_DATA" "$tmp" "${#names[@]}" "${since:--}" "$TAIL" "${self_sid:--}") \
+    || die "OpenCode 기록을 읽지 못했다(${oc:-opencode-state.py 가 실패했다})"
+  while IFS=$'\t' read -r name sid why; do
+    [ -n "$sid" ] || continue
+    i=${#names[@]}; names+=("$name"); pids+=(-); sids+=("$sid"); unk[i]=$why
+    sort -u "$tmp/$i.scwd" "$tmp/$i.tcwd" > "$tmp/$i.cwd"
+  done <<<"$oc"
+fi
 
 # $1 파일에 경로 $2 와 같거나 그 아래인 줄이 있나(1193-deps 와 1193-deps-main 을 가른다)
 has_path() { awk -v p="$2" '$0 == p || index($0, p "/") == 1 { f = 1 } END { exit !f }' "$1"; }
@@ -413,7 +528,7 @@ if [ "$mode" = peers ]; then
     [ -e "$cf" ] || continue
     cn=${cf##*/}; cn=${cn#"${key}"_}; cn=${cn%.json}
     [[ $cn =~ ^[0-9]+$ ]] || continue
-    jq -r --arg n "$cn" '[.pid, .procStart, $n] | map(if . == null or . == "" then "-" else . end) | @tsv' "$cf" >> "$tmp/claims" || true
+    jq -r --arg n "$cn" '[.pid, .procStart, $n, (.sessionId | strings // null)] | map(if . == null or . == "" then "-" else . end) | @tsv' "$cf" >> "$tmp/claims" || true
   done
   sort -t $'\t' -k3,3n -o "$tmp/claims" "$tmp/claims"
   found=0
@@ -421,9 +536,11 @@ if [ "$mode" = peers ]; then
     ev=()
     if c=$(last_in_repo "$tmp/$i.scwd"); then ev+=("세션 파일 cwd $c"); fi
     if c=$(last_in_repo "$tmp/$i.tcwd"); then ev+=("기록 cwd $c"); fi
-    while IFS=$'\t' read -r cpid cstart cn; do
-      [ "$cpid" = "${pids[$i]}" ] && alive "$cpid" "$cstart" && ev+=("claim #$cn")
+    while IFS=$'\t' read -r cpid cstart cn csid; do
+      if [ -n "${sids[$i]}" ]; then [ "$csid" = "${sids[$i]}" ]; else [ "$cpid" = "${pids[$i]}" ]; fi \
+        && alive "$cpid" "$cstart" && ev+=("claim #$cn")
     done < "$tmp/claims"
+    [ -z "${unk[i]-}" ] || ev+=("기록 판정 불가(${unk[i]})")
     [ ${#ev[@]} -gt 0 ] || continue
     found=1 line=
     for e in ${ev[@]+"${ev[@]}"}; do line+=${line:+; }$e; done
@@ -446,9 +563,9 @@ for n in "$@"; do
   cf="$CLAIMS/${key}_$n.json"
   if [ -f "$cf" ]; then
     # 0바이트나 깨진 JSON 이면 읽을 줄이 없다 -- 표시를 읽을 수 없다고 적고 판정은 올리지 않는다(파일은 쓰는 중일 수 있어 지우지 않는다)
-    if ! IFS=$'\t' read -r cpid cstart cname < <(jq -r '[.pid, .procStart, .name] | map(if . == null or . == "" then "-" else . end) | @tsv' "$cf" 2>/dev/null); then
+    if ! IFS=$'\t' read -r cpid cstart cname csid < <(jq -r '[.pid, .procStart, .name, (.sessionId | strings // null)] | map(if . == null or . == "" then "-" else . end) | @tsv' "$cf" 2>/dev/null); then
       ev+=("claim: 읽을 수 없는 표시 $cf")
-    elif [ "$cpid" = "$self_pid" ]; then ev+=("claim: 이 세션");
+    elif [ "$cpid" = "$self_pid" ] || { [ -n "$self_sid" ] && [ "$csid" = "$self_sid" ]; }; then ev+=("claim: 이 세션");
     elif alive "$cpid" "$cstart"; then up BUSY; ev+=("claim: 세션 $cname 이 맡았다")
     else rm -f "$cf"; ev+=("claim: 죽은 세션 $cname 의 표시를 지웠다"); fi
   fi
@@ -509,6 +626,11 @@ for n in "$@"; do
          || has_ref "$tmp/$i.ask" "github.com/$repo/pull/$n"; then
       up MAYBE; ev+=("세션 ${names[$i]} 의 사람 지시에 $repo#$n 참조가 나온다(다른 저장소의 세션) -- 그 세션에 물어 확인")
     fi
+  done
+
+  # 기록을 판정하지 못한 OpenCode 세션은 이 이슈를 하는지 모른다
+  for i in "${!names[@]}"; do
+    [ -z "${unk[i]-}" ] || { up MAYBE; ev+=("세션 ${names[$i]} 의 OpenCode 기록을 판정하지 못했다(${unk[i]}) -- 그 세션에 물어 확인"); }
   done
 
   printf '#%s %s\n' "$n" "$verdict"
