@@ -75,7 +75,7 @@
 #   background 셸 도구의 state.metadata/title 값 가운데 통째로 sh_ id 인 것의 .../opencode/shell/<키>/<id>.out 이다
 #   (근거 줄 "출력 마지막 줄 <글>").
 #   DB, 쓰는 열, python3 가 없으면 --agent 는 "UNKNOWN <id> - -" 와 "OpenCode 기록을 읽지 못했다(<이유>)", 판정과 --peers 는 exit 2
-#   (ps 로 opencode 프로세스를 못 읽어도 exit 2). 메시지 행이 없는 세션은 근거가 되지 않고(--agent 는 "기록 없음"), 아는 type 이
+#   (ps 로 opencode 프로세스를 못 읽거나 ps 에 opencode 가 없어도 exit 2). 메시지 행이 없는 세션은 근거가 되지 않고(--agent 는 "기록 없음"), 아는 type 이
 #   없거나 메시지를 읽지 못한(깊은 중첩 JSON 등) 세션은 그 세션만 판정 불가다(판정 MAYBE, --peers "기록 판정 불가",
 #   --agent UNKNOWN).
 #   --claim 은 가장 가까운 opencode 조상의 pid, procStart 에 sessionId $OPENCODE_SESSION_ID(없으면 -), name - 를 적고,
@@ -474,6 +474,7 @@ opencode_since() {
 if [ "$HARNESS" = opencode ]; then
   command -v python3 >/dev/null 2>&1 || die "OpenCode 기록을 읽지 못했다(python3 가 없다)"
   since=$(opencode_since) || die "살아 있는 opencode 프로세스를 읽지 못했다(ps -A -o etime=,comm= 가 실패했다)"
+  [ -n "$since" ] || die "살아 있는 opencode 프로세스를 읽지 못했다(ps -A -o etime=,comm= 에 opencode 가 없다)"
   oc=$(oc_helper sessions "$OC_DATA" "$tmp" "${#names[@]}" "${since:--}" "$TAIL" "${self_sid:--}") \
     || die "OpenCode 기록을 읽지 못했다(${oc:-opencode-state.py 가 실패했다})"
   while IFS=$'\t' read -r name sid why; do
