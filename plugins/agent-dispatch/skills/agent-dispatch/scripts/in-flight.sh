@@ -73,7 +73,8 @@
 #   갱신됐고 보관되지 않은 것, $OPENCODE_SESSION_ID 는 뺀다)을 본다. 이름은 세션 id 에 마지막 idle 을 붙인 것이다.
 #   --agent <ses_...> 의 기록은 그 세션이고(근거 줄 "기록 <db>#<id>", 흔적은 마지막 메시지 시각), task 출력은 그 기록의
 #   셸 도구 흔적에 나온 sh_ id 의 .../opencode/shell/<키>/<id>.out 이다(근거 줄 "출력 마지막 줄 <글>").
-#   DB, 쓰는 열, python3 가 없으면 --agent 는 "UNKNOWN <id> - -" 와 "OpenCode 기록을 읽지 못했다(<이유>)", 판정과 --peers 는 exit 2.
+#   DB, 쓰는 열, python3 가 없으면 --agent 는 "UNKNOWN <id> - -" 와 "OpenCode 기록을 읽지 못했다(<이유>)", 판정과 --peers 는 exit 2
+#   (ps 로 opencode 프로세스를 못 읽어도 exit 2).
 #   --claim 은 가장 가까운 opencode 조상의 pid, procStart 에 sessionId $OPENCODE_SESSION_ID(없으면 -), name - 를 적고,
 #   자기 claim 은 그 sessionId 로 가린다. --where 는 스킬 루트 ~/.claude/skills, ${XDG_CONFIG_HOME:-~/.config}/opencode/skills,
 #   ~/.agents/skills 의 agent-dispatch symlink 대상을 설치본으로 본다(INSTALLED opencode:<루트> - <대상>, python3 없이 돈다).
@@ -464,7 +465,7 @@ opencode_since() {
 # OpenCode 에서는 살아 있는 최상위 OpenCode 세션도 같은 중간 파일로 더한다(판정 로직은 위와 같다)
 if [ "$HARNESS" = opencode ]; then
   command -v python3 >/dev/null 2>&1 || die "OpenCode 기록을 읽지 못했다(python3 가 없다)"
-  since=$(opencode_since)
+  since=$(opencode_since) || die "살아 있는 opencode 프로세스를 읽지 못했다(ps -A -o etime=,comm= 가 실패했다)"
   oc=$(oc_helper sessions "$OC_DATA" "$tmp" "${#names[@]}" "${since:--}" "$TAIL" "${self_sid:--}") \
     || die "OpenCode 기록을 읽지 못했다(${oc:-opencode-state.py 가 실패했다})"
   while IFS=$'\t' read -r name sid; do
