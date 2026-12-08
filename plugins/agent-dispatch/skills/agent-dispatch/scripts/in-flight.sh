@@ -72,7 +72,8 @@
 #   판정, --peers 는 Claude Code 세션과 함께 살아 있는 최상위 OpenCode 세션(가장 오래된 opencode 프로세스가 뜬 뒤에
 #   갱신됐고 보관되지 않은 것, $OPENCODE_SESSION_ID 는 뺀다)을 본다. 이름은 세션 id 에 마지막 idle 을 붙인 것이다.
 #   --agent <ses_...> 의 기록은 그 세션이고(근거 줄 "기록 <db>#<id>", 흔적은 마지막 메시지 시각), task 출력은 그 기록의
-#   background 셸 도구가 state.metadata/title 에 적은 sh_ id 의 .../opencode/shell/<키>/<id>.out 이다(근거 줄 "출력 마지막 줄 <글>").
+#   background 셸 도구의 state.metadata/title 값 가운데 통째로 sh_ id 인 것의 .../opencode/shell/<키>/<id>.out 이다
+#   (근거 줄 "출력 마지막 줄 <글>").
 #   DB, 쓰는 열, python3 가 없으면 --agent 는 "UNKNOWN <id> - -" 와 "OpenCode 기록을 읽지 못했다(<이유>)", 판정과 --peers 는 exit 2
 #   (ps 로 opencode 프로세스를 못 읽어도 exit 2). 메시지 행이 없는 세션은 근거가 되지 않고(--agent 는 "기록 없음"), 아는 type 이
 #   없는 세션은 그 세션만 판정 불가다(판정 MAYBE, --peers "기록 판정 불가", --agent UNKNOWN).

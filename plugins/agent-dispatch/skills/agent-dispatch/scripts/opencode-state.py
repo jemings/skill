@@ -11,8 +11,8 @@
 #     (time_idle, idle_outcome)을 붙인 것. tcwd, cmd 는 마지막 <tail> 메시지의 assistant content[] 안 셸 도구에서, ask 는 그 세션의
 #     모든 user 메시지에서 읽는다. 메시지 행이 없는 세션은 건너뛰고, 아는 type 이 없는 세션은 scwd 만 쓰고 이유를 단다.
 #   python3 -I opencode-state.py agent <data> <세션 id> <after|0>
-#     줄마다 "<키>\t<값>": empty -(메시지 행이 없다) / last <마지막 메시지의 epoch 초> / out <background 셸 도구가 state.metadata,
-#     state.title 에 적은 sh_ id 의 .out 경로>(있는 것만) / error <마지막 assistant 의 error> /
+#     줄마다 "<키>\t<값>": empty -(메시지 행이 없다) / last <마지막 메시지의 epoch 초> / out <background 셸 도구의 state.metadata(안쪽까지),
+#     state.title 값 가운데 통째로 sh_ id 인 것의 .out 경로>(있는 것만) / error <마지막 assistant 의 error> /
 #     reply <after 이후 마지막 assistant time.created 의 epoch 초|-> <time.created 를 못 읽은 assistant 수>(after 가 0 이 아닐 때만).
 #     그 세션이 없으면 exit 4, 아는 type 이 없으면 exit 3.
 #
@@ -31,7 +31,7 @@ COLUMNS = {
     "session_v2": ("id", "parent_id", "directory", "time_updated", "time_archived", "time_idle", "idle_outcome"),
     "session_message": ("id", "session_id", "type", "time_created", "data"),
 }
-SHELL_ID = re.compile(r"(?<![A-Za-z0-9_])sh_[A-Za-z0-9]+")
+SHELL_ID = re.compile(r"sh_[A-Za-z0-9_-]+")
 # 사내 v2.3.0 의 관측 type 과 v2.2.5 의 shell
 KNOWN_TYPES = {"user", "assistant", "idle", "synthetic", "system", "compaction", "shell"}
 
@@ -87,12 +87,21 @@ def shell_input(it, key):
 
 
 def own_shell_ids(it):
-    # 셸이 스스로 적는 자리만 본다: state.output 은 명령이 낸 글(남의 sh_ id 가 든 목록 등)이고, .out 은 background 셸만 남긴다
+    # 셸이 스스로 적는 자리의, 통째로 id 인 값만 본다. state.output 과 글 값(명령, 설명, 목록)에는 남의 sh_ id 가 섞인다.
+    # .out 은 background 셸만 남긴다
     st = it.get("state")
     inp = st.get("input") if isinstance(st, dict) else None
     if not isinstance(inp, dict) or inp.get("background") is not True:
         return []
-    return SHELL_ID.findall(json.dumps([st.get("metadata"), st.get("title")], ensure_ascii=False))
+    found, todo = [], [st.get("metadata"), st.get("title")]
+    for v in todo:
+        if isinstance(v, dict):
+            todo.extend(v.values())
+        elif isinstance(v, list):
+            todo.extend(v)
+        elif isinstance(v, str) and SHELL_ID.fullmatch(v):
+            found.append(v)
+    return found
 
 
 def messages(con, sid, limit=-1):
