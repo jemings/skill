@@ -961,6 +961,15 @@ t_tree_relocate_staged() { # 스테이징한 변경(새 파일, 이름 바꾸기
   [ "$(git -C "$p/wt-r1" diff --name-status)" = "$(git -C "$p/wt" diff --name-status)" ] || bad "미스테이징 변경이 다르다: $(git -C "$p/wt-r1" diff --name-status | tr '\n' '|')"
   [ -z "$(git -C "$p/wt-r1" ls-files --others --exclude-standard)" ] || bad "스테이징한 것이 untracked 로 왔다: $(git -C "$p/wt-r1" ls-files --others --exclude-standard | tr '\n' '|')"
 }
+t_tree_relocate_overlap() { # 스테이징 패치와 미스테이징 패치가 한 경로를 함께 건드려도(git add -N 한 파일, 디렉터리, ignore 되는 파일, 스테이징한 뒤 다시 고친 파일) git status, git diff, git diff --cached 가 옛 worktree 와 같다
+  setup_repo; local p g; p=$(cd "$T" && pwd -P); echo ign >> "$T/repo/.git/info/exclude"
+  ( cd "$T/wt" && echo n > nf && mkdir d && echo 1 > d/x && echo 2 > d/y && echo i > ign && git add -N nf d && git add -N -f ign
+    echo b2 > b && echo a2 > a && git add a b && echo a3 > a ) >/dev/null 2>&1
+  run temp-tree.sh relocate "$T/wt"; expect_rc 0
+  for g in 'status --porcelain' diff 'diff --cached'; do
+    [ "$(git -C "$p/wt-r1" $g)" = "$(git -C "$p/wt" $g)" ] || bad "git $g 이 다르다: $(git -C "$p/wt-r1" $g | tr '\n' '|')"
+  done
+}
 # ---- mutate.sh
 mut_setup() { T=$(mktemp -d "$ROOT/m.XXXX"); mkdir "$T/tmp"; printf 'limit=3\nother=1\n' > "$T/f"; printf '#!/bin/sh\ngrep -q "limit=3" %s\n' "$T/f" > "$T/t.sh"; }
 t_mut_killed() { mut_setup; TMPDIR=$T/tmp RUN_DIR=$T run mutate.sh --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/t.sh"
@@ -1515,7 +1524,7 @@ check_ci_red_ok check_ci_red_pass check_ci_red_unusable check_ci_red_ancestor ch
 check_revert_pair_ok check_revert_pair_differs check_revert_pair_unusable
 check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
-tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged
+tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_fail missing_case_fn'
