@@ -21,11 +21,12 @@
 # 사본을 지우고 exit 2 로 끝나므로 같은 명령을 다시 돌릴 수 있다. remove 는 --link 로 건 symlink 를 먼저 걷고
 # git worktree remove --force 로 지운다(주 체크아웃이나 git 이 모르는 경로면 exit 2). 주 체크아웃은
 # git worktree list 의 첫 줄이다.
-# relocate 는 옛 worktree 의 커밋 안 된 변경(git diff --binary HEAD 를 git apply 로 옮기므로 스테이징은 풀린다)과 untracked
+# relocate 는 옛 worktree 의 커밋 안 된 변경(git diff-index -p --binary HEAD 를 git apply 로 옮기므로 스테이징은 풀린다)과 untracked
 # 파일(.gitignore 가 거르는 것은 빼고)을 같은 브랜치의 새 worktree <옛 경로>-r<k>(k 는 그 경로가 없는 가장 작은 수)로 옮기고,
 # 옵션은 새 worktree 에 적용한다(옵션 설명의 사본). 옛 worktree 는 checkout --detach 한 버릴 사본이 되고(변경은 그대로 남고, 옛 agent 가
 # 깨어나 커밋해도 브랜치는 움직이지 않는다) 그 git 디렉터리의 temp-tree-relocated 에 새 경로가 적힌다. 옛 사본은 remove 로 치운다.
 # 마지막 줄은 "RELOCATED <새 경로> <브랜치> <sha>". 옛 경로가 git 이 모르는 경로, 주 체크아웃, detached worktree 면 exit 2.
+# 패치는 사용자의 diff, apply 설정(diff.noprefix, apply.whitespace 따위)을 타지 않고 바이트 그대로 옮긴다.
 # 서브모듈의 변경(가리키는 커밋, 서브모듈 안의 변경)은 옮기지 못하므로 그런 변경이 있으면 아무것도 만들지 않고 exit 2.
 # 새 worktree 를 만든 뒤의 실패는 그것을 지우고 옛 worktree 를 브랜치로 되돌린 뒤 exit 2 로 끝나므로 같은 명령을 다시 돌릴 수 있다.
 # 헤더 규칙: 도움말(-h)은 2행부터 첫 비주석 줄 직전까지 낸다.
@@ -133,7 +134,8 @@ else
   echo "$path" > "$(marker "$old")"
   git worktree add -q "$path" "$branch"
   p=$path
-  if ! git -C "$old" diff --quiet HEAD; then git -C "$old" diff --binary --no-color --no-ext-diff HEAD | git -C "$p" apply; fi
+  apply_in_new() { git -C "$p" apply --allow-empty --whitespace=nowarn "$@"; }
+  git -C "$old" diff-index -p --binary HEAD | apply_in_new
   while IFS= read -r -d '' f; do
     mkdir -p "$(dirname "$p/$f")"; cp -a "$old/$f" "$p/$f"
   done < <(git -C "$old" ls-files -z --others --exclude-standard)
