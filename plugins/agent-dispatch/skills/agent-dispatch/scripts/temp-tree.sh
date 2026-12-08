@@ -26,6 +26,7 @@
 # 옵션은 새 worktree 에 적용한다(옵션 설명의 사본). 옛 worktree 는 checkout --detach 한 버릴 사본이 되고(변경은 그대로 남고, 옛 agent 가
 # 깨어나 커밋해도 브랜치는 움직이지 않는다) 그 git 디렉터리의 temp-tree-relocated 에 새 경로가 적힌다. 옛 사본은 remove 로 치운다.
 # 마지막 줄은 "RELOCATED <새 경로> <브랜치> <sha>". 옛 경로가 git 이 모르는 경로, 주 체크아웃, detached worktree 면 exit 2.
+# 서브모듈의 변경(가리키는 커밋, 서브모듈 안의 변경)은 옮기지 못하므로 그런 변경이 있으면 아무것도 만들지 않고 exit 2.
 # 새 worktree 를 만든 뒤의 실패는 그것을 지우고 옛 worktree 를 브랜치로 되돌린 뒤 exit 2 로 끝나므로 같은 명령을 다시 돌릴 수 있다.
 # 헤더 규칙: 도움말(-h)은 2행부터 첫 비주석 줄 직전까지 낸다.
 # 필요한 것: bash, git(--venv 는 uv).
@@ -62,6 +63,11 @@ if [ "$cmd" = remove ]; then
   echo "removed $p"; exit 0
 fi
 
+# changed_paths <--ignore-submodules 값> -- 옛 worktree 에서 HEAD 와 다른 경로(스테이징한 것, 작업 트리의 것)
+changed_paths() {
+  git -C "$old" diff-index --cached --name-only --ignore-submodules="$1" HEAD
+  git -C "$old" diff-index --name-only --ignore-submodules="$1" HEAD
+}
 old='' branch=''
 if [ "$cmd" = add ]; then
   [ $# -ge 2 ] || die "add <경로> <커밋> [옵션...]"
@@ -71,6 +77,7 @@ else
   [ $# -ge 1 ] || die "relocate <옛 worktree> [옵션...]"
   old=$(linked_worktree "$1" 옮기지); shift
   branch=$(git -C "$old" symbolic-ref -q --short HEAD) || die "브랜치에 있지 않은 worktree 다(detached): $old"
+  [ "$(changed_paths none)" = "$(changed_paths all)" ] || die "서브모듈의 변경(가리키는 커밋, 서브모듈 안의 변경)은 옮기지 않는다: $old"
   k=1; while [ -e "$old-r$k" ]; do k=$((k + 1)); done
   path=$old-r$k
 fi
