@@ -21,7 +21,7 @@
 # 사본을 지우고 exit 2 로 끝나므로 같은 명령을 다시 돌릴 수 있다. remove 는 --link 로 건 symlink 를 먼저 걷고
 # git worktree remove --force 로 지운다(주 체크아웃이나 git 이 모르는 경로면 exit 2). 주 체크아웃은
 # git worktree list 의 첫 줄이다.
-# relocate 는 옛 worktree 의 커밋 안 된 변경(git diff-index -p --binary HEAD 를 git apply 로 옮기므로 스테이징은 풀린다)과 untracked
+# relocate 는 옛 worktree 의 커밋 안 된 변경(스테이징한 것은 스테이징된 채로, 미스테이징 변경은 작업 트리로)과 untracked
 # 파일(.gitignore 가 거르는 것은 빼고)을 같은 브랜치의 새 worktree <옛 경로>-r<k>(k 는 그 경로가 없는 가장 작은 수)로 옮기고,
 # 옵션은 새 worktree 에 적용한다(옵션 설명의 사본). 옛 worktree 는 checkout --detach 한 버릴 사본이 되고(변경은 그대로 남고, 옛 agent 가
 # 깨어나 커밋해도 브랜치는 움직이지 않는다) 그 git 디렉터리의 temp-tree-relocated 에 새 경로가 적힌다. 옛 사본은 remove 로 치운다.
@@ -135,7 +135,8 @@ else
   git worktree add -q "$path" "$branch"
   p=$path
   apply_in_new() { git -C "$p" apply --allow-empty --whitespace=nowarn "$@"; }
-  git -C "$old" diff-index -p --binary HEAD | apply_in_new
+  git -C "$old" diff-index --cached -p --binary HEAD | apply_in_new --index
+  git -C "$old" diff-files -p --binary | apply_in_new
   while IFS= read -r -d '' f; do
     mkdir -p "$(dirname "$p/$f")"; cp -a "$old/$f" "$p/$f"
   done < <(git -C "$old" ls-files -z --others --exclude-standard)
