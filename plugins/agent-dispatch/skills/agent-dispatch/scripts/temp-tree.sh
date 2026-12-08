@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # temp-tree.sh -- 커밋 하나를 던져 둘 사본(detached worktree)으로 꺼내고, 끝나면 지운다(agent-dispatch 7단계, 리뷰어, 구현자).
 # 검수, 변이, 수정 전 커밋의 빨강 확인처럼 남의 worktree 를 건드리지 않고 다른 커밋을 돌려야 할 때 쓴다. 저장소 안에서 돌린다.
+# relocate 는 정체한 agent 의 worktree 를 새 worktree 로 옮겨, 새 agent 가 옛 agent 와 worktree 를 나누지 않게 한다.
 #
 #   temp-tree.sh add <경로> <커밋> [--link REL]... [--copy SRC:REL]... [--file REL=TEXT]... [--venv DIR]...
 #   temp-tree.sh remove <경로>
+#   temp-tree.sh relocate <옛 worktree> [--link REL]... [--copy SRC:REL]... [--file REL=TEXT]... [--venv DIR]...
 #
 #   --link REL       주 체크아웃의 REL(설치된 의존성: node_modules 따위)을 사본의 같은 자리에 symlink 로 건다.
 #                    사본에서 시험 실행기가 의존성 없이 소리 없이 죽는 것을 막는다. Python venv 중 uv venv 와 editable
@@ -19,6 +21,12 @@
 # 사본을 지우고 exit 2 로 끝나므로 같은 명령을 다시 돌릴 수 있다. remove 는 --link 로 건 symlink 를 먼저 걷고
 # git worktree remove --force 로 지운다(주 체크아웃이나 git 이 모르는 경로면 exit 2). 주 체크아웃은
 # git worktree list 의 첫 줄이다.
+# relocate 는 옛 worktree 의 커밋 안 된 변경(git diff --binary HEAD 를 git apply 로 옮기므로 스테이징은 풀린다)과 untracked
+# 파일(.gitignore 가 거르는 것은 빼고)을 같은 브랜치의 새 worktree <옛 경로>-r<k>(k 는 그 경로가 없는 가장 작은 수)로 옮기고,
+# 옵션은 새 worktree 에 적용한다(옵션 설명의 사본). 옛 worktree 는 checkout --detach 한 버릴 사본이 되고(변경은 그대로 남고, 옛 agent 가
+# 깨어나 커밋해도 브랜치는 움직이지 않는다) 그 git 디렉터리의 temp-tree-relocated 에 새 경로가 적힌다. 옛 사본은 remove 로 치운다.
+# 마지막 줄은 "RELOCATED <새 경로> <브랜치> <sha>". 옛 경로가 git 이 모르는 경로, 주 체크아웃, detached worktree 면 exit 2.
+# 새 worktree 를 만든 뒤의 실패는 그것을 지우고 옛 worktree 를 브랜치로 되돌린 뒤 exit 2 로 끝나므로 같은 명령을 다시 돌릴 수 있다.
 # 헤더 규칙: 도움말(-h)은 2행부터 첫 비주석 줄 직전까지 낸다.
 # 필요한 것: bash, git(--venv 는 uv).
 set -euo pipefail
@@ -28,28 +36,44 @@ usage() { awk 'NR >= 2 { if ($0 !~ /^#/) exit; print }' "$0" | sed 's/^# \{0,1\}
 
 [ $# -ge 1 ] || { usage >&2; exit 2; }
 cmd=$1; shift
-case $cmd in -h|--help) usage; exit 0 ;; add|remove) ;; *) die "add 나 remove 다: $cmd" ;; esac
+case $cmd in -h|--help) usage; exit 0 ;; add|remove|relocate) ;; *) die "add, remove, relocate 가운데 하나다: $cmd" ;; esac
 main=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}')
 [ -n "$main" ] || die "git 저장소 안에서 돌려라"
 rec() { echo "$(git -C "$1" rev-parse --absolute-git-dir)/temp-tree-links"; }  # 사본의 git 디렉터리 안 -- 작업 트리를 더럽히지 않는다
+marker() { echo "$(git -C "$1" rev-parse --absolute-git-dir)/temp-tree-relocated"; }
 drop_links() {
   local r rel; r=$(rec "$1"); [ -f "$r" ] || return 0
   while IFS= read -r rel; do if [ -L "$1/$rel" ]; then rm -f "$1/$rel"; fi; done < "$r"
 }
 
+# linked_worktree <경로> <동사> -- 주 체크아웃이 아닌 이 저장소의 worktree 면 그 실제 경로를 낸다
+linked_worktree() {
+  local w; w=$(cd "$1" 2>/dev/null && pwd -P) || die "경로가 없다: $1"
+  [ "$w" != "$(cd "$main" && pwd -P)" ] || die "주 체크아웃은 $2 않는다: $w"
+  git worktree list --porcelain | grep -qxF "worktree $w" || die "git worktree 가 아니다: $w"
+  echo "$w"
+}
+
 if [ "$cmd" = remove ]; then
   [ $# = 1 ] || die "remove <경로>"
-  p=$(cd "$1" 2>/dev/null && pwd -P) || die "경로가 없다: $1"
-  [ "$p" != "$(cd "$main" && pwd -P)" ] || die "주 체크아웃은 지우지 않는다: $p"
-  git worktree list --porcelain | grep -qxF "worktree $p" || die "git worktree 가 아니다: $p"
+  p=$(linked_worktree "$1" 지우지)
   drop_links "$p"
   git worktree remove --force "$p"
   echo "removed $p"; exit 0
 fi
 
-[ $# -ge 2 ] || die "add <경로> <커밋> [옵션...]"
-path=$1 commit=$2; shift 2
-[ ! -e "$path" ] || die "경로가 이미 있다: $path"
+old='' branch=''
+if [ "$cmd" = add ]; then
+  [ $# -ge 2 ] || die "add <경로> <커밋> [옵션...]"
+  path=$1 commit=$2; shift 2
+  [ ! -e "$path" ] || die "경로가 이미 있다: $path"
+else
+  [ $# -ge 1 ] || die "relocate <옛 worktree> [옵션...]"
+  old=$(linked_worktree "$1" 옮기지); shift
+  branch=$(git -C "$old" symbolic-ref -q --short HEAD) || die "브랜치에 있지 않은 worktree 다(detached): $old"
+  k=1; while [ -e "$old-r$k" ]; do k=$((k + 1)); done
+  path=$old-r$k
+fi
 links=() copies=() files=() venvs=()
 while [ $# -gt 0 ]; do
   case $1 in
@@ -78,15 +102,34 @@ done
 for c in ${copies[@]+"${copies[@]}"}; do [ -e "${c%%:*}" ] || die "--copy 원본이 없다: ${c%%:*}"; done
 [ ${#venvs[@]} -eq 0 ] || command -v uv >/dev/null || die "--venv 에는 uv 가 필요한데 PATH 에 없다"
 
-git worktree add -q --detach "$path" "$commit"
-p=$(cd "$path" && pwd -P)
+p=''
 rollback() {
-  drop_links "$p" 2>/dev/null || true
-  git worktree remove --force "$p" >/dev/null 2>&1 || true
-  if [ -e "$p" ]; then rm -rf -- "$p"; git worktree prune; fi
+  if [ -n "$p" ]; then
+    drop_links "$p" 2>/dev/null || true
+    git worktree remove --force "$p" >/dev/null 2>&1 || true
+    if [ -e "$p" ]; then rm -rf -- "$p"; git worktree prune; fi
+  fi
+  if [ -n "$old" ]; then
+    rm -f "$(marker "$old")"
+    git -C "$old" checkout -q "$branch" 2>/dev/null || true
+  fi
   exit 2
 }
-trap rollback EXIT
+if [ "$cmd" = add ]; then
+  git worktree add -q --detach "$path" "$commit"
+  p=$(cd "$path" && pwd -P)
+  trap rollback EXIT
+else
+  trap rollback EXIT
+  git -C "$old" checkout -q --detach
+  echo "$path" > "$(marker "$old")"
+  git worktree add -q "$path" "$branch"
+  p=$path
+  if ! git -C "$old" diff --quiet HEAD; then git -C "$old" diff --binary --no-color --no-ext-diff HEAD | git -C "$p" apply; fi
+  while IFS= read -r -d '' f; do
+    mkdir -p "$(dirname "$p/$f")"; cp -a "$old/$f" "$p/$f"
+  done < <(git -C "$old" ls-files -z --others --exclude-standard)
+fi
 r=$(rec "$p"); : > "$r"
 for rel in ${links[@]+"${links[@]}"}; do
   mkdir -p "$(dirname "$p/$rel")"
@@ -105,4 +148,4 @@ for d in ${venvs[@]+"${venvs[@]}"}; do
   ( cd "$real" && env -u UV_PROJECT_ENVIRONMENT uv sync --offline --frozen ) >&2 || die "사본의 $d 에서 uv sync 가 졌다"
 done
 trap - EXIT
-echo "$p"
+if [ "$cmd" = add ]; then echo "$p"; else echo "RELOCATED $p $branch $(git -C "$p" rev-parse HEAD)"; fi
