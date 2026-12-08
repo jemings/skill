@@ -76,7 +76,8 @@
 #   (근거 줄 "출력 마지막 줄 <글>").
 #   DB, 쓰는 열, python3 가 없으면 --agent 는 "UNKNOWN <id> - -" 와 "OpenCode 기록을 읽지 못했다(<이유>)", 판정과 --peers 는 exit 2
 #   (ps 로 opencode 프로세스를 못 읽어도 exit 2). 메시지 행이 없는 세션은 근거가 되지 않고(--agent 는 "기록 없음"), 아는 type 이
-#   없는 세션은 그 세션만 판정 불가다(판정 MAYBE, --peers "기록 판정 불가", --agent UNKNOWN).
+#   없거나 메시지를 읽지 못한(깊은 중첩 JSON 등) 세션은 그 세션만 판정 불가다(판정 MAYBE, --peers "기록 판정 불가",
+#   --agent UNKNOWN).
 #   --claim 은 가장 가까운 opencode 조상의 pid, procStart 에 sessionId $OPENCODE_SESSION_ID(없으면 -), name - 를 적고,
 #   자기 claim 은 그 sessionId 로 가린다. --where 는 스킬 루트 ~/.claude/skills, ${XDG_CONFIG_HOME:-~/.config}/opencode/skills,
 #   ~/.agents/skills 의 agent-dispatch symlink 대상을 설치본으로 본다(INSTALLED opencode:<루트> - <대상>, python3 없이 돈다).
