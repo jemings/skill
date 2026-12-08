@@ -6,14 +6,16 @@
 #   python3 -I opencode-state.py sessions <data> <out> <첫 번호> <since|-> <tail> <자기 세션 id|->
 #     살아 있는 최상위 세션(parent_id null, time_archived null, time_updated 가 since(epoch 초)보다 늦다, 자기 세션은 뺀다)마다
 #     번호 i(첫 번호부터)를 매겨 <out>/<i>.scwd(directory), .tcwd(셸 도구의 workdir), .cmd(셸 도구의 command),
-#     .ask(user 의 text)를 쓰고 "<이름>\t<세션 id>" 한 줄을 낸다. 이름은 세션 id 에 마지막 idle(time_idle, idle_outcome)을 붙인 것.
-#     tcwd, cmd 는 마지막 <tail> 메시지의 assistant content[] 안 셸 도구에서, ask 는 그 세션의 모든 user 메시지에서 읽는다.
+#     .ask(user 의 text)를 쓰고 "<이름>\t<세션 id>\t<판정 불가 이유|빈 값>" 한 줄을 낸다. 이름은 세션 id 에 마지막 idle
+#     (time_idle, idle_outcome)을 붙인 것. tcwd, cmd 는 마지막 <tail> 메시지의 assistant content[] 안 셸 도구에서, ask 는 그 세션의
+#     모든 user 메시지에서 읽는다. 메시지 행이 없는 세션은 건너뛰고, 아는 type 이 없는 세션은 scwd 만 쓰고 이유를 단다.
 #   python3 -I opencode-state.py agent <data> <세션 id> <after|0>
-#     줄마다 "<키>\t<값>": last <마지막 메시지의 epoch 초> / out <기록의 셸 도구 흔적에 나온 sh_ id 의 .out 경로>(있는 것만) /
-#     error <마지막 assistant 의 error> / reply <after 이후 마지막 assistant time.created 의 epoch 초|-> <time.created 를 못 읽은 assistant 수>
-#     (reply 는 after 가 0 이 아닐 때만). 그 세션이 없으면 exit 4.
+#     줄마다 "<키>\t<값>": empty -(메시지 행이 없다) / last <마지막 메시지의 epoch 초> /
+#     out <기록의 셸 도구 흔적에 나온 sh_ id 의 .out 경로>(있는 것만) / error <마지막 assistant 의 error> /
+#     reply <after 이후 마지막 assistant time.created 의 epoch 초|-> <time.created 를 못 읽은 assistant 수>(after 가 0 이 아닐 때만).
+#     그 세션이 없으면 exit 4, 아는 type 이 없으면 exit 3.
 #
-# exit 3 과 이유 한 줄(stdout): DB 가 없다, 쓰는 열이 없다(pragma table_info), DB 를 읽지 못했다, 읽은 세션의 관측 type 이 비었다.
+# exit 3 과 이유 한 줄(stdout): DB 가 없다, 쓰는 열이 없다(pragma table_info), DB 를 읽지 못했다, (agent) 아는 type 이 없다.
 # 메시지 JSON 에 키가 없으면 그 값은 판정 불가로 센다(reply 의 못 읽은 수, 나머지는 그 값을 내지 않는다).
 import glob
 import json
@@ -29,6 +31,8 @@ COLUMNS = {
     "session_message": ("id", "session_id", "type", "time_created", "data"),
 }
 SHELL_ID = re.compile(r"(?<![A-Za-z0-9_])sh_[A-Za-z0-9]+")
+# 사내 v2.3.0 의 관측 type 과 v2.2.5 의 shell
+KNOWN_TYPES = {"user", "assistant", "idle", "synthetic", "system", "compaction", "shell"}
 
 
 class Unreadable(Exception):
@@ -79,13 +83,20 @@ def shell_input(it, key):
 
 
 def messages(con, sid, limit=-1):
-    rows = con.execute(
+    return con.execute(
         "select type, time_created, data from (select type, time_created, data, id from session_message"
         " where session_id = ? order by time_created desc, id desc limit ?) order by time_created, id",
         (sid, limit)).fetchall()
-    if not {typ for typ, _, _ in rows if typ}:
-        raise Unreadable("세션 %s 의 메시지 type 을 하나도 읽지 못했다" % sid)
-    return rows
+
+
+def unreadable_types(con, sid):
+    # 메시지 행이 없으면 None, 아는 type 이 하나도 없으면 그 이유, 있으면 빈 값
+    types = {t for (t,) in con.execute("select distinct type from session_message where session_id = ?", (sid,))}
+    if not types:
+        return None
+    if types & KNOWN_TYPES:
+        return ""
+    return "세션 %s 의 메시지에 아는 type 이 없다: %s" % (sid, ", ".join(sorted(str(t) for t in types)))
 
 
 def local_minute(ms):
@@ -108,16 +119,19 @@ def sessions(con, out, first, since, tail, me):
     for sid, directory, idle, outcome in rows:
         if sid == me:
             continue
-        recent = messages(con, sid, int(tail))
+        why = unreadable_types(con, sid)
+        if why is None:
+            continue
+        recent = [] if why else messages(con, sid, int(tail))
         tools = [it for _, _, data in recent for it in shell_tools(parse(data))]
-        asks = [parse(data).get("text") for typ, _, data in messages(con, sid) if typ == "user"]
+        asks = [] if why else [parse(data).get("text") for typ, _, data in messages(con, sid) if typ == "user"]
         base = os.path.join(out, str(i))
         write_lines(base + ".scwd", [directory] if directory else [])
         write_lines(base + ".tcwd", [w for w in (shell_input(it, "workdir") for it in tools) if w])
         write_lines(base + ".cmd", [c for c in (shell_input(it, "command") for it in tools) if c])
         write_lines(base + ".ask", [a for a in asks if isinstance(a, str) and a])
         name = sid if idle is None else "%s(마지막 idle %s %s)" % (sid, local_minute(idle), outcome or "-")
-        print("%s\t%s" % (name, sid))
+        print("%s\t%s\t%s" % (name, sid, why))
         i += 1
 
 
@@ -136,6 +150,11 @@ def error_text(e):
 def agent(con, data, sid, after):
     if con.execute("select 1 from session_v2 where id = ?", (sid,)).fetchone() is None:
         sys.exit(4)
+    why = unreadable_types(con, sid)
+    if why:
+        raise Unreadable(why)
+    if why is None:
+        print("empty\t-")
     rows = messages(con, sid)
     created = [t for _, t, _ in rows if isinstance(t, int)]
     if created:

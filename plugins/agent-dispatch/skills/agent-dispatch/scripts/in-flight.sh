@@ -74,7 +74,8 @@
 #   --agent <ses_...> 의 기록은 그 세션이고(근거 줄 "기록 <db>#<id>", 흔적은 마지막 메시지 시각), task 출력은 그 기록의
 #   셸 도구 흔적에 나온 sh_ id 의 .../opencode/shell/<키>/<id>.out 이다(근거 줄 "출력 마지막 줄 <글>").
 #   DB, 쓰는 열, python3 가 없으면 --agent 는 "UNKNOWN <id> - -" 와 "OpenCode 기록을 읽지 못했다(<이유>)", 판정과 --peers 는 exit 2
-#   (ps 로 opencode 프로세스를 못 읽어도 exit 2).
+#   (ps 로 opencode 프로세스를 못 읽어도 exit 2). 메시지 행이 없는 세션은 근거가 되지 않고(--agent 는 "기록 없음"), 아는 type 이
+#   없는 세션은 그 세션만 판정 불가다(판정 MAYBE, --peers "기록 판정 불가", --agent UNKNOWN).
 #   --claim 은 가장 가까운 opencode 조상의 pid, procStart 에 sessionId $OPENCODE_SESSION_ID(없으면 -), name - 를 적고,
 #   자기 claim 은 그 sessionId 로 가린다. --where 는 스킬 루트 ~/.claude/skills, ${XDG_CONFIG_HOME:-~/.config}/opencode/skills,
 #   ~/.agents/skills 의 agent-dispatch symlink 대상을 설치본으로 본다(INSTALLED opencode:<루트> - <대상>, python3 없이 돈다).
@@ -244,12 +245,15 @@ opencode_record() {
     *) printf 'UNKNOWN %s - -\n    OpenCode 기록을 읽지 못했다(%s)\n' "$agent" "${res:-opencode-state.py 가 exit $rc}"; return 1 ;;
   esac
   while IFS=$'\t' read -r k v; do
-    case $k in last) rec_row="$v $rec" ;; out) outs+=("$v") ;; error) err=$v ;; reply) reply=$v ;; esac
+    case $k in
+      empty) rec_note="기록 없음: $rec 에 메시지 행이 없다" ;; last) rec_row="$v $rec" ;; out) outs+=("$v") ;;
+      error) err=$v ;; reply) reply=$v ;;
+    esac
   done <<<"$res"
 }
 
 judge_agent() {
-  local rec rec_row= err= reply= now out_rows rows row t latest base age verdict mins o p n
+  local rec rec_row= rec_note= err= reply= now out_rows rows row t latest base age verdict mins o p n
   local -a outs=() ev=()
   now=$(date +%s)
   if [ "$HARNESS" = opencode ]; then opencode_record || return 0; else claude_record || return 0; fi
@@ -269,6 +273,7 @@ judge_agent() {
     [ "$base" = "$t" ] || ev+=("기준 시각 $(fmt_time "$base") (--after)")
   fi
   ev+=("기록 $rec")
+  [ -z "$rec_note" ] || ev+=("$rec_note")
   if [ ${#outs[@]} = 0 ]; then ev+=("출력 파일을 찾지 못했다")
   else
     row=$(printf '%s\n' "$out_rows" | usable_rows | latest_row)
@@ -428,6 +433,7 @@ command -v git >/dev/null || die "git 이 필요하다"
 # -- 임시 파일에 한 번만 뽑아 둔다
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 names=() pids=() sids=()   # sids: OpenCode 세션의 id(claim 의 sessionId 로 견준다). Claude Code 세션은 빈 값이고 pid 로 견준다
+unk=()                     # unk[i]: 기록을 판정하지 못한 OpenCode 세션의 이유(아는 type 이 없다)
 for f in "$SESS"/*.json; do
   [ -e "$f" ] || continue
   IFS=$'\t' read -r pid pstart name sid < <(jq -r '[.pid, .procStart, .name, .sessionId] | map(if . == null or . == "" then "-" else . end) | @tsv' "$f") || continue
@@ -468,9 +474,9 @@ if [ "$HARNESS" = opencode ]; then
   since=$(opencode_since) || die "살아 있는 opencode 프로세스를 읽지 못했다(ps -A -o etime=,comm= 가 실패했다)"
   oc=$(oc_helper sessions "$OC_DATA" "$tmp" "${#names[@]}" "${since:--}" "$TAIL" "${self_sid:--}") \
     || die "OpenCode 기록을 읽지 못했다(${oc:-opencode-state.py 가 실패했다})"
-  while IFS=$'\t' read -r name sid; do
+  while IFS=$'\t' read -r name sid why; do
     [ -n "$sid" ] || continue
-    i=${#names[@]}; names+=("$name"); pids+=(-); sids+=("$sid")
+    i=${#names[@]}; names+=("$name"); pids+=(-); sids+=("$sid"); unk[i]=$why
     sort -u "$tmp/$i.scwd" "$tmp/$i.tcwd" > "$tmp/$i.cwd"
   done <<<"$oc"
 fi
@@ -531,6 +537,7 @@ if [ "$mode" = peers ]; then
       if [ -n "${sids[$i]}" ]; then [ "$csid" = "${sids[$i]}" ]; else [ "$cpid" = "${pids[$i]}" ]; fi \
         && alive "$cpid" "$cstart" && ev+=("claim #$cn")
     done < "$tmp/claims"
+    [ -z "${unk[i]-}" ] || ev+=("기록 판정 불가(${unk[i]})")
     [ ${#ev[@]} -gt 0 ] || continue
     found=1 line=
     for e in ${ev[@]+"${ev[@]}"}; do line+=${line:+; }$e; done
@@ -616,6 +623,11 @@ for n in "$@"; do
          || has_ref "$tmp/$i.ask" "github.com/$repo/pull/$n"; then
       up MAYBE; ev+=("세션 ${names[$i]} 의 사람 지시에 $repo#$n 참조가 나온다(다른 저장소의 세션) -- 그 세션에 물어 확인")
     fi
+  done
+
+  # 기록을 판정하지 못한 OpenCode 세션은 이 이슈를 하는지 모른다
+  for i in "${!names[@]}"; do
+    [ -z "${unk[i]-}" ] || { up MAYBE; ev+=("세션 ${names[$i]} 의 OpenCode 기록을 판정하지 못했다(${unk[i]}) -- 그 세션에 물어 확인"); }
   done
 
   printf '#%s %s\n' "$n" "$verdict"
