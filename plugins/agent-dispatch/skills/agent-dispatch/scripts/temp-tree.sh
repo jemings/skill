@@ -76,7 +76,8 @@ if [ "$cmd" = add ]; then
 else
   [ $# -ge 1 ] || die "relocate <옛 worktree> [옵션...]"
   old=$(linked_worktree "$1" 옮기지); shift
-  branch=$(git -C "$old" symbolic-ref -q --short HEAD) || die "브랜치에 있지 않은 worktree 다(detached): $old"
+  ref=$(git -C "$old" symbolic-ref -q HEAD) || die "브랜치에 있지 않은 worktree 다(detached): $old"
+  branch=${ref#refs/heads/}
   [ "$(changed_paths none)" = "$(changed_paths all)" ] || die "서브모듈의 변경(가리키는 커밋, 서브모듈 안의 변경)은 옮기지 않는다: $old"
   k=1; while [ -e "$old-r$k" ]; do k=$((k + 1)); done
   path=$old-r$k
