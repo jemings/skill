@@ -2,6 +2,7 @@
 # opencode-state.py -- in-flight.sh 가 OpenCode 하네스에서 세션 기록을 읽을 때 부르는 helper(#118). 직접 부르지 않는다.
 # <data> 는 ${XDG_DATA_HOME:-~/.local/share}/opencode 다. 기록은 <data>/opencode.db(SQLite, WAL)를 mode=ro URI 로 연다
 # (immutable=1 은 WAL 을 건너뛰어 최근 기록을 놓친다). 백그라운드 셸 출력은 <data>/shell/<키>/<shell id>.out 이다.
+# DB 옆에 -wal/-shm 이 없으면 SQLite 는 mode=ro 에서도 그 파일을 만든다 -- data 디렉터리가 읽기 전용이면 열지 못해 exit 3 이다.
 #
 #   python3 -I opencode-state.py sessions <data> <out> <첫 번호> <since|-> <tail> <자기 세션 id|->
 #     살아 있는 최상위 세션(parent_id null, time_archived null, time_updated 가 since(epoch 초)보다 늦다, 자기 세션은 뺀다)마다
