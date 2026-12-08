@@ -877,6 +877,55 @@ t_tree_rollback() { # worktree add 뒤의 다른 실패(--file 이 쓸 수 없�
   run temp-tree.sh add "$T/tmp10" main --file a/x=1
   expect_rc 2; expect_gone "$T/tmp10"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다"
 }
+# dirty_wt -- wt 에 커밋 안 된 변경을 둔다: 스테이징한 수정(b), 미스테이징 수정(a), 스테이징한 바이너리 추가(s.bin), untracked(u/n, 바이너리 u/z.bin)
+dirty_wt() {
+  ( cd "$T/wt" && echo b2 > b && printf 'x\0y\n' > s.bin && git add b s.bin && echo a2 > a
+    mkdir u && echo n > u/n && printf '\0\1\2' > u/z.bin ) >/dev/null 2>&1
+}
+same_file() { cmp -s "$1" "$2" || bad "$2 가 $1 과 다르다"; }
+t_tree_relocate_moves() { # 커밋 안 된 변경(스테이징, 미스테이징, untracked, 바이너리)이 같은 브랜치의 새 worktree <옛 경로>-r1 로 옮겨진다
+  setup_repo; dirty_wt; local p; p=$(cd "$T" && pwd -P)
+  run temp-tree.sh relocate "$T/wt"
+  expect_rc 0; expect_last "RELOCATED $p/wt-r1 feat $HEAD_SHA"
+  [ "$(git -C "$p/wt-r1" symbolic-ref -q HEAD)" = refs/heads/feat ] || bad "새 worktree 가 feat 에 있지 않다"
+  local f; for f in a b s.bin u/n u/z.bin; do same_file "$p/wt/$f" "$p/wt-r1/$f"; done
+}
+t_tree_relocate_old() { # 옛 worktree 는 detached 이고 표식(새 경로)이 있다. 브랜치는 하나로 남고, 옛 worktree 의 커밋은 브랜치를 움직이지 않는다
+  setup_repo; dirty_wt; local p heads; p=$(cd "$T" && pwd -P); heads=$(git -C "$T/repo" for-each-ref refs/heads)
+  run temp-tree.sh relocate "$T/wt"; expect_rc 0
+  ! git -C "$p/wt" symbolic-ref -q HEAD >/dev/null || bad "옛 worktree 가 detached 가 아니다"
+  [ "$(git -C "$p/wt" rev-parse HEAD)" = "$HEAD_SHA" ] || bad "옛 worktree 의 HEAD 가 바뀌었다"
+  [ "$(cat "$(git -C "$p/wt" rev-parse --absolute-git-dir)/temp-tree-relocated" 2>/dev/null)" = "$p/wt-r1" ] || bad "옛 worktree 에 새 경로 표식이 없다"
+  [ "$(git -C "$T/repo" for-each-ref refs/heads)" = "$heads" ] || bad "브랜치 목록이 바뀌었다"
+  [ "$(wt_list | grep -cxF 'branch refs/heads/feat')" = 1 ] || bad "feat 를 쓰는 worktree 가 하나가 아니다"
+  git -C "$p/wt" commit -qam late >/dev/null 2>&1
+  [ "$(git -C "$T/repo" rev-parse feat)" = "$HEAD_SHA" ] || bad "옛 worktree 의 커밋이 feat 를 움직였다"
+  run temp-tree.sh remove "$T/wt"; expect_rc 0; expect_gone "$T/wt"; expect_path "$p/wt-r1/u/n"
+}
+t_tree_relocate_k() { # 새 경로의 k 는 <옛 경로>-r<k> 가 비어 있는(없는) 가장 작은 수다
+  setup_repo; local p; p=$(cd "$T" && pwd -P); mkdir "$T/wt-r1" "$T/wt-r3"; echo x > "$T/wt-r1/x"
+  run temp-tree.sh relocate "$T/wt"
+  expect_rc 0; expect_last "RELOCATED $p/wt-r2 feat $HEAD_SHA"; expect_gone "$T/wt-r4"
+}
+t_tree_relocate_refuses() { # 옛 경로가 worktree 가 아니면(없는 경로, 일반 디렉터리, 주 체크아웃, detached worktree) 아무것도 만들지 않고 exit 2
+  setup_repo; local before d; mkdir "$T/plain"; git -C "$T/repo" worktree add -q --detach "$T/det" main >/dev/null 2>&1; before=$(wt_list)
+  for d in none plain repo det; do
+    run temp-tree.sh relocate "$T/$d"
+    expect_rc 2; expect_err "temp-tree: "; expect_gone "$T/$d-r1"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다($d)"
+  done
+  [ "$(git -C "$T/repo" symbolic-ref -q HEAD)" = refs/heads/main ] || bad "주 체크아웃이 detached 가 됐다"
+}
+t_tree_relocate_rollback() { # 새 worktree 를 만든 뒤 실패하면 새 worktree 를 지우고 옛 worktree 를 브랜치로 되돌린다. 다시 돌리면 --link, --file 을 새 worktree 에 건다
+  setup_repo; dirty_wt; mkdir -p "$T/repo/deps"; echo dep > "$T/repo/deps/x"; local p before; p=$(cd "$T" && pwd -P); before=$(wt_list)
+  run temp-tree.sh relocate "$T/wt" --file a/x=1
+  expect_rc 2; expect_gone "$T/wt-r1"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다"
+  [ "$(git -C "$p/wt" symbolic-ref -q HEAD)" = refs/heads/feat ] || bad "옛 worktree 가 feat 로 돌아오지 않았다"
+  [ "$(cat "$p/wt/b")" = b2 ] && [ -f "$p/wt/u/n" ] || bad "옛 worktree 의 변경이 사라졌다"
+  expect_gone "$(git -C "$p/wt" rev-parse --absolute-git-dir)/temp-tree-relocated"
+  run temp-tree.sh relocate "$T/wt" --link deps --file .m=v
+  expect_rc 0; expect_last "RELOCATED $p/wt-r1 feat $HEAD_SHA"
+  [ -L "$p/wt-r1/deps" ] && [ "$(cat "$p/wt-r1/.m")" = v ] || bad "--link, --file 이 새 worktree 에 걸리지 않았다"
+}
 
 # ---- mutate.sh
 mut_setup() { T=$(mktemp -d "$ROOT/m.XXXX"); mkdir "$T/tmp"; printf 'limit=3\nother=1\n' > "$T/f"; printf '#!/bin/sh\ngrep -q "limit=3" %s\n' "$T/f" > "$T/t.sh"; }
@@ -1432,6 +1481,7 @@ check_ci_red_ok check_ci_red_pass check_ci_red_unusable check_ci_red_ancestor ch
 check_revert_pair_ok check_revert_pair_differs check_revert_pair_unusable
 check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
+tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_fail missing_case_fn'
