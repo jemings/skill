@@ -940,6 +940,12 @@ t_tree_relocate_submodule() { # 서브모듈의 변경(가리키는 커밋, 안�
   expect_rc 2; expect_err "서브모듈"; expect_gone "$T/wt-r1"; [ "$(wt_list)" = "$before" ] || bad "worktree 목록이 바뀌었다(가리키는 커밋)"
   [ "$(git -C "$T/wt" symbolic-ref -q HEAD)" = refs/heads/feat ] || bad "옛 worktree 가 feat 에 있지 않다"
 }
+t_tree_relocate_tag() { # 브랜치와 같은 이름의 태그가 있어도 새 worktree 는 그 브랜치에 있다
+  setup_repo; dirty_wt; local p; p=$(cd "$T" && pwd -P); git -C "$T/repo" tag feat main
+  run temp-tree.sh relocate "$T/wt"
+  expect_rc 0; expect_last "RELOCATED $p/wt-r1 feat $HEAD_SHA"
+  [ "$(git -C "$p/wt-r1" symbolic-ref -q HEAD)" = refs/heads/feat ] || bad "새 worktree 가 feat 에 있지 않다"
+}
 # ---- mutate.sh
 mut_setup() { T=$(mktemp -d "$ROOT/m.XXXX"); mkdir "$T/tmp"; printf 'limit=3\nother=1\n' > "$T/f"; printf '#!/bin/sh\ngrep -q "limit=3" %s\n' "$T/f" > "$T/t.sh"; }
 t_mut_killed() { mut_setup; TMPDIR=$T/tmp RUN_DIR=$T run mutate.sh --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/t.sh"
@@ -1494,7 +1500,7 @@ check_ci_red_ok check_ci_red_pass check_ci_red_unusable check_ci_red_ancestor ch
 check_revert_pair_ok check_revert_pair_differs check_revert_pair_unusable
 check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
-tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule
+tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_fail missing_case_fn'
