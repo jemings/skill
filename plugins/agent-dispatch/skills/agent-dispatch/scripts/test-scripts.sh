@@ -2780,8 +2780,9 @@ case_harnesses_static() {
     '`subagent` 도구의 `model` 에 그 값을 `providerID/modelID` 로 준다(effort 인자는 없다).'
   sent_in "harnesses.md 'OpenCode 에서 in-flight.sh 판정을 읽는다' 절" "$(ref_sec "$hn" 'OpenCode 에서 in-flight.sh 판정을 읽는다' | joined)" \
     '0단계 `--where` 는 스킬 루트(`~/.claude/skills`, `~/.config/opencode/skills`, `~/.agents/skills`)의 `agent-dispatch` symlink 대상을 설치본으로 보고, 그 대상에서 돌면 `VERDICT PLUGIN` 을 낸다.' \
-    '`OPENCODE_SESSION_ID` 가 없는 OpenCode(v2.2.5 등)에서는 자기 claim 을 다시 판정하면 `BUSY`(근거 `claim: 세션 - 이 맡았다`)로 보이고 자기 세션이 `--peers` 에 남는다.' \
-    '그 이슈가 진행 목록에 있으면 그 `BUSY` 를 자기 것으로 읽고(FREE 로 읽는다), `--peers` 의 줄은 근거의 worktree 가 진행 목록에 적힌 것이면 자기 세션으로 읽는다.' \
+    '`OPENCODE_SESSION_ID` 가 없는 OpenCode(v2.2.5 등)에서는 `in-flight.sh` 가 자기 세션을 가리지 못해, 자기 claim 은 `BUSY`(근거 `claim: 세션 - 이 맡았다`)로, 자기 세션의 사람 지시는 `MAYBE` 로 판정을 올리고 자기 세션이 `--peers` 에 남는다.' \
+    '그래서 `OPENCODE_SESSION_ID` 가 없으면 0단계에 늘 `AskUserQuestion` 으로 사람에게 이 세션(오케스트레이터)의 id 를 묻는다(`--peers` 가 낸 세션 이름을 후보로 보여도 된다).' \
+    '답은 상태 블록 `위치` 줄 끝에 `, 세션 <id>` 로 적고, 그 뒤의 `in-flight.sh` 는 모두 `OPENCODE_SESSION_ID=<그 id>` 를 앞에 붙여 돌린다.' \
     '아는 type(`user`, `assistant`, `idle`, `synthetic`, `system`, `compaction`, `shell`)이 하나도 없는 OpenCode 세션이 하나라도 살아 있으면 모든 이슈의 판정이 `MAYBE`(근거 `세션 <이름> 의 OpenCode 기록을 판정하지 못했다(<이유>) -- 그 세션에 물어 확인`)로 오르고, 그 세션이 보관(archive)되면 풀린다.' \
     '그때는 사람에게 그 세션을 보관해 달라고 묻는다(`opencode api` 는 prompt 쓰기와 interrupt 에만 쓰니 네가 보관하지 않는다).' \
     '메시지 행이 없는 세션은 건너뛰니 그 세션의 claim 은 `--peers` 에 나오지 않지만, 판정은 claim 파일로 `BUSY`(근거 `claim: 세션 - 이 맡았다`)를 낸다.' \
@@ -2789,6 +2790,10 @@ case_harnesses_static() {
     'v2.3.0 기록(#127)에서 그 항목은 `state.metadata.pid` 도 갖고 `state.title` 은 갖지 않는다.' \
     '감시는 그 항목의 `state.metadata.pid`(정수만)마다 `셸 PID <pid> (<shell id>) 살아 있음` 이나 `셸 PID <pid> (<shell id>) 끝남` 근거 줄을 낸다.' \
     '시작 알림 글 `state.content[0].text` 에도 `.out` 경로가 있지만 자유 글이라 판정에 쓰지 않는다.'
+  # 자기 세션 id(OPENCODE_SESSION_ID 가 없을 때)는 진행 목록으로 가리지 않고 사람에게 묻는다. 0단계의 가리킴은 setup.md 에(본문 크기 상한)
+  case $(joined < "$hn") in *'자기 것으로 읽고(FREE 로 읽는다)'*) bad "harnesses.md 에 진행 목록으로 자기 claim 을 가리던 옛 문장이 남았다" ;; esac
+  sent_in "setup.md 'OpenCode 의 자기 세션 id' 절" "$(ref_sec "$dir/references/setup.md" 'OpenCode 의 자기 세션 id' | joined)" \
+    '하네스가 OpenCode 이고 `OPENCODE_SESSION_ID` 가 비었으면(`printenv OPENCODE_SESSION_ID` 가 아무것도 내지 않으면) `references/harnesses.md` 의 "OpenCode 에서 in-flight.sh 판정을 읽는다" 대로 자기 세션 id 를 사람에게 물어 상태 블록에 적는다.'
   # (e) 세 지시문의 Waiting 줄: 두 하네스의 백그라운드 실행과 멈추기(그 줄 안에서)
   for f in "$dir/references/grill-brief.md" "$dir/references/implement-brief.md" "$dir/references/review-brief.md"; do
     sent_in "$(basename "$f") 의 Waiting 줄" "$(grep -F -- '- **Waiting**:' "$f" || true)" \
