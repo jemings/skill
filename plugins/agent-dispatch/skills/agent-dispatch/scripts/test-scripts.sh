@@ -1600,6 +1600,42 @@ case_oc_shell_id_metadata_listing() { # background 셸의 metadata.output 목록
   expect_rc 0
   [ "$(first_line)" = "STALLED ses_sub 20 $OC_DB#ses_sub" ] || bad "남의 .out 이 흔적이 됐다: '$OUT'"
 }
+case_oc_agent_shell_pid() { # background 셸의 state.metadata.pid 마다 셸 PID 근거 줄(살아 있음/끝남). worktree 경로를 인자에 담은 남의 프로세스, 포그라운드 셸의 pid 는 아니다
+  oc_setup || return 0
+  local mine dead other
+  live_pid; mine=$LIVE
+  bash -c 'sleep 60; :' editor "$PWT" >/dev/null 2>&1 &
+  PEER_PIDS+=("$!"); other=$!
+  true & dead=$!; wait "$dead"
+  oc_session ses_sub ses_a "$PWT"
+  oc_shell ses_sub "$OC_NOW" "$PWT" 'npm test' '' "{\"shellID\":\"sh_mine1\",\"pid\":$mine}"
+  oc_shell ses_sub "$OC_NOW" "$PWT" 'make' '' "{\"shellID\":\"sh_done1\",\"pid\":$dead}"
+  oc_shell ses_sub "$OC_NOW" "$PWT" 'ls' '' "{\"shellID\":\"sh_fg1\",\"pid\":$other}" false
+  oc_build
+  run_oc_agent ses_sub --path "$PWT"
+  expect_rc 0
+  expect_out_has "    셸 PID $mine (sh_mine1) 살아 있음"
+  expect_out_has "    셸 PID $dead (sh_done1) 끝남"
+  case $OUT in *"셸 PID $other "*) bad "worktree 경로를 인자에 담은 남의 프로세스나 포그라운드 셸의 pid($other)를 셸 PID 로 냈다: '$OUT'" ;; esac
+  expect_out_has "    프로세스 $other "
+  peers_teardown
+}
+case_oc_agent_shell_pid_not_int() { # state.metadata.pid 가 정수가 아니면(글, 참거짓, 소수) 셸 PID 근거 줄을 내지 않는다(정수인 옆 항목은 낸다)
+  oc_setup || return 0
+  live_pid
+  oc_session ses_sub ses_a "$PWT"
+  oc_shell ses_sub "$OC_NOW" "$PWT" 'sleep 60' '' "{\"shellID\":\"sh_ok1\",\"pid\":$LIVE}"
+  oc_shell ses_sub "$OC_NOW" "$PWT" 'npm test' '' "{\"shellID\":\"sh_s1\",\"pid\":\"$LIVE\"}"
+  oc_shell ses_sub "$OC_NOW" "$PWT" 'make' '' '{"shellID":"sh_b1","pid":true}'
+  oc_shell ses_sub "$OC_NOW" "$PWT" 'make' '' "{\"shellID\":\"sh_f1\",\"pid\":$LIVE.5}"
+  oc_build
+  run_oc_agent ses_sub
+  expect_rc 0; expect_err_empty
+  [ "$(first_line)" = "WORKING ses_sub 0 $OC_DB#ses_sub" ] || bad "첫 줄이 'WORKING ses_sub 0 $OC_DB#ses_sub' 가 아니다: '$OUT'"
+  expect_out_has "    셸 PID $LIVE (sh_ok1) 살아 있음"
+  [ "$(printf '%s\n' "$OUT" | grep -c '셸 PID')" = 1 ] || bad "정수가 아닌 pid 로 셸 PID 근거 줄을 냈다: '$OUT'"
+  peers_teardown
+}
 case_oc_shell_id_title() { # background 셸의 title 이 통째로 sh_ id 면 그 .out 이 흔적이다(옆 항목 title 글의 남의 id 는 아니다)
   oc_setup || return 0
   local old=$(( OC_NOW - 1200000 )) k=$OCX/data/opencode/shell/k1
@@ -2680,21 +2716,27 @@ case_harnesses_static() {
   # (c) waking.md: 머리, 깨운다의 OpenCode 가리킴, OpenCode 갈래(결정 7 차례), 쉬게 하라면
   sent_in 'waking.md 머리' "$(pre_of "$wk")" \
     'SKILL.md "실행 전반의 원칙" 의 "서브에이전트의 알림과 감시" 에서 감시가 끝나거나, 리포트 뒤에 알림이 오거나, 사용 한도나 API 오류로 멈췄거나, 사람이 쉬게 하라고 할 때 읽는다.'
-  sent_in "waking.md '깨운다' 절" "$(ref_sec "$wk" '깨운다' | joined)" \
+  got=$(ref_sec "$wk" '깨운다' | awk '/^ *```/ { c = !c; next } !c' \
+      | awk '/^[0-9]+\. |^   - / { if (s != "") print s; s = $0; next } s != "" { sub(/^ +/, " "); s = s $0 } END { if (s != "") print s }' \
+      | grep -F -- '- `깨움 뒤 응답 없음` 이면' || true)
+  sent_in "waking.md '깨운다' 의 '깨움 뒤 응답 없음' 항목" "$got" \
     '하네스가 OpenCode 면 `TaskStop` 과 새로 띄우기 대신 아래 "OpenCode 에서 옛 agent 를 바꾼다" 의 차례대로 한다.'
   local w3='1. `opencode api POST /api/session/<id>/interrupt` 로 그 세션만 멈춘다.'
-  local w5='2. 감시 근거 줄에 나온 `프로세스 <pid>`(그 agent 가 띄운 셸이나 명령)만 `kill` 한다.'
-  local w7='3. `temp-tree.sh relocate <옛 worktree>` 가 만든 새 worktree(마지막 줄 `RELOCATED <새 경로> <브랜치> <sha>`)에서 **같은 등급**으로 이어 하기 줄을 채워 새로 띄운다.'
+  local w5='2. 감시 명령을 `--wait` 없이 한 번 돌려 나온 `셸 PID <pid> (<shell id>) 살아 있음` 줄의 프로세스만 멈춘다.'
+  local w7='3. 같은 명령을 다시 돌려 `셸 PID` 줄이 모두 `끝남` 이면 `temp-tree.sh relocate <옛 worktree>` 가 만든 새 worktree(마지막 줄 `RELOCATED <새 경로> <브랜치> <sha>`)에서 **같은 등급**으로 이어 하기 줄을 채워 새로 띄운다.'
   got=$(ref_sec "$wk" 'OpenCode 에서 옛 agent 를 바꾼다' | joined)
   sent_in "waking.md 'OpenCode 에서 옛 agent 를 바꾼다' 절" "$got" \
     '하네스가 OpenCode 면 "깨운다" 4의 `깨움 뒤 응답 없음` 에서 옛 agent 를 `TaskStop` 하고 새로 띄우는 대신 이 차례로 한다.' \
     'Claude Code 의 `TaskStop` 과 worktree 규칙은 그대로다.' \
     "$w3" 'interrupt 는 그 세션이 띄운 셸을 죽이지 않는다.' \
-    "$w5" '`opencode` 서비스 pid(comm 이 `opencode` 인 프로세스)는 죽이지 않는다.' \
+    "$w5" '그 pid 마다 `pkill -P <pid>` 로 자식을 먼저 멈추고 `kill <pid>` 한다.' \
+    '`opencode` 서비스 pid(comm 이 `opencode` 인 프로세스)는 죽이지 않는다.' \
+    '`프로세스 <pid>` 줄은 `--path` 를 인자에 담은 모든 프로세스라 참고로만 읽고 죽이지 않는다.' \
+    '살아 있는 것이 남으면 2를 다시 한다.' \
     "$w7" '옛 agent 와 worktree 를 나눠 쓰지 않는다.' \
     'worktree 가 없는 agent(grilling, 리뷰어, 재실행)는 relocate 없이 새로 띄운다.' \
     '진행 목록 그 줄의 agent id 와 worktree 를 바꾸고 `감시 없음` 으로 적는다.' \
-    '옛 worktree 는 2의 프로세스가 끝난 뒤 `temp-tree.sh remove <옛 worktree>` 로 치운다.'
+    '옛 worktree 는 `temp-tree.sh remove <옛 worktree>` 로 치운다.'
   case $got in *"$w3"*"$w5"*"$w7"*) ;; *) bad "waking.md OpenCode 갈래의 차례가 interrupt -> 프로세스 kill -> relocate 가 아니다" ;; esac
   sent_in "waking.md '쉬게 하라면' 절" "$(ref_sec "$wk" '쉬게 하라면' | joined)" \
     '사람이 쉬게 하라면 서브에이전트와 그 감시를 `TaskStop` 한다.' \
@@ -2719,7 +2761,7 @@ case_harnesses_static() {
     '| 모델 | 등급 표의 `model`/`effort` | "모델" 절 |'
   sent_in "harnesses.md '다른 세션에 보내는 메시지' 절" "$(ref_sec "$hn" '다른 세션에 보내는 메시지' | joined)" \
     '본문이 `SendMessage` 로 보내라는 것(MAYBE 질문, 도구 공용화 알림, 깨우기, 끝난 자식 세션에 보내는 이어 하기)은 `opencode api POST /api/session/<id>/prompt` 로 보낸다.' \
-    'OpenCode 세션의 이름(판정과 `--peers` 의 근거)은 세션 id 에 `(마지막 idle ...)` 을 붙인 것이니 `(` 앞의 세션 id 로 보낸다.' \
+    'OpenCode 세션의 이름(판정과 `--peers` 의 근거)은 세션 id 이고, 마지막 idle 이 있으면 뒤에 `(마지막 idle ...)` 이 붙으니 `(` 앞의 세션 id 로 보낸다.' \
     '답은 그 세션의 화면으로만 간다(한 방향이다).' \
     '보낸 것과 답이 그 세션의 화면에 있다는 것을 보고에 적는다.' \
     '`opencode api` 는 상태를 읽는 데 쓰지 않는다.' \
@@ -2740,10 +2782,12 @@ case_harnesses_static() {
     '0단계 `--where` 는 스킬 루트(`~/.claude/skills`, `~/.config/opencode/skills`, `~/.agents/skills`)의 `agent-dispatch` symlink 대상을 설치본으로 보고, 그 대상에서 돌면 `VERDICT PLUGIN` 을 낸다.' \
     '`OPENCODE_SESSION_ID` 가 없는 OpenCode(v2.2.5 등)에서는 자기 claim 을 다시 판정하면 `BUSY`(근거 `claim: 세션 - 이 맡았다`)로 보이고 자기 세션이 `--peers` 에 남는다.' \
     '그 이슈가 진행 목록에 있으면 그 `BUSY` 를 자기 것으로 읽고(FREE 로 읽는다), `--peers` 의 줄은 근거의 worktree 가 진행 목록에 적힌 것이면 자기 세션으로 읽는다.' \
-    '아는 type(`user`, `assistant`, `idle`, `synthetic`, `system`, `compaction`, `shell`)이 하나도 없는 OpenCode 세션이 하나라도 살아 있으면 모든 이슈의 판정이 `MAYBE`(근거 `세션 <이름> 의 OpenCode 기록을 판정하지 못했다(<이유>) -- 그 세션에 물어 확인`)로 오르고, 그 세션을 보관(archive)하면 풀린다.' \
+    '아는 type(`user`, `assistant`, `idle`, `synthetic`, `system`, `compaction`, `shell`)이 하나도 없는 OpenCode 세션이 하나라도 살아 있으면 모든 이슈의 판정이 `MAYBE`(근거 `세션 <이름> 의 OpenCode 기록을 판정하지 못했다(<이유>) -- 그 세션에 물어 확인`)로 오르고, 그 세션이 보관(archive)되면 풀린다.' \
+    '그때는 사람에게 그 세션을 보관해 달라고 묻는다(`opencode api` 는 prompt 쓰기와 interrupt 에만 쓰니 네가 보관하지 않는다).' \
     '메시지 행이 없는 세션은 건너뛰니 그 세션의 claim 은 `--peers` 에 나오지 않지만, 판정은 claim 파일로 `BUSY`(근거 `claim: 세션 - 이 맡았다`)를 낸다.' \
     '감시(`--agent <ses_...>`)의 task 출력은 그 세션의 백그라운드 셸 도구 항목에서 `state.metadata.shellID` 가 가리키는 `.../opencode/shell/<키>/<shell id>.out` 이다.' \
     'v2.3.0 기록(#127)에서 그 항목은 `state.metadata.pid` 도 갖고 `state.title` 은 갖지 않는다.' \
+    '감시는 그 항목의 `state.metadata.pid`(정수만)마다 `셸 PID <pid> (<shell id>) 살아 있음` 이나 `셸 PID <pid> (<shell id>) 끝남` 근거 줄을 낸다.' \
     '시작 알림 글 `state.content[0].text` 에도 `.out` 경로가 있지만 자유 글이라 판정에 쓰지 않는다.'
   # (e) 세 지시문의 Waiting 줄: 두 하네스의 백그라운드 실행과 멈추기(그 줄 안에서)
   for f in "$dir/references/grill-brief.md" "$dir/references/implement-brief.md" "$dir/references/review-brief.md"; do
@@ -3177,6 +3221,8 @@ CASES=(
   'in-flight OpenCode --agent -> 셸 출력에 나온 남의 sh_ id 는 흔적이 아니다:case_oc_agent_shell_listing'
   'in-flight OpenCode --agent -> title, metadata 글에 든 남의 sh_ id 는 흔적이 아니다:case_oc_shell_id_title_text'
   'in-flight OpenCode --agent -> metadata.output 목록의 남의 sh_ id 는 흔적이 아니다:case_oc_shell_id_metadata_listing'
+  'in-flight OpenCode --agent -> background 셸의 metadata.pid 마다 셸 PID 근거 줄(경로를 인자에 담은 남의 프로세스는 아니다):case_oc_agent_shell_pid'
+  'in-flight OpenCode --agent -> 정수가 아닌 metadata.pid 는 셸 PID 근거 줄이 되지 않는다:case_oc_agent_shell_pid_not_int'
   'in-flight OpenCode --agent -> title 이 통째로 sh_ id 면 흔적:case_oc_shell_id_title'
   'in-flight OpenCode --agent -> metadata 안쪽 값이 통째로 sh_ id 면 흔적:case_oc_shell_id_metadata_nested'
   'in-flight OpenCode content 가 목록이 아니면 셸 도구 없음(--agent, --peers 가 멈추지 않는다):case_oc_content_not_list'
