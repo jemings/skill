@@ -54,8 +54,8 @@ Claude Code 의 `TaskStop` 과 worktree 규칙은 그대로다.
    `RELOCATED <새 경로> <브랜치> <sha>`)에서 **같은 등급**으로 이어 하기 줄을 채워 새로 띄운다. relocate 뒤의 옛 worktree 는
    detached 라 브랜치를 잡지 않으니 옛 agent 와 worktree 를 나눠 쓰지 않는다. worktree 가 없는 agent(grilling, 리뷰어, 재실행)는
    relocate 없이 새로 띄운다. 진행 목록 그 줄의 agent id 와 worktree 를 바꾸고 `감시 없음` 으로 적는다.
-4. 옛 worktree 는 `--agent <옛 agent id> --path <옛 worktree>` 판정을 `--wait` 없이 새로 돌려 `셸 PID <pid> (<shell id>) 살아 있음`
-   줄도 `프로세스 <pid>` 줄도 없을 때만 `temp-tree.sh remove <옛 worktree>` 로 치운다. 하나라도 있으면 그대로 두고 리포트의
+4. 옛 worktree 는 `--agent <옛 agent id> --path <옛 worktree>` 판정을 `--wait` 없이 새로 돌려 `셸 PID` 줄이 모두 `끝남` 이고
+   `프로세스 <pid>` 줄이 없을 때만 `temp-tree.sh remove <옛 worktree>` 로 치운다. 아니면(`판정 불가` 줄이 있어도) 그대로 두고 리포트의
    "주인 없이 남은 worktree" 에 적는다.
 
 ## 리포트 뒤의 알림
