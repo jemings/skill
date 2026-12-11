@@ -46,6 +46,10 @@
 #     기록이 없다: <경로 꼴> / 판정할 흔적이 없다(...) /
 #     출력 파일 <n>개, 가장 늦은 것 <시각> <경로> 또는 출력 파일을 찾지 못했다 / 경로가 없다: <--path> /
 #     프로세스 <pid> <경과> <명령>(--path 를 인자에 담은 살아 있는 프로세스, 이 스크립트는 뺀다) /
+#     셸 PID <pid> (<shell id>) 살아 있음|끝남|판정 불가(재사용 가능)|판정 불가(다른 사용자)(OpenCode 만. 기록의 background
+#     셸 도구가 state.metadata.pid 에 적은 정수 pid. 살아 있음은 그 기록의 메시지 시각 뒤에 떴고 ps 의 args 에 그 항목의
+#     state.input.command 앞 40자가 그대로 있는 프로세스, 그 밖의 살아 있는 것은 재사용 가능, kill -0 이 안 되는데 ps 에 있으면
+#     다른 사용자) /
 #     API 오류 <error> <첫 줄>(기록의 마지막 assistant 기록이 API 오류 표식 isApiErrorMessage 일 때) /
 #     미래 시각 흔적 <시각> <경로>(지금+300 보다 늦어 판정에서 뺀 흔적) /
 #     깨움 뒤 응답 <시각> / 깨움 뒤 응답 없음 / 깨움 뒤 응답 판정 불가(<이유>)(--after 를 줄 때만. 응답은 기록의 type
@@ -73,7 +77,8 @@
 #   갱신됐고 보관되지 않은 것, $OPENCODE_SESSION_ID 는 뺀다)을 본다. 이름은 세션 id 에 마지막 idle 을 붙인 것이다.
 #   --agent <ses_...> 의 기록은 그 세션이고(근거 줄 "기록 <db>#<id>", 흔적은 마지막 메시지 시각), task 출력은 그 기록의
 #   background 셸 도구의 state.metadata/title 값 가운데 통째로 sh_ id 인 것의 .../opencode/shell/<키>/<id>.out 이다
-#   (근거 줄 "출력 마지막 줄 <글>").
+#   (근거 줄 "출력 마지막 줄 <글>"). 그 셸 도구의 state.metadata.pid 가 1 보다 큰 정수면 pid 마다 근거 줄
+#   "셸 PID <pid> (<shell id>) <상태>" 를 낸다(정체한 agent 를 바꿀 때 멈출 프로세스는 살아 있음뿐이다).
 #   DB, 쓰는 열, python3 가 없으면 --agent 는 "UNKNOWN <id> - -" 와 "OpenCode 기록을 읽지 못했다(<이유>)", 판정과 --peers 는 exit 2
 #   (ps 로 opencode 프로세스를 못 읽거나 ps 에 opencode 가 없어도 exit 2). 메시지 행이 없는 세션은 근거가 되지 않고(--agent 는 "기록 없음"), 아는 type 이
 #   없거나 메시지를 읽지 못한(깊은 중첩 JSON 등) 세션은 그 세션만 판정 불가다(판정 MAYBE, --peers "기록 판정 불가",
@@ -249,14 +254,31 @@ opencode_record() {
   while IFS=$'\t' read -r k v; do
     case $k in
       empty) rec_note="기록 없음: $rec 에 메시지 행이 없다" ;; last) rec_row="$v $rec" ;; out) outs+=("$v") ;;
-      error) err=$v ;; reply) reply=$v ;;
+      error) err=$v ;; reply) reply=$v ;; pid) shell_pids+=("$v") ;;
     esac
   done <<<"$res"
 }
 
+# shell_pid_state <pid> <기록의 메시지 시각 epoch 초|-> [<기록된 명령>] -- 기록의 셸 pid 가 지금 어떤가. 그 시각 뒤에 떴고
+# args 에 기록된 명령의 앞 40자가 그대로 있는 살아 있는 프로세스만 살아 있음이다(pid 는 재사용된다. 셸이 끝난 뒤 그 pid 를 받은
+# 새 프로세스도 기록 뒤에 뜨니 명령으로 가린다). 뜬 시각은 ps 의 etime 을 읽은 뒤의 지금에서 빼고, etime 이 초 단위라 1초 늦게 잡는다
+shell_pid_state() {
+  local e s m=0
+  if ! kill -0 "$1" 2>/dev/null; then
+    if [ -n "$(ps -o pid= -p "$1" 2>/dev/null)" ]; then echo '판정 불가(다른 사용자)'; else echo 끝남; fi
+    return 0
+  fi
+  e=$(ps -o etime= -p "$1" 2>/dev/null)
+  [ -n "$e" ] || { echo 끝남; return 0; }
+  s=$(awk -v e="$e" -v now="$(date +%s)" 'BEGIN { gsub(/ /, "", e); d = 0; if (index(e, "-")) { split(e, x, "-"); d = x[1]; e = x[2] }
+    m = split(e, t, ":"); print now - (t[m] + 60 * t[m - 1] + (m == 3 ? 3600 * t[1] : 0) + 86400 * d) + 1 }')
+  [ -z "${3-}" ] || case $(ps -ww -o args= -p "$1" 2>/dev/null) in *"${3:0:40}"*) m=1 ;; esac
+  if [ "$m" = 1 ] && [ "$2" != - ] && [ "$s" -ge "$2" ]; then echo 살아 있음; else echo '판정 불가(재사용 가능)'; fi
+}
+
 judge_agent() {
-  local rec rec_row= rec_note= err= reply= now out_rows rows row t latest base age verdict mins o p n
-  local -a outs=() ev=()
+  local rec rec_row= rec_note= err= reply= now out_rows rows row t latest base age verdict mins o p n c
+  local -a outs=() ev=() shell_pids=()
   now=$(date +%s)
   if [ "$HARNESS" = opencode ]; then opencode_record || return 0; else claude_record || return 0; fi
   out_rows=$(stat_rows ${outs[@]+"${outs[@]}"} | clamp_rows "$now")
@@ -287,6 +309,10 @@ judge_agent() {
   fi
   while read -r _ t o; do ev+=("미래 시각 흔적 $(fmt_time "$t") $o"); done < <(printf '%s\n' "$rows" | awk '$1 == "F"')
   for p in ${paths[@]+"${paths[@]}"}; do [ -e "$p" ] || ev+=("경로가 없다: $p"); done
+  for p in ${shell_pids[@]+"${shell_pids[@]}"}; do
+    read -r n o t c <<<"$p"
+    ev+=("셸 PID $n ($o) $(shell_pid_state "$n" "$t" "$c")")
+  done
   while IFS= read -r p; do ev+=("$p"); done < <(procs_on_paths)
   [ -z "$err" ] || ev+=("API 오류 $err")
   if [ "$after" != 0 ]; then

@@ -1,7 +1,7 @@
-# 감시가 끝난 뒤 -- 깨우기, 리포트 뒤의 알림, 사용 한도
+# 감시가 끝난 뒤 -- 깨우기, 리포트 뒤의 알림, 사용 한도, 쉬기
 
 SKILL.md "실행 전반의 원칙" 의 "서브에이전트의 알림과 감시" 에서 감시가 끝나거나, 리포트 뒤에 알림이 오거나, 사용 한도나 API 오류로
-멈췄을 때 읽는다. 감시 명령과 `--path` 는 SKILL.md 의 "감시를 건다" 대로다.
+멈췄거나, 사람이 쉬게 하라고 할 때 읽는다. 감시 명령과 `--path` 는 SKILL.md 의 "감시를 건다" 대로다.
 
 ## 감시가 끝났다
 
@@ -30,10 +30,33 @@ SKILL.md "실행 전반의 원칙" 의 "서브에이전트의 알림과 감시" 
    - `깨움 뒤 응답 없음` 이면(깨워도 반응 없이 정체가 두 번 이어졌다) 옛 agent 를 `TaskStop` 한다(같은 worktree
      에서 둘이 일하면 안 된다). 그다음 6단계의 "원래 서브에이전트가 없다"로 보고 **같은 등급**으로 이어 하기 줄을
      채워 새로 띄우고, 그 줄의 agent id 를 바꾸고 `감시 없음` 으로 적는다. 정체는 `references/regression.md` 의 올림 계기가 아니다.
-     사람에게도 넘기지 않는다(실패 복구는 에이전트 몫).
+     사람에게도 넘기지 않는다(실패 복구는 에이전트 몫). 하네스가 OpenCode 면 `TaskStop` 과 새로 띄우기 대신 아래
+     "OpenCode 에서 옛 agent 를 바꾼다" 의 차례대로 한다.
    - `깨움 뒤 응답 <시각>` 이면 반응한 것이니 1부터 다시 깨운다(상한 없음, `깨움` 을 새 시각으로 고친다).
    - `깨움 뒤 응답 판정 불가(...)` 이면 반응했는지 모르는 것이니 `TaskStop` 하지 않고 1부터 다시 깨운다(모름을
      옛 agent 를 멈출 근거로 쓰지 않는다).
+
+## OpenCode 에서 옛 agent 를 바꾼다
+
+하네스가 OpenCode 면 "깨운다" 4의 `깨움 뒤 응답 없음` 에서 옛 agent 를 `TaskStop` 하고 새로 띄우는 대신 이 차례로 한다.
+Claude Code 의 `TaskStop` 과 worktree 규칙은 그대로다.
+1. `opencode api POST /api/session/<id>/interrupt` 로 그 세션만 멈춘다. interrupt 는 그 세션이 띄운 셸을 죽이지 않는다.
+2. 감시 명령을 `--wait` 없이 한 번 돌려 나온 `셸 PID <pid> (<shell id>) 살아 있음` 줄마다 `kill_tree <pid>` 로 그 pid 의 자손을
+   깊은 것부터 멈추고 그 pid 를 멈춘다. 되는 만큼만 하고, 멈췄는지 기다리지 않는다.
+
+   ```bash
+   kill_tree() { local c; for c in $(pgrep -P "$1"); do kill_tree "$c"; done; kill "$1" 2>/dev/null; }
+   ```
+
+   `opencode` 서비스 pid(comm 이 `opencode` 인 프로세스)는 죽이지 않는다. `판정 불가` 로 나온 pid 는 죽이지 않는다.
+   `프로세스 <pid>` 줄은 `--path` 를 인자에 담은 모든 프로세스라 죽이지 않는다.
+3. 2 바로 뒤에 기다리지 않고 `temp-tree.sh relocate <옛 worktree>` 를 돌려, 그것이 만든 새 worktree(마지막 줄
+   `RELOCATED <새 경로> <브랜치> <sha>`)에서 **같은 등급**으로 이어 하기 줄을 채워 새로 띄운다. relocate 뒤의 옛 worktree 는
+   detached 라 브랜치를 잡지 않으니 옛 agent 와 worktree 를 나눠 쓰지 않는다. worktree 가 없는 agent(grilling, 리뷰어, 재실행)는
+   relocate 없이 새로 띄운다. 진행 목록 그 줄의 agent id 와 worktree 를 바꾸고 `감시 없음` 으로 적는다.
+4. 옛 worktree 는 `--agent <옛 agent id> --path <옛 worktree>` 판정을 `--wait` 없이 새로 돌려 `셸 PID` 줄이 모두 `끝남` 이고
+   `프로세스 <pid>` 줄이 없을 때만 `temp-tree.sh remove <옛 worktree>` 로 치운다. 아니면(`판정 불가` 줄이 있어도) 그대로 두고 리포트의
+   "주인 없이 남은 worktree" 에 적는다.
 
 ## 리포트 뒤의 알림
 
@@ -51,3 +74,7 @@ its own still running` 이 붙는다.
 판정의 근거 줄에 `API 오류` 가 있거나 사용 한도나 API 오류로 멈추면 새로 띄우지 말고,
 풀린 뒤 `SendMessage` 로 "멈춘 자리에서 이어 하라, 끝난 백그라운드 실행의 결과는 다시 돌리지 말라, 지시문의 Output 줄대로 출력은 로그 파일로 받고 필요한 줄만 읽어라, 확인한 것만으로 먼저 보고해도 된다(못 본 것은 미확인으로 적는다)"
 고 보낸다.
+
+## 쉬게 하라면
+
+사람이 쉬게 하라면 서브에이전트와 그 감시를 `TaskStop` 한다. 커밋은 worktree 에 남으니 나중에 `SendMessage` 로 이어 하게 한다.
