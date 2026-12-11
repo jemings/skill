@@ -2403,7 +2403,7 @@ case_copy_prep_static() { # 0단계 사본 준비 항목, 두 지시문 머리�
   sk=$dir/SKILL.md ib=$dir/references/implement-brief.md
   local prep='- **사본 준비**: 시험을 돌리려면 사본에 걸어야 하는 설치물(`node_modules` 등)을 `temp-tree.sh --link` 목록으로, 저장소 밖에서 가져와야 하는 것을 `--copy` 로, uv 프로젝트(`uv.lock` 이 있는 디렉터리)마다 사본 venv 를 `--venv <그 디렉터리>` 로 정한다. Python venv 는 `--link` 하지 않는다(링크한 venv 는 사본이 아니라 주 체크아웃의 코드를 돌린다).'
   local def='`<사본 옵션>` 은 0단계에서 정한 `temp-tree.sh` 의 `--link`/`--copy`/`--venv` 목록이다.'
-  local row='| `temp-tree.sh` | 던져 둘 사본(detached worktree) 만들기와 지우기. 의존성 symlink, 사본 venv(uv), 복사, 표식 파일 | 7, 리뷰어, 구현자 |'
+  local row='| `temp-tree.sh` | 던져 둘 사본(detached worktree) 만들기와 지우기, `relocate`(정체한 agent 의 worktree 옮기기). 의존성 symlink, 사본 venv(uv), 복사, 표식 파일 | 7, 리뷰어, 구현자 |'
   # 모양 규칙, 사본 준비 값은 references/setup.md 로 옮겼다(#109): 0단계에는 가리킴만
   got=$(item_in "$dir/references/setup.md" '^## 모양 규칙, 사본 준비' '^- [*][*]사본 준비[*][*]:' | joined)
   [ "$got" = "$prep " ] || bad "setup.md 사본 준비 항목이 기대한 문장과 같지 않다: $got"
@@ -2417,7 +2417,7 @@ case_copy_prep_static() { # 0단계 사본 준비 항목, 두 지시문 머리�
     case $got in *"$def"*) ;; *) bad "$(basename "$f") 머리(첫 --- 앞)에 <사본 옵션> 정의가 없다" ;; esac
   done
   grep -qF '<--link/--copy 목록>' "$ib" && bad "implement-brief 에 옛 자리표시 <--link/--copy 목록> 이 남아 있다"
-  f=$(grep -F '| `temp-tree.sh` |' "$sk" || true); [ "$f" = "$row" ] || bad "도구 표의 temp-tree.sh 행이 기대한 글 하나가 아니다: $f"
+  f=$(awk '/^## / { exit } { print }' "$sk" | grep -F '| `temp-tree.sh` |' || true); [ "$f" = "$row" ] || bad "도구 표(첫 절 앞)의 temp-tree.sh 행이 기대한 글 하나가 아니다: $f"
   grep -qF ', 사본 <link/copy/venv 목록>, ' "$sk" || bad "상태 블록에 '사본 <link/copy/venv 목록>' 칸이 없다"
 }
 # pr-check 의 CI, 이력, 필수 trailer(#107): 새 문장은 문장 전체를 그 절 안에서만 본다. 7단계 3항, 4항, 7항의 상세는
@@ -2546,7 +2546,7 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
     '- <커밋 보존(rebase, merge)이면> Fix/따라잡기: put the PR back to draft (`gh pr ready --undo`) if it is ready; rebase onto `origin/<base>` (never merge), resolving each conflict so both sides survive; fix each item with a test where one can show it; fold fixes into the commit that introduced the problem; run the checks as the Fix/따라잡기 checks bullet says; `git push --force-with-lease`; update the PR body; report what changed (for a rebase: each conflicted file, resolved mechanically or by meaning) and the new SHA.'
     '- <합침(squash)이면> Fix/따라잡기: put the PR back to draft (`gh pr ready --undo`) if it is ready. Fix each item with a test where one can show it, as new commits on top. Merge `origin/<base>` only when it conflicts with your branch, the request says branch protection requires the branch to be up to date, or the request says `land.sh` reported `base 를 얹은 뒤 패치가 달라졌다`; otherwise do not catch up. When you merge, use `git merge origin/<base>` (never rebase), resolving each conflict so both sides survive. Then run the checks as the Fix/따라잡기 checks bullet says; push (never force-push); update the PR body; report what changed (for a merge: each conflicted file, resolved mechanically or by meaning, or that you did not catch up and why) and the new SHA.'
     '- Next PR: start from the current `origin/<base>` in the same worktree and implement that PR'\''s part of the contract as above.'
-    '- If you were stopped by a usage limit, or woken because you looked stalled, and told to continue: check whether your background runs finished and reuse their results; stop (`TaskStop`) any wait that can never end; rerun only what has none.'
+    '- If you were stopped by a usage limit, or woken because you looked stalled, and told to continue: check whether your background runs finished and reuse their results; stop any wait that can never end (`TaskStop` in Claude Code, in OpenCode kill the PID its start notice gave); rerun only what has none.'
   )
   local report_block=(
     '## Report'
@@ -2645,6 +2645,112 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
   done
   # (h) sequence 카드 전체
   exact_block '(h) sequence 카드' "$(awk '$0 == "### sequence" { f = 1; next } /^### measure/ { f = 0 } f' "$dc")" "${seq_card[@]}"
+}
+# Claude Code 밖의 하네스(#118 PR 3): 새로 넣거나 바꾼 규칙 문장은 문장 전체를 그 절 안에서만 본다(줄바꿈은 한 칸으로 잇는다).
+# 본문 크기 상한 때문에 lifecycle 항목은 disciplines.md 로, 쉬게 하라는 항목은 waking.md 로 옮겼다: 본문에는 가리킴만 있다.
+pre_of() { awk '/^## / { exit } { print }' "$1" | joined; }  # <파일> -- 첫 절 앞의 글
+sent_in() { # <이름> <글> <문장>... -- 문장마다 그 글 안에 통째로 있어야 한다
+  local what=$1 got=$2 s
+  shift 2
+  [ -n "$got" ] || { bad "$what 이 비었다(절이 없다)"; return 0; }
+  for s in "$@"; do
+    case $got in *"$s"*) ;; *) bad "$what 에 문장 '${s:0:70}...' 이 통째로 없다" ;; esac
+  done
+}
+case_harnesses_static() {
+  local dir=$SCRIPTS/.. sk hn wk dc f got
+  sk=$dir/SKILL.md hn=$dir/references/harnesses.md wk=$dir/references/waking.md dc=$dir/references/disciplines.md
+  # (a) SKILL.md: 머리의 가리킴 문장, 원칙 절의 두 가리킴, 등급 절의 하한 문장. 옮긴 글은 본문에 다시 없다
+  sent_in 'SKILL.md 머리' "$(pre_of "$sk")" \
+    'Claude Code 밖의 하네스(스크립트 경로에 `CLAUDE_SKILL_DIR` 변수가 그대로 보이면)는 그 변수를 "Base directory for this skill" 줄의 경로로 바꾸고 `references/harnesses.md` 대로 읽는다.'
+  sent_in "SKILL.md '실행 전반의 원칙' 절" "$(ref_sec "$sk" '실행 전반의 원칙' | joined)" \
+    '- **lifecycle 은 이 스킬이 가진다**: 다른 오케스트레이션 모드, 스킬, 모델 규칙이 같은 세션에 있으면 `references/disciplines.md` 의 "lifecycle" 대로 한다.' \
+    '- 사람이 쉬게 하라면 `references/waking.md` 의 "쉬게 하라면" 대로 한다.'
+  sent_in "SKILL.md '서브에이전트의 크기' 절" "$(ref_sec "$sk" '서브에이전트의 크기 -- model/effort' | joined)" \
+    '가벼움 구현 밖에서 판단이 드는 일의 하한은 `sonnet`/`medium` 이다. 이 스킬이나 서브에이전트 크기를 직접 가리키는 사용자, 저장소 규칙이 정하면 그것을 따른다(pstack 모델 rules 파일은 들지 않는다).'
+  got=$(joined < "$sk")
+  for f in 'setup-pstack 이 쓰는' 'PR 상태는 이 스킬을 따른다' '커밋은 worktree 에 남으니' '들지 않는다 -- "실행 전반의 원칙"'; do
+    case $got in *"$f"*) bad "SKILL.md 에 references 로 옮긴 글 '$f' 가 다시 있다" ;; esac
+  done
+  # (b) disciplines.md 의 lifecycle 절: 옮긴 글 통째로
+  sent_in "disciplines.md 'lifecycle' 절" "$(ref_sec "$dc" 'lifecycle' | joined)" \
+    'SKILL.md "실행 전반의 원칙" 의 lifecycle 항목대로, 다른 오케스트레이션 모드, 스킬, 모델 규칙이 같은 세션에 있을 때 읽는다.' \
+    '다른 오케스트레이션 모드나 스킬(예: poteto-mode)과 그 모델 규칙이 같은 세션에 있어도, 서브에이전트 종류, `model`/`effort`, 지시문, PR 상태는 이 스킬을 따른다.' \
+    'setup-pstack 이 쓰는 pstack 모델 rules 파일(`pstack-models.md`)은 pstack 역할(feature, bug-fix, arena runners 등)의 설정이라 등급 표에 쓰지 않는다.'
+  # (c) waking.md: 머리, 깨운다의 OpenCode 가리킴, OpenCode 갈래(결정 7 차례), 쉬게 하라면
+  sent_in 'waking.md 머리' "$(pre_of "$wk")" \
+    'SKILL.md "실행 전반의 원칙" 의 "서브에이전트의 알림과 감시" 에서 감시가 끝나거나, 리포트 뒤에 알림이 오거나, 사용 한도나 API 오류로 멈췄거나, 사람이 쉬게 하라고 할 때 읽는다.'
+  sent_in "waking.md '깨운다' 절" "$(ref_sec "$wk" '깨운다' | joined)" \
+    '하네스가 OpenCode 면 `TaskStop` 과 새로 띄우기 대신 아래 "OpenCode 에서 옛 agent 를 바꾼다" 의 차례대로 한다.'
+  local w3='1. `opencode api POST /api/session/<id>/interrupt` 로 그 세션만 멈춘다.'
+  local w5='2. 감시 근거 줄에 나온 `프로세스 <pid>`(그 agent 가 띄운 셸이나 명령)만 `kill` 한다.'
+  local w7='3. `temp-tree.sh relocate <옛 worktree>` 가 만든 새 worktree(마지막 줄 `RELOCATED <새 경로> <브랜치> <sha>`)에서 **같은 등급**으로 이어 하기 줄을 채워 새로 띄운다.'
+  got=$(ref_sec "$wk" 'OpenCode 에서 옛 agent 를 바꾼다' | joined)
+  sent_in "waking.md 'OpenCode 에서 옛 agent 를 바꾼다' 절" "$got" \
+    '하네스가 OpenCode 면 "깨운다" 4의 `깨움 뒤 응답 없음` 에서 옛 agent 를 `TaskStop` 하고 새로 띄우는 대신 이 차례로 한다.' \
+    'Claude Code 의 `TaskStop` 과 worktree 규칙은 그대로다.' \
+    "$w3" 'interrupt 는 그 세션이 띄운 셸을 죽이지 않는다.' \
+    "$w5" '`opencode` 서비스 pid(comm 이 `opencode` 인 프로세스)는 죽이지 않는다.' \
+    "$w7" '옛 agent 와 worktree 를 나눠 쓰지 않는다.' \
+    'worktree 가 없는 agent(grilling, 리뷰어, 재실행)는 relocate 없이 새로 띄운다.' \
+    '진행 목록 그 줄의 agent id 와 worktree 를 바꾸고 `감시 없음` 으로 적는다.' \
+    '옛 worktree 는 2의 프로세스가 끝난 뒤 `temp-tree.sh remove <옛 worktree>` 로 치운다.'
+  case $got in *"$w3"*"$w5"*"$w7"*) ;; *) bad "waking.md OpenCode 갈래의 차례가 interrupt -> 프로세스 kill -> relocate 가 아니다" ;; esac
+  sent_in "waking.md '쉬게 하라면' 절" "$(ref_sec "$wk" '쉬게 하라면' | joined)" \
+    '사람이 쉬게 하라면 서브에이전트와 그 감시를 `TaskStop` 한다.' \
+    '커밋은 worktree 에 남으니 나중에 `SendMessage` 로 이어 하게 한다.'
+  # (d) harnesses.md: 머리, 대응 표의 행 통째로, 절마다 문장
+  [ -f "$hn" ] || { bad "references/harnesses.md 가 없다"; return 0; }
+  sent_in 'harnesses.md 머리' "$(pre_of "$hn")" \
+    'SKILL.md 머리의 가리킴 문장대로, 스크립트 경로에 `CLAUDE_SKILL_DIR` 변수가 그대로 보이는 하네스에서 읽는다.' \
+    '지금 대응을 적은 하네스는 OpenCode 다.' \
+    '스킬 본문과 references 는 Claude Code 의 이름을 그대로 쓰니, 그 이름을 만나면 "대응 표" 의 OpenCode 칸대로 바꿔 읽는다.' \
+    '서브에이전트에게 그대로 넘기는 지시문 줄(세 지시문의 `**Waiting**` 줄, implement-brief 의 사용 한도 뒤 이어 하기 줄)은 두 하네스를 함께 적었으니 고치지 않고 넘긴다.'
+  sent_in "harnesses.md '대응 표' 절" "$(ref_sec "$hn" '대응 표' | joined)" \
+    '| 무엇 | Claude Code(본문의 이름) | OpenCode |' \
+    '| 질문 도구 | `AskUserQuestion` | `question` 도구 |' \
+    '| 서브에이전트 | Agent 도구로 띄운 agent 와 그 agent id | `subagent` 도구로 띄운 자식 세션. agent id(`in-flight.sh --agent`, 진행 목록)는 그 세션 id(`ses_...`)다 |' \
+    '| 메시지 | `SendMessage` | `opencode api POST /api/session/<id>/prompt`("다른 세션에 보내는 메시지") |' \
+    '| task 멈춤 | `TaskStop <task id>` | 셸 도구가 그 명령을 띄울 때 알린 `PID` 만 `kill` 한다. 진행 목록의 `감시 <task id>` 에는 셸 id(`sh_...`)와 그 `PID` 를 함께 적는다 |' \
+    '| agent 멈춤 | `TaskStop <agent id>` | `opencode api POST /api/session/<id>/interrupt`(그 세션만 멈춘다). 정체한 agent 는 `references/waking.md` 의 "OpenCode 에서 옛 agent 를 바꾼다" 대로 바꾼다 |' \
+    '| 백그라운드 명령 | Bash 도구의 `run_in_background` | `shell` 도구의 `background: true` |' \
+    '| 스킬 디렉터리 | `${CLAUDE_SKILL_DIR}` | 스킬 본문의 "Base directory for this skill: <경로>" 줄의 경로 |' \
+    '| 알림 본문 | `references/waking.md` 의 본문 글 | "알림" 절 |' \
+    '| 모델 | 등급 표의 `model`/`effort` | "모델" 절 |'
+  sent_in "harnesses.md '다른 세션에 보내는 메시지' 절" "$(ref_sec "$hn" '다른 세션에 보내는 메시지' | joined)" \
+    '본문이 `SendMessage` 로 보내라는 것(MAYBE 질문, 도구 공용화 알림, 깨우기, 끝난 자식 세션에 보내는 이어 하기)은 `opencode api POST /api/session/<id>/prompt` 로 보낸다.' \
+    'OpenCode 세션의 이름(판정과 `--peers` 의 근거)은 세션 id 에 `(마지막 idle ...)` 을 붙인 것이니 `(` 앞의 세션 id 로 보낸다.' \
+    '답은 그 세션의 화면으로만 간다(한 방향이다).' \
+    '보낸 것과 답이 그 세션의 화면에 있다는 것을 보고에 적는다.' \
+    '`opencode api` 는 상태를 읽는 데 쓰지 않는다.' \
+    '판정과 감시는 `in-flight.sh` 가 OpenCode DB 를 읽기 전용으로 읽어 하고, `opencode api` 는 prompt 쓰기와 interrupt 에만 쓴다.'
+  sent_in "harnesses.md '알림' 절" "$(ref_sec "$hn" '알림' | joined)" \
+    'Claude Code 는 `references/waking.md` 의 알림 본문 글(`has not reported yet`, `report was delivered`)로 가른다.' \
+    'OpenCode 에는 그 글이 오지 않으니 그 글로 가르지 않고, 서브에이전트의 `<subagent>` 알림(`state="cancelled"` 등), 백그라운드 셸의 `<shell id state="completed">` 알림, 감시(`in-flight.sh --agent`)의 판정 줄로 가른다.' \
+    '`<subagent>` 알림이 오면 그 agent 를 감시와 같은 `--path` 로 `--wait` 없이 한 번 판정해 그 판정 줄을 보고의 근거로 쓴다(`STALLED` 면 `references/waking.md` 의 "깨운다").' \
+    '`<shell id state="completed">` 알림이 감시 셸의 것이면 그 출력의 판정 줄로 `references/waking.md` 의 "감시가 끝났다" 대로 한다.'
+  sent_in "harnesses.md '모델' 절" "$(ref_sec "$hn" '모델' | joined)" \
+    'Claude Code 밖의 하네스는 0단계에 등급 표의 칸마다 쓸 `provider/model` 을 정해 상태 블록에 적는다.' \
+    '모르면 4단계 라운드에서 묻고 답을 메모리에 남긴다.' \
+    'effort 칸은 버린다.' \
+    'OpenCode 에서는 모델의 variant 가 effort 역할을 한다.' \
+    '그 줄은 상태 블록의 `판단 위임` 줄 앞에 `모델 <등급>/<칸> <provider/model>, ...` 꼴로 둔다.' \
+    '`subagent` 도구의 `model` 에 그 값을 `providerID/modelID` 로 준다(effort 인자는 없다).'
+  sent_in "harnesses.md 'OpenCode 에서 in-flight.sh 판정을 읽는다' 절" "$(ref_sec "$hn" 'OpenCode 에서 in-flight.sh 판정을 읽는다' | joined)" \
+    '0단계 `--where` 는 스킬 루트(`~/.claude/skills`, `~/.config/opencode/skills`, `~/.agents/skills`)의 `agent-dispatch` symlink 대상을 설치본으로 보고, 그 대상에서 돌면 `VERDICT PLUGIN` 을 낸다.' \
+    '`OPENCODE_SESSION_ID` 가 없는 OpenCode(v2.2.5 등)에서는 자기 claim 을 다시 판정하면 `BUSY`(근거 `claim: 세션 - 이 맡았다`)로 보이고 자기 세션이 `--peers` 에 남는다.' \
+    '그 이슈가 진행 목록에 있으면 그 `BUSY` 를 자기 것으로 읽고(FREE 로 읽는다), `--peers` 의 줄은 근거의 worktree 가 진행 목록에 적힌 것이면 자기 세션으로 읽는다.' \
+    '아는 type(`user`, `assistant`, `idle`, `synthetic`, `system`, `compaction`, `shell`)이 하나도 없는 OpenCode 세션이 하나라도 살아 있으면 모든 이슈의 판정이 `MAYBE`(근거 `세션 <이름> 의 OpenCode 기록을 판정하지 못했다(<이유>) -- 그 세션에 물어 확인`)로 오르고, 그 세션을 보관(archive)하면 풀린다.' \
+    '메시지 행이 없는 세션은 건너뛰니 그 세션의 claim 은 `--peers` 에 나오지 않지만, 판정은 claim 파일로 `BUSY`(근거 `claim: 세션 - 이 맡았다`)를 낸다.' \
+    '감시(`--agent <ses_...>`)의 task 출력은 그 세션의 백그라운드 셸 도구 항목에서 `state.metadata.shellID` 가 가리키는 `.../opencode/shell/<키>/<shell id>.out` 이다.' \
+    'v2.3.0 기록(#127)에서 그 항목은 `state.metadata.pid` 도 갖고 `state.title` 은 갖지 않는다.' \
+    '시작 알림 글 `state.content[0].text` 에도 `.out` 경로가 있지만 자유 글이라 판정에 쓰지 않는다.'
+  # (e) 세 지시문의 Waiting 줄: 두 하네스의 백그라운드 실행과 멈추기(그 줄 안에서)
+  for f in "$dir/references/grill-brief.md" "$dir/references/implement-brief.md" "$dir/references/review-brief.md"; do
+    sent_in "$(basename "$f") 의 Waiting 줄" "$(grep -F -- '- **Waiting**:' "$f" || true)" \
+      'run a long command as a background run of your shell tool (in Claude Code the Bash tool'\''s `run_in_background` on the command itself, in OpenCode the shell tool'\''s `background: true` on the command itself).' \
+      'In OpenCode you stop a background run by killing the PID its start notice gave, never the `opencode` process.'
+  done
 }
 
 # ---- 정적 검사 ----
@@ -3050,6 +3156,7 @@ CASES=(
   'pr-check CI, 이력, 필수 trailer 정적 검사:case_pr_check_ci_static'
   'CI 전용 시험의 증명 정적 검사:case_ci_proof_static'
   '시험 범위 정적 검사(내부 고리 좁게, 최종 전체 한 번):case_test_scope_static'
+  '하네스 대응 정적 검사(harnesses.md, waking.md 의 OpenCode 갈래, 옮긴 lifecycle):case_harnesses_static'
   'in-flight 7 6 -> 0바이트 claim 이 판정을 막지 않는다:case_flight_empty_claim_file'
   'in-flight 7 6 -> 깨진 claim 이 판정을 막지 않는다:case_flight_broken_claim_file'
   'in-flight --claim -> 임시 파일이 남지 않고 새 파일로 바뀐다:case_flight_claim_atomic'
