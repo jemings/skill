@@ -109,3 +109,11 @@ id 와 그 이슈에서의 뜻을 적는다. 6단계에서 카드의 **언제**,
 | `show-me-your-work`, `figure-it-out` | 기록은 8단계 착륙 기록에 남긴다 |
 | mattpocock `code-review` 를 더 돌리기 | 리뷰 축과 겹치고 직렬 패스를 늘리며, 이름이 내장 code-review 와 겹친다 |
 | `principle-redesign-from-first-principles` | laziness 와 부딪힌다. grilling 지시문의 "removes the coupling" 줄이 맡는다 |
+
+## lifecycle
+
+SKILL.md "실행 전반의 원칙" 의 lifecycle 항목대로, 다른 오케스트레이션 모드, 스킬, 모델 규칙이 같은 세션에 있을 때 읽는다.
+
+다른 오케스트레이션 모드나 스킬(예: poteto-mode)과 그 모델 규칙이 같은 세션에 있어도, 서브에이전트 종류, `model`/`effort`,
+지시문, PR 상태는 이 스킬을 따른다. setup-pstack 이 쓰는 pstack 모델 rules 파일(`pstack-models.md`)은 pstack 역할(feature,
+bug-fix, arena runners 등)의 설정이라 등급 표에 쓰지 않는다.

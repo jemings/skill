@@ -28,6 +28,9 @@ description: >-
 필요한 스킬(mattpocock-skills): `grilling`, `domain-modeling`, `tdd`, `diagnosing-bugs`. 목록에 플러그인 접두어가
 붙어 있으면 그 이름(`mattpocock-skills:tdd`)으로 부른다. 서브에이전트가 직접 부른다.
 
+Claude Code 밖의 하네스(스크립트 경로에 `CLAUDE_SKILL_DIR` 변수가 그대로 보이면)는 그 변수를 "Base directory for this skill" 줄의
+경로로 바꾸고 `references/harnesses.md` 대로 읽는다.
+
 **스크립트**(`${CLAUDE_SKILL_DIR}/scripts/`). 확정적인 일은 손으로 하지 말고 이것으로 한다. 각 스크립트의 `-h` 가
 인자와 출력의 정본이다.
 
@@ -36,7 +39,7 @@ description: >-
 | `frontier.sh` | 범위 질의 + 담당 필터. 이슈마다 READY/BLOCKED/OTHERS. 막힘은 blocked_by 링크와 본문 맨 앞의 선행 줄 둘 다(본문이면 5열에 사유) | 1, 9 |
 | `in-flight.sh` | 다른 세션이 쥐었는지 판정(BUSY/MAYBE/HELD/FREE), claim/release, `--where`, `--peers`, `--agent`(서브에이전트 정체 판정 WORKING/STALLED/UNKNOWN, `--wait` 로 감시) | 0, 1, 5, 6, 7 |
 | `pr-check.sh` | PR 모양: 열림, draft(`--draft`), 대상, HEAD 일치, 깨끗한 트리, 충돌, `Closes #N`, 금지, 필수 trailer, 금지 경로. 증거 판정: 판정 줄(`--verdict`), 이어 받기(`--carry`/`--may-touch`), CI(HEAD), 이력 -> EVIDENCE OK/FAIL, RERUN, WAIT | 7 |
-| `temp-tree.sh` | 던져 둘 사본(detached worktree) 만들기와 지우기. 의존성 symlink, 사본 venv(uv), 복사, 표식 파일 | 7, 리뷰어, 구현자 |
+| `temp-tree.sh` | 던져 둘 사본(detached worktree) 만들기와 지우기, `relocate`(정체한 agent 의 worktree 옮기기). 의존성 symlink, 사본 venv(uv), 복사, 표식 파일 | 7, 리뷰어, 구현자 |
 | `mutate.sh` | 변이 하나를 걸고 시험을 돌린 뒤 되돌린다. KILLED/SURVIVED | 7, 리뷰어 |
 | `land.sh` | 기록을 이슈에 남기고, ready, 대상 변경, 병합(저장소 착륙 명령 또는 gh), 스택 앞 층 닫기, 뒷정리. 저장소 명령(검사, 병합 전)이 있으면 착륙 tip(커밋 보존은 rebase 와 커밋 패치 판정, squash 는 base 를 merge 로 합치고 고유 diff 판정), 검사, 병합 전 커밋, base 이동 시 재시도 | 8 |
 | `wait-prs.sh` | 사람이 넣어야 하는 PR, 남의 PR 을 지켜본다 | 9 |
@@ -69,15 +72,13 @@ description: >-
     대로 한다. 너도 시험, diff, 서브에이전트 로그는 파일로 받아 판정 줄과 요약만 읽는다(7단계 3항 (a) 와 같다).
     네 파일(지시문, 판정 로그, 네가 돌린 시험 로그, 착륙 기록, `temp-tree.sh` 사본)은 `<세션 scratchpad>/orch/` 에 두고, 어느 agent 의
     worktree 나 scratch 에도 두지 않는다(감시가 네 파일을 그 agent 의 흔적으로 센다).
-  - 사람이 쉬게 하라면 서브에이전트와 그 감시를 `TaskStop` 한다. 커밋은 worktree 에 남으니 나중에 `SendMessage` 로
-    이어 하게 한다.
+  - 사람이 쉬게 하라면 `references/waking.md` 의 "쉬게 하라면" 대로 한다.
 - **PR 에는 쓰지 않는다**: 너와 서브에이전트는 PR 에 댓글, 리뷰, 답글을 달지 않고 thread 를 resolve 하지 않는다.
   push, draft 전환, 본문 수정, `land.sh` 의 스택 닫기 댓글은 된다. 검증 기록과 결정은 이슈에 남긴다.
 - **확정적인 일은 스크립트로**: 같은 손 절차를 두 번째 하려 하면 이 스킬의 스크립트에 있는지 먼저 보고, 없으면 `references/run-issues.md` 의
   "저장소 도구를 공용화한다"를 따른다.
-- **lifecycle 은 이 스킬이 가진다**: 다른 오케스트레이션 모드나 스킬(예: poteto-mode)과 그 모델 규칙이 같은 세션에
-  있어도, 서브에이전트 종류, `model`/`effort`, 지시문, PR 상태는 이 스킬을 따른다. setup-pstack 이 쓰는 pstack 모델
-  rules 파일(`pstack-models.md`)은 pstack 역할(feature, bug-fix, arena runners 등)의 설정이라 등급 표에 쓰지 않는다.
+- **lifecycle 은 이 스킬이 가진다**: 다른 오케스트레이션 모드, 스킬, 모델 규칙이 같은 세션에 있으면 `references/disciplines.md` 의
+  "lifecycle" 대로 한다.
 - **규율 카드**: 일하는 방법(가장 작은 변경, 자료 모양 먼저, 경계 검사, 근본 원인, 검사로 끝나는 단위, 수치 검증)은
   [`references/disciplines.md`](references/disciplines.md) 의 카드 여섯 장이다. 2, 5, 6, 7단계가 쓴다.
 
@@ -97,7 +98,7 @@ description: >-
 - **가벼움 구현은 `haiku`/`max` 다.** 지시문에 바꿀 자리와 완료 기준을 빠짐없이 적고 "계약서에 없는 판단이 필요하면
   멈추고 보고하라"를 넣는다. 멈추면 한 칸 올려(보통) 다시 보낸다.
 - 가벼움 구현 밖에서 판단이 드는 일의 하한은 `sonnet`/`medium` 이다. 이 스킬이나 서브에이전트 크기를 직접 가리키는 사용자, 저장소 규칙이
-  정하면 그것을 따른다(pstack 모델 rules 파일은 여기 들지 않는다 -- "실행 전반의 원칙").
+  정하면 그것을 따른다(pstack 모델 rules 파일은 들지 않는다).
 - **한 칸 올려 다시 보낸다**: 난이도로 멈췄다, 리포트에 틀린 주장이 여럿이다, 완료 기준을 못 채웠다, 검수에서
   되돌려도 같은 지적이 풀리지 않는다고 판단했다. `SendMessage` 로는 등급을 바꿀 수 없으니 새로 띄우고 이어 하기 줄(6단계)을 채운다. 그 줄의
   `Failed premise` 칸에(grilling 이면 grill-brief 의 한 칸 올린 grilling 줄에) **실패한 전제**(앞 시도가 기댄 가정과 그것이 틀렸다는
