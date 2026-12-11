@@ -78,6 +78,27 @@ A copy made with `npx skills add` is never updated, and the unprefixed
 If you use a plugin, delete the copy (`~/.claude/skills/<name>` and whatever it
 links to).
 
+## agent-dispatch in OpenCode
+
+`agent-dispatch` also runs in OpenCode. Install it by symlinking its skill
+directory from a clone of this repository into an OpenCode skill root
+(`~/.config/opencode/skills`, `~/.agents/skills` or `~/.claude/skills`):
+
+```sh
+git clone https://github.com/jemings/skill.git ~/src/skill
+mkdir -p ~/.config/opencode/skills
+ln -s ~/src/skill/plugins/agent-dispatch/skills/agent-dispatch ~/.config/opencode/skills/agent-dispatch
+```
+
+Update it with `git -C ~/src/skill pull`. Step 0 of the skill
+(`in-flight.sh --where`) reports `VERDICT PLUGIN` when it runs from the link
+target. Prefer `~/.config/opencode/skills`: Claude Code also reads
+`~/.claude/skills`, where the link is an unprefixed copy (see above). The skill
+still needs `gh`, `jq`, `python3` (to read OpenCode session records) and the
+mattpocock-skills skills in a skill root. How the skill maps Claude Code tool
+names to OpenCode is in
+[`references/harnesses.md`](plugins/agent-dispatch/skills/agent-dispatch/references/harnesses.md).
+
 ## statusline-kit — statusline setup
 
 Installs the statusline (model · cwd/branch · context usage · session token
