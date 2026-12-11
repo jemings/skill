@@ -41,14 +41,22 @@ SKILL.md "실행 전반의 원칙" 의 "서브에이전트의 알림과 감시" 
 하네스가 OpenCode 면 "깨운다" 4의 `깨움 뒤 응답 없음` 에서 옛 agent 를 `TaskStop` 하고 새로 띄우는 대신 이 차례로 한다.
 Claude Code 의 `TaskStop` 과 worktree 규칙은 그대로다.
 1. `opencode api POST /api/session/<id>/interrupt` 로 그 세션만 멈춘다. interrupt 는 그 세션이 띄운 셸을 죽이지 않는다.
-2. 감시 명령을 `--wait` 없이 한 번 돌려 나온 `셸 PID <pid> (<shell id>) 살아 있음` 줄의 프로세스만 멈춘다. 그 pid 마다
-   `pkill -P <pid>` 로 자식을 먼저 멈추고 `kill <pid>` 한다. `opencode` 서비스 pid(comm 이 `opencode` 인 프로세스)는 죽이지
-   않는다. `프로세스 <pid>` 줄은 `--path` 를 인자에 담은 모든 프로세스라 참고로만 읽고 죽이지 않는다.
-3. 같은 명령을 다시 돌려 `셸 PID` 줄이 모두 `끝남` 이면 `temp-tree.sh relocate <옛 worktree>` 가 만든 새 worktree(마지막 줄
-   `RELOCATED <새 경로> <브랜치> <sha>`)에서 **같은 등급**으로 이어 하기 줄을 채워 새로 띄운다. 살아 있는 것이 남으면 2를 다시
-   한다. 옛 agent 와 worktree 를 나눠 쓰지 않는다. worktree 가 없는 agent(grilling, 리뷰어, 재실행)는 relocate 없이 새로 띄운다.
-   진행 목록 그 줄의 agent id 와 worktree 를 바꾸고 `감시 없음` 으로 적는다. 옛 worktree 는 `temp-tree.sh remove <옛 worktree>` 로
-   치운다.
+2. 감시 명령을 `--wait` 없이 한 번 돌려 나온 `셸 PID <pid> (<shell id>) 살아 있음` 줄마다 `kill_tree <pid>` 로 그 pid 의 자손을
+   깊은 것부터 멈추고 그 pid 를 멈춘다. 되는 만큼만 하고, 멈췄는지 기다리지 않는다.
+
+   ```bash
+   kill_tree() { local c; for c in $(pgrep -P "$1"); do kill_tree "$c"; done; kill "$1" 2>/dev/null; }
+   ```
+
+   `opencode` 서비스 pid(comm 이 `opencode` 인 프로세스)는 죽이지 않는다. `판정 불가` 로 나온 pid 는 죽이지 않는다.
+   `프로세스 <pid>` 줄은 `--path` 를 인자에 담은 모든 프로세스라 죽이지 않는다.
+3. 2 바로 뒤에 기다리지 않고 `temp-tree.sh relocate <옛 worktree>` 를 돌려, 그것이 만든 새 worktree(마지막 줄
+   `RELOCATED <새 경로> <브랜치> <sha>`)에서 **같은 등급**으로 이어 하기 줄을 채워 새로 띄운다. relocate 뒤의 옛 worktree 는
+   detached 라 브랜치를 잡지 않으니 옛 agent 와 worktree 를 나눠 쓰지 않는다. worktree 가 없는 agent(grilling, 리뷰어, 재실행)는
+   relocate 없이 새로 띄운다. 진행 목록 그 줄의 agent id 와 worktree 를 바꾸고 `감시 없음` 으로 적는다.
+4. 옛 worktree 는 `--agent <옛 agent id> --path <옛 worktree>` 판정을 `--wait` 없이 새로 돌려 `셸 PID <pid> (<shell id>) 살아 있음`
+   줄도 `프로세스 <pid>` 줄도 없을 때만 `temp-tree.sh remove <옛 worktree>` 로 치운다. 하나라도 있으면 그대로 두고 리포트의
+   "주인 없이 남은 worktree" 에 적는다.
 
 ## 리포트 뒤의 알림
 

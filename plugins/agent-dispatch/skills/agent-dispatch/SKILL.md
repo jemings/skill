@@ -327,7 +327,7 @@ Fix 나 따라잡기가 돌아오면 [`references/inspection.md`](references/ins
 **상태 블록**: 맥락이 요약되면 기억할 수 있는 것은 이것뿐이다. 보고 끝에 두고, 진행 목록이 바뀔 때마다 다시 낸다.
 
 ```
-위치 <VERDICT>, <답|해당 없음>
+위치 <VERDICT>, <답|해당 없음>[, 세션 <id>]
 범위 <지도 #M | 질의 "q">, 담당 <me|조건>, base <b>, 착륙 <--via '<명령>' | gh[ --check '<명령>'][ --pre-merge '<명령>'][ --push-env K=V]...>, 병합 <rebase|squash|merge>, 라벨 <셋>, 모양 <forbid, require 목록, 판정 무관 ERE, CI 필수 목록|없음>, 사본 <link/copy/venv 목록>, 원칙 <한 줄>
 판단 위임 <없음 | "<사람의 말>" <YYYY-MM-DD>>
 처리한 착륙: #<PR>(#<이슈>[, 범위 밖 버그][, 유발 #<n>]) ...
