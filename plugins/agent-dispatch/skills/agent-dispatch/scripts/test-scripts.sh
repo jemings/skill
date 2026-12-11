@@ -1608,7 +1608,7 @@ case_oc_agent_shell_pid() { # background 셸의 state.metadata.pid 마다 셸 PI
   PEER_PIDS+=("$!"); other=$!
   true & dead=$!; wait "$dead"
   oc_session ses_sub ses_a "$PWT"
-  oc_shell ses_sub "$OC_NOW" "$PWT" 'npm test' '' "{\"shellID\":\"sh_mine1\",\"pid\":$mine}"
+  oc_shell ses_sub "$OC_NOW" "$PWT" 'sleep 60' '' "{\"shellID\":\"sh_mine1\",\"pid\":$mine}"
   oc_shell ses_sub "$OC_NOW" "$PWT" 'make' '' "{\"shellID\":\"sh_done1\",\"pid\":$dead}"
   oc_shell ses_sub "$OC_NOW" "$PWT" 'ls' '' "{\"shellID\":\"sh_fg1\",\"pid\":$other}" false
   oc_build
@@ -1672,7 +1672,7 @@ case_oc_agent_shell_pid_reuse() { # 그 기록의 메시지 시각보다 먼저 
   oc_session ses_sub ses_a "$PWT"
   # 기록은 LIVE 가 뜨고 2분 뒤다(시계 차이 허용 안이라 흔적은 지금으로 깎인다)
   oc_shell ses_sub "$(( OC_NOW + 120000 ))" "$PWT" 'make' '' "{\"shellID\":\"sh_old1\",\"pid\":$LIVE}"
-  oc_shell ses_sub "$OC_NOW" "$PWT" 'npm test' '' "{\"shellID\":\"sh_new1\",\"pid\":$mine}"
+  oc_shell ses_sub "$OC_NOW" "$PWT" 'sleep 60' '' "{\"shellID\":\"sh_new1\",\"pid\":$mine}"
   oc_build
   run_oc_agent ses_sub
   expect_rc 0; expect_err_empty
@@ -1691,6 +1691,34 @@ case_oc_agent_shell_pid_other_user() { # 다른 사용자의 프로세스(kill -
   run_oc_agent ses_sub
   expect_rc 0; expect_err_empty
   expect_out_has "    셸 PID $rp (sh_r1) 판정 불가(다른 사용자)"
+}
+case_oc_agent_shell_pid_reuse_old() { # 하루 전 기록의 pid 를 지금 뜬 남의 프로세스(sleep)가 쓴다. 기록 시각 뒤에 떴어도 args 에 기록된 명령이 없으면 살아 있음이 아니다
+  oc_setup || return 0
+  live_pid
+  oc_session ses_sub ses_a "$PWT"
+  oc_shell ses_sub "$(( OC_NOW - 86400000 ))" "$PWT" 'make' '' "{\"shellID\":\"sh_old1\",\"pid\":$LIVE}"
+  oc_build
+  run_oc_agent ses_sub --path "$PWT"
+  expect_rc 0; expect_err_empty
+  expect_out_has "    셸 PID $LIVE (sh_old1) 판정 불가(재사용 가능)"
+  peers_teardown
+}
+case_oc_agent_shell_pid_command() { # 기록 시각 뒤에 뜨고 args 에 기록된 명령이 있는 프로세스는 살아 있음이다. 기록된 명령은 앞 40자만 맞으면 된다
+  oc_setup || return 0
+  local head='sleep 60; : 0123456789abcdefghijklmnopqrstuvwxyz' p i
+  live_pid
+  bash -c "$head first" >/dev/null 2>&1 & p=$!; PEER_PIDS+=("$p")
+  for i in 1 2 3 4 5 6 7 8 9 10; do case $(ps -o args= -p "$p") in *"$head first"*) break ;; esac; sleep 0.1; done
+  oc_session ses_sub ses_a "$PWT"
+  oc_shell ses_sub "$OC_NOW" "$PWT" 'sleep 60' '' "{\"shellID\":\"sh_c1\",\"pid\":$LIVE}"
+  # args 의 뒤는 기록과 다르다(앞 40자 'sleep 60; : 0123456789abcdefghijklmnopqr' 만 같다)
+  oc_shell ses_sub "$OC_NOW" "$PWT" "$head second" '' "{\"shellID\":\"sh_c2\",\"pid\":$p}"
+  oc_build
+  run_oc_agent ses_sub
+  expect_rc 0; expect_err_empty
+  expect_out_has "    셸 PID $LIVE (sh_c1) 살아 있음"
+  expect_out_has "    셸 PID $p (sh_c2) 살아 있음"
+  pkill -P "$p" 2>/dev/null; peers_teardown
 }
 case_waking_kill_tree() { # waking.md 의 kill_tree 가 셸 pid 의 자손을 손자까지 멈춘다(pkill -P 와 kill 은 손자를 남긴다)
   command -v pgrep >/dev/null || { echo "SKIP pgrep 없음: $CASE"; SKIP=$((SKIP + 1)); return 0; }
@@ -2797,12 +2825,12 @@ case_harnesses_static() {
       | grep -F -- '- `깨움 뒤 응답 없음` 이면' || true)
   sent_in "waking.md '깨운다' 의 '깨움 뒤 응답 없음' 항목" "$got" \
     '하네스가 OpenCode 면 `TaskStop` 과 새로 띄우기 대신 아래 "OpenCode 에서 옛 agent 를 바꾼다" 의 차례대로 한다.'
-  # OpenCode 갈래: 1 interrupt, 2 셸 PID 살아 있음 줄만 kill_tree, 3 프로세스를 기다리지 않고 relocate, 4 판정이 깨끗할 때만 remove
+  # OpenCode 갈래: 1 interrupt, 2 셸 PID 살아 있음 줄만 kill_tree, 3 프로세스를 기다리지 않고 relocate, 4 셸 PID 가 모두 끝남이고 프로세스 줄이 없을 때만 remove
   local wk1='1. `opencode api POST /api/session/<id>/interrupt` 로 그 세션만 멈춘다. interrupt 는 그 세션이 띄운 셸을 죽이지 않는다.'
   local wk2='2. 감시 명령을 `--wait` 없이 한 번 돌려 나온 `셸 PID <pid> (<shell id>) 살아 있음` 줄마다 `kill_tree <pid>` 로 그 pid 의 자손을 깊은 것부터 멈추고 그 pid 를 멈춘다.'
   local wk3='3. 2 바로 뒤에 기다리지 않고 `temp-tree.sh relocate <옛 worktree>` 를 돌려, 그것이 만든 새 worktree(마지막 줄 `RELOCATED <새 경로> <브랜치> <sha>`)에서 **같은 등급**으로 이어 하기 줄을 채워 새로 띄운다. relocate 뒤의 옛 worktree 는 detached 라 브랜치를 잡지 않으니 옛 agent 와 worktree 를 나눠 쓰지 않는다. worktree 가 없는 agent(grilling, 리뷰어, 재실행)는 relocate 없이 새로 띄운다. 진행 목록 그 줄의 agent id 와 worktree 를 바꾸고 `감시 없음` 으로 적는다.'
-  local wk4rm='옛 worktree 는 `--agent <옛 agent id> --path <옛 worktree>` 판정을 `--wait` 없이 새로 돌려 `셸 PID <pid> (<shell id>) 살아 있음` 줄도 `프로세스 <pid>` 줄도 없을 때만 `temp-tree.sh remove <옛 worktree>` 로 치운다.'
-  local wk4="4. $wk4rm"' 하나라도 있으면 그대로 두고 리포트의 "주인 없이 남은 worktree" 에 적는다.'
+  local wk4rm='옛 worktree 는 `--agent <옛 agent id> --path <옛 worktree>` 판정을 `--wait` 없이 새로 돌려 `셸 PID` 줄이 모두 `끝남` 이고 `프로세스 <pid>` 줄이 없을 때만 `temp-tree.sh remove <옛 worktree>` 로 치운다.'
+  local wk4="4. $wk4rm"' 아니면(`판정 불가` 줄이 있어도) 그대로 두고 리포트의 "주인 없이 남은 worktree" 에 적는다.'
   local wknk='`판정 불가` 로 나온 pid 는 죽이지 않는다.'
   local wkfn='kill_tree() { local c; for c in $(pgrep -P "$1"); do kill_tree "$c"; done; kill "$1" 2>/dev/null; }'
   got=$(ref_sec "$wk" 'OpenCode 에서 옛 agent 를 바꾼다' | joined)
@@ -2816,7 +2844,7 @@ case_harnesses_static() {
   for f in '2를 다시' '모두 `끝남` 이면' 'pkill -P' '참고로만'; do
     case $got in *"$f"*) bad "waking.md OpenCode 갈래에 옛 차례의 글 '$f' 가 남았다(프로세스를 기다리는 문)" ;; esac
   done
-  # 차례 항목 통째로(코드 블록은 빼고 이어 붙인 줄): 3 에 프로세스 문이 없고, 4 는 두 줄이 모두 없을 때만 remove
+  # 차례 항목 통째로(코드 블록은 빼고 이어 붙인 줄): 3 에 프로세스 문이 없고, 4 는 셸 PID 가 모두 끝남이고 프로세스 줄이 없을 때만 remove
   got=$(ref_sec "$wk" 'OpenCode 에서 옛 agent 를 바꾼다' | awk '/^ *```/ { c = !c; next } !c' \
       | awk '/^[0-9]+\. / { if (s != "") print s; s = $0; next } s != "" && $0 != "" { sub(/^ +/, " "); s = s $0 } END { if (s != "") print s }')
   [ "$(printf '%s\n' "$got" | grep -c '^[0-9]\. ')" = 4 ] || bad "waking.md OpenCode 갈래의 차례가 넷이 아니다: '$got'"
@@ -2877,7 +2905,8 @@ case_harnesses_static() {
     '감시(`--agent <ses_...>`)의 task 출력은 그 세션의 백그라운드 셸 도구 항목에서 `state.metadata.shellID` 가 가리키는 `.../opencode/shell/<키>/<shell id>.out` 이다.' \
     'v2.3.0 기록(#127)에서 그 항목은 `state.metadata.pid` 도 갖고 `state.title` 은 갖지 않는다.' \
     '감시는 그 항목의 `state.metadata.pid`(1 보다 큰 정수만)마다 `셸 PID <pid> (<shell id>) <상태>` 근거 줄을 낸다.' \
-    '상태는 그 pid 의 프로세스가 그 기록의 메시지 시각 뒤에 떴으면 `살아 있음`, 그 전에 떴으면 `판정 불가(재사용 가능)`, 다른 사용자의 것이면 `판정 불가(다른 사용자)`, 없으면 `끝남` 이다.' \
+    '상태는 그 pid 의 프로세스가 없으면 `끝남`, 다른 사용자의 것이면 `판정 불가(다른 사용자)`, 그 밖에는 `살아 있음` 이나 `판정 불가(재사용 가능)` 이다.' \
+    '`살아 있음` 은 그 프로세스가 그 기록의 메시지 시각 뒤에 떴고 `ps` 의 args 에 그 항목의 `state.input.command` 앞 40자가 그대로 들어 있을 때만이고, 둘 중 하나라도 아니면 `판정 불가(재사용 가능)` 다.' \
     '`판정 불가` 는 이 세션의 셸이라고 가릴 수 없다는 뜻이라 그 pid 를 멈추지 않는다.' \
     '시작 알림 글 `state.content[0].text` 에도 `.out` 경로가 있지만 자유 글이라 판정에 쓰지 않는다.'
   # 자기 세션 id(OPENCODE_SESSION_ID 가 없을 때)는 진행 목록으로 가리지 않고 사람에게 묻는다. 0단계의 가리킴은 setup.md 에(본문 크기 상한)
@@ -3322,6 +3351,8 @@ CASES=(
   'in-flight OpenCode --agent -> 같은 셸이 기록에 두 번 나와도 셸 PID 근거 줄은 하나:case_oc_agent_shell_pid_dedupe'
   'in-flight OpenCode --agent -> 기록 시각보다 먼저 뜬 프로세스의 pid 는 판정 불가(재사용 가능):case_oc_agent_shell_pid_reuse'
   'in-flight OpenCode --agent -> 다른 사용자의 프로세스 pid 는 판정 불가(다른 사용자):case_oc_agent_shell_pid_other_user'
+  'in-flight OpenCode --agent -> 하루 전 기록의 pid 를 쓰는 남의 프로세스는 판정 불가(재사용 가능):case_oc_agent_shell_pid_reuse_old'
+  'in-flight OpenCode --agent -> 기록 시각 뒤에 뜨고 args 에 기록된 명령(앞 40자)이 있으면 살아 있음:case_oc_agent_shell_pid_command'
   'waking.md 의 kill_tree 는 셸 pid 의 손자까지 멈춘다:case_waking_kill_tree'
   'in-flight OpenCode --agent -> title 이 통째로 sh_ id 면 흔적:case_oc_shell_id_title'
   'in-flight OpenCode --agent -> metadata 안쪽 값이 통째로 sh_ id 면 흔적:case_oc_shell_id_metadata_nested'
