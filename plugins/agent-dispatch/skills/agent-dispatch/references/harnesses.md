@@ -52,9 +52,11 @@ Claude Code 밖의 하네스는 0단계에 등급 표의 칸마다 쓸 `provider
 0단계 `--where` 는 스킬 루트(`~/.claude/skills`, `~/.config/opencode/skills`, `~/.agents/skills`)의 `agent-dispatch` symlink
 대상을 설치본으로 보고, 그 대상에서 돌면 `VERDICT PLUGIN` 을 낸다.
 
-`OPENCODE_SESSION_ID` 가 없는 OpenCode(v2.2.5 등)에서는 자기 claim 을 다시 판정하면 `BUSY`(근거 `claim: 세션 - 이 맡았다`)로
-보이고 자기 세션이 `--peers` 에 남는다. 그 이슈가 진행 목록에 있으면 그 `BUSY` 를 자기 것으로 읽고(FREE 로 읽는다), `--peers` 의
-줄은 근거의 worktree 가 진행 목록에 적힌 것이면 자기 세션으로 읽는다.
+`OPENCODE_SESSION_ID` 가 없는 OpenCode(v2.2.5 등)에서는 `in-flight.sh` 가 자기 세션을 가리지 못해, 자기 claim 은 `BUSY`(근거
+`claim: 세션 - 이 맡았다`)로, 자기 세션의 사람 지시는 `MAYBE` 로 판정을 올리고 자기 세션이 `--peers` 에 남는다. 그래서
+`OPENCODE_SESSION_ID` 가 없으면 0단계에 늘 `AskUserQuestion` 으로 사람에게 이 세션(오케스트레이터)의 id 를 묻는다(`--peers` 가 낸
+세션 이름을 후보로 보여도 된다). 답은 상태 블록 `위치` 줄 끝에 `, 세션 <id>` 로 적고, 그 뒤의 `in-flight.sh` 는 모두
+`OPENCODE_SESSION_ID=<그 id>` 를 앞에 붙여 돌린다.
 
 아는 type(`user`, `assistant`, `idle`, `synthetic`, `system`, `compaction`, `shell`)이 하나도 없는 OpenCode 세션이 하나라도 살아
 있으면 모든 이슈의 판정이 `MAYBE`(근거 `세션 <이름> 의 OpenCode 기록을 판정하지 못했다(<이유>) -- 그 세션에 물어 확인`)로 오르고,
