@@ -22,8 +22,8 @@ SKILL.md 머리의 가리킴 문장대로, 스크립트 경로에 `CLAUDE_SKILL_
 ## 다른 세션에 보내는 메시지
 
 본문이 `SendMessage` 로 보내라는 것(MAYBE 질문, 도구 공용화 알림, 깨우기, 끝난 자식 세션에 보내는 이어 하기)은
-`opencode api POST /api/session/<id>/prompt` 로 보낸다. OpenCode 세션의 이름(판정과 `--peers` 의 근거)은 세션 id 에
-`(마지막 idle ...)` 을 붙인 것이니 `(` 앞의 세션 id 로 보낸다. 답은 그 세션의 화면으로만 간다(한 방향이다). 보낸 것과 답이
+`opencode api POST /api/session/<id>/prompt` 로 보낸다. OpenCode 세션의 이름(판정과 `--peers` 의 근거)은 세션 id 이고,
+마지막 idle 이 있으면 뒤에 `(마지막 idle ...)` 이 붙으니 `(` 앞의 세션 id 로 보낸다. 답은 그 세션의 화면으로만 간다(한 방향이다). 보낸 것과 답이
 그 세션의 화면에 있다는 것을 보고에 적는다.
 
 `opencode api` 는 상태를 읽는 데 쓰지 않는다. 판정과 감시는 `in-flight.sh` 가 OpenCode DB 를 읽기 전용으로 읽어 하고,
@@ -58,9 +58,11 @@ Claude Code 밖의 하네스는 0단계에 등급 표의 칸마다 쓸 `provider
 
 아는 type(`user`, `assistant`, `idle`, `synthetic`, `system`, `compaction`, `shell`)이 하나도 없는 OpenCode 세션이 하나라도 살아
 있으면 모든 이슈의 판정이 `MAYBE`(근거 `세션 <이름> 의 OpenCode 기록을 판정하지 못했다(<이유>) -- 그 세션에 물어 확인`)로 오르고,
-그 세션을 보관(archive)하면 풀린다. 메시지 행이 없는 세션은 건너뛰니 그 세션의 claim 은 `--peers` 에 나오지 않지만, 판정은
+그 세션이 보관(archive)되면 풀린다. 그때는 사람에게 그 세션을 보관해 달라고 묻는다(`opencode api` 는 prompt 쓰기와 interrupt 에만
+쓰니 네가 보관하지 않는다). 메시지 행이 없는 세션은 건너뛰니 그 세션의 claim 은 `--peers` 에 나오지 않지만, 판정은
 claim 파일로 `BUSY`(근거 `claim: 세션 - 이 맡았다`)를 낸다.
 
 감시(`--agent <ses_...>`)의 task 출력은 그 세션의 백그라운드 셸 도구 항목에서 `state.metadata.shellID` 가 가리키는
 `.../opencode/shell/<키>/<shell id>.out` 이다. v2.3.0 기록(#127)에서 그 항목은 `state.metadata.pid` 도 갖고 `state.title` 은
-갖지 않는다. 시작 알림 글 `state.content[0].text` 에도 `.out` 경로가 있지만 자유 글이라 판정에 쓰지 않는다.
+갖지 않는다. 시작 알림 글 `state.content[0].text` 에도 `.out` 경로가 있지만 자유 글이라 판정에 쓰지 않는다. 감시는 그 항목의
+`state.metadata.pid`(정수만)마다 `셸 PID <pid> (<shell id>) 살아 있음` 이나 `셸 PID <pid> (<shell id>) 끝남` 근거 줄을 낸다.
