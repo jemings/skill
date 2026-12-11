@@ -15,7 +15,8 @@
 #     줄마다 "<키>\t<값>": empty -(메시지 행이 없다) / last <마지막 메시지의 epoch 초> / out <background 셸 도구의 state.metadata(안쪽까지),
 #     state.title 값 가운데 통째로 sh_ id 인 것의 .out 경로>(있는 것만) /
 #     pid <background 셸 도구의 state.metadata.pid(1 보다 큰 정수만)> <그 항목의 sh_ id|-> <그 항목이 처음 나온 메시지 행의
-#     time_created 의 epoch 초|->(같은 pid 와 sh_ id 는 한 번) / error <마지막 assistant 의 error> /
+#     time_created 의 epoch 초|-> <그 항목의 state.input.command(탭, 줄바꿈은 빈칸으로, 200자까지. 없으면 빈 값)>
+#     (같은 pid 와 sh_ id 는 한 번) / error <마지막 assistant 의 error> /
 #     reply <after 이후 마지막 assistant time.created 의 epoch 초|-> <time.created 를 못 읽은 assistant 수>(after 가 0 이 아닐 때만).
 #     그 세션이 없으면 exit 4, 아는 type 이 없으면 exit 3.
 #
@@ -131,6 +132,14 @@ def own_shell_pid(it):
     return p if type(p) is int and p > 1 else None
 
 
+def shell_command(it):
+    # 기록된 셸 명령 한 줄. 부르는 쪽은 그 앞 40자가 pid 의 args 에 있어야 그 셸로 본다
+    c = it["state"]["input"].get("command")
+    if not isinstance(c, str):
+        return ""
+    return c.replace("\t", " ").replace("\r", " ").replace("\n", " ").strip()[:200]
+
+
 def messages(con, sid, limit=-1):
     return con.execute(
         "select type, time_created, data from (select type, time_created, data, id from session_message"
@@ -237,12 +246,12 @@ def agent_lines(con, data, sid, after):
             # 부르는 쪽은 그 시각보다 먼저 뜬 프로세스를 재사용된 pid 로 본다. 행은 시각 차례라 처음 나온 행의 시각이 남는다
             p, s = own_shell_pid(it), (ids[0] if ids else "-")
             if p is not None and all(q[:2] != (p, s) for q in pids):
-                pids.append((p, s, t // 1000 if type(t) is int else "-"))
+                pids.append((p, s, t // 1000 if type(t) is int else "-", shell_command(it)))
     for s in shell_ids:
         for path in sorted(glob.glob(os.path.join(glob.escape(data), "shell", "*", s + ".out"))):
             lines.append("out\t%s" % path)
-    for p, s, t in pids:
-        lines.append("pid\t%s %s %s" % (p, s, t))
+    for p, s, t, c in pids:
+        lines.append(("pid\t%s %s %s %s" % (p, s, t, c)).rstrip())
     if assistants and assistants[-1].get("error"):
         lines.append("error\t%s" % error_text(assistants[-1]["error"]))
     if after:
