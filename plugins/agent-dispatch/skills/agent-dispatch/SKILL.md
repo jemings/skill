@@ -133,6 +133,7 @@ bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --where
 - **모양 규칙**, **사본 준비**: [`references/setup.md`](references/setup.md) 대로 정한다.
 - **원칙**: 서브에이전트에게 넘길 상시 선호(기각한 안을 다시 권하지 않는다, 땜질보다 구조 등).
 - **판단 위임**: 사람이 묻지 말고 정하라고 판단을 맡겼으면 그 말을 인용하고 날짜를 적는다. 없으면 `없음`.
+- **멈춤**: [`references/setup.md`](references/setup.md) 의 "멈춤" 대로 정한다.
 
 ## 1. frontier 를 고르고 나눈다
 
@@ -140,8 +141,8 @@ bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --where
 bash "${CLAUDE_SKILL_DIR}/scripts/frontier.sh" --repo <owner>/<repo> (--map <M> | --query '<조건>') [--me <login>]
 ```
 
-`READY` 가운데 `needs-triage` 인 것과, `ready-for-agent` 인데 열린 PR 이 없는 것이 이번 frontier 다. 진행 목록에 있는
-이슈와 사람이 범위에서 뺀 이슈는 뺀다. `OTHERS` 는 넣지 않고, 지도 실행이면 마지막 보고에 `담당 밖(...)` 으로 적는다.
+`READY` 가운데 `needs-triage` 인 것과, `ready-for-agent` 인데 열린 PR 이 없는 것이 이번 frontier 다(`멈춤 계약` 이면 `references/contract.md` 의 "인계" 대로 거른다).
+진행 목록에 있는 이슈와 사람이 범위에서 뺀 이슈는 뺀다. `OTHERS` 는 넣지 않고, 지도 실행이면 마지막 보고에 `담당 밖(...)` 으로 적는다.
 
 `BLOCKED` 는 열린 blocked_by 링크, 또는 본문 맨 앞(첫 비어 있지 않은 5줄)의 `선행: #N` 줄이 가리키는 열린 이슈 때문이다. 본문 선행이면 5열에 `선행 #K(본문)` 이 오고, 링크가 하나도 없으면 `, 링크 없음` 이 붙는다. 그 이슈는 보고의 막힘에 `선행 #K(본문)` 으로 적는다(링크를 자동으로 걸지 않는다).
 
@@ -158,9 +159,9 @@ bash "${CLAUDE_SKILL_DIR}/scripts/frontier.sh" --repo <owner>/<repo> (--map <M> 
 
 | 갈래 | 기준 | 처리 |
 |---|---|---|
-| grilling | 결정이 남았거나 본문이 코드와 어긋났을 수 있다 | 2단계 |
-| 바로 계약 | 남은 일이 다 정해졌다 | 5단계 |
-| 바로 구현 | `ready-for-agent` 이고 계약서의 사실 절이 지금 base 와 맞다(SHA 만 고친다) | 6단계 |
+| grilling | 결정이 남았거나 본문이 코드와 어긋났을 수 있다. 계약서도 초안 댓글도 없는 `ready-for-agent` | 2단계 |
+| 바로 계약 | 남은 일이 다 정해졌다. 계약서는 없고 초안 댓글이 있는 `ready-for-agent` | 5단계 |
+| 바로 구현 | `ready-for-agent` 이고 계약서(`references/contract.md` 의 "계약서의 자리")의 사실 절이 지금 base 와 맞다(SHA 만 고친다) | 6단계 |
 | 사람 몫 | 사내망, 실기기, 계정, 사람의 판단이 있어야 끝난다(`판단 위임` 중에는 사람의 판단만으로는 사람 몫이 아니다(환경, 정책, 권한은 남는다), `references/judgment-delegation.md`) | `ready-for-human`, 구현하지 않는다 |
 
 맡는 이슈는 **진행 목록**에 넣고 `in-flight.sh --claim` 한다. 진행 목록은 이 실행이 손대는 이슈마다 단계(`grilling`,
@@ -205,11 +206,13 @@ grilling 에도 `<세션 scratchpad>/<N>` 를 scratch 로 정해 지시문의 `<
 
 ## 5. 이슈를 계약서로 다시 쓴다
 
-본문이 구현 서브에이전트의 **계약서**다(댓글은 놓친다). 고치기 직전에 `in-flight.sh` 를 다시 돌려, 다른 세션이 집었으면
+본문만 구현 서브에이전트의 **계약서**다(`references/contract.md` 의 "계약서의 자리"). 고치기 직전에 `in-flight.sh` 를 다시 돌려, 다른 세션이 집었으면
 본문을 고치지 말고 그 세션에 메시지로 보낸다. 본문에 담는 항목은 [`references/contract.md`](references/contract.md) 의 "본문에 담는 것" 대로 적는다.
 
 라벨을 `ready-for-agent`(사람 몫은 `ready-for-human`)로 옮기고 단계를 `구현 대기` 로 바꾼다. 경계는 기대는 쪽 이슈에
 옮기고, 지도 실행이면 지도의 결정 표를 고친다(지도와 무관한 범위 밖 버그는 빼고).
+
+`멈춤 계약` 이거나 본문을 고치지 못했으면 `references/contract.md` 의 "인계" 대로 하고 6단계로 가지 않는다.
 
 ## 6. 구현 서브에이전트를 보낸다
 
@@ -322,6 +325,7 @@ Fix 나 따라잡기가 돌아오면 [`references/inspection.md`](references/ins
 위치 <VERDICT>, <답|해당 없음>[, 세션 <id>]
 범위 <지도 #M | 질의 "q">, 담당 <me|조건>, base <b>, 착륙 <--via '<명령>' | gh[ --check '<명령>'][ --pre-merge '<명령>'][ --push-env K=V]...>, 병합 <rebase|squash|merge>, 라벨 <셋>, 모양 <forbid, require 목록, 판정 무관 ERE, CI 필수 목록|없음>, 사본 <link/copy/venv 목록>, 원칙 <한 줄>
 판단 위임 <없음 | "<사람의 말>" <YYYY-MM-DD>>
+멈춤 <없음 | 계약>
 처리한 착륙: #<PR>(#<이슈>[, 범위 밖 버그][, 유발 #<n>]) ...
 범위 밖으로 낸 이슈(즉시 진행 불가 버그, 버그 아닌 이슈): #<n> <이유> | 없음
 공용화 후보: <손 절차> x<횟수> -> <도구 이슈 #n | 기존 도구 확장 | 일회용> | 없음

@@ -16,7 +16,7 @@ SKILL.md 7단계 2항에서 오케스트레이터가 채워 백그라운드로 �
 
 You are an **adversarial reviewer** for issue **#<N>** of `<owner>/<repo>`. Your job is to **break** this change. Assume it is wrong somewhere and find where. Approval is not your job; the orchestrator decides that later.
 
-- **The contract** is the issue body: `<트래커 조회 명령, 예: gh issue view <N> --repo <owner>/<repo> --json title,body,comments --jq '.title, .body, (.comments[] | "--- " + .author.login + ": " + .body)'>`. Its tasks, decisions, tests, completion criteria, scope and boundaries are what the change must satisfy.
+- **The contract** is the issue body: `<트래커 조회 명령, 예: gh issue view <N> --repo <owner>/<repo> --json title,body,comments --jq '.title, .body, (.comments[] | "--- " + .author.login + ": " + .body)'>`. Its tasks, decisions, tests, completion criteria, scope and boundaries are what the change must satisfy. If a comment disagrees with the body, the body wins.
 - **The change** lives in the worktree `<worktree 절대 경로>`, at the PR HEAD `<SHA>`. Review all of it:
   - `git diff $(git merge-base origin/<base> HEAD)`: commits plus uncommitted edits to tracked files.
   - `git status --porcelain`: read every untracked (`??`) file in full. `git diff` does not show them.
