@@ -2887,7 +2887,15 @@ case_harnesses_static() {
     '판정과 감시는 `in-flight.sh` 가 OpenCode DB 를 읽기 전용으로 읽어 하고, `opencode api` 는 prompt 쓰기와 interrupt 에만 쓴다.'
   sent_in "harnesses.md '알림' 절" "$(ref_sec "$hn" '알림' | joined)" \
     'Claude Code 는 `references/waking.md` 의 알림 본문 글(`has not reported yet`, `report was delivered`)로 가른다.' \
-    'OpenCode 에는 그 글이 오지 않으니 그 글로 가르지 않고, 서브에이전트의 `<subagent>` 알림(`state="cancelled"` 등), 백그라운드 셸의 `<shell id state="completed">` 알림, 감시(`in-flight.sh --agent`)의 판정 줄로 가른다.' \
+    'OpenCode 에는 그 글이 오지 않으니 그 글로 가르지 않고, 서브에이전트의 `<subagent>` 알림의 `state`, 백그라운드 셸의 `<shell id state="completed">` 알림, 감시(`in-flight.sh --agent`)의 판정 줄로 가른다.' \
+    '`state="completed"` 알림은 리포트 도착이고, 본문이 곧 그 agent 의 리포트다(Claude Code 의 리포트 메시지에 해당하며, 따로 메시지로 오지 않는다).' \
+    '`state="running"` 알림은 리포트 전이고 SKILL.md 의 백그라운드 대기 알림으로 읽는다(Claude Code 의 `has not reported yet` 에 해당한다).' \
+    '그 본문 뒤에는 `Background work still running:` 블록이 붙는다.' \
+    '`running` 본문이 최종 보고처럼 보여도 `state` 와 블록으로는 중간 보고와 가를 수 없으니 본문은 정보로만 읽고, 리포트는 그 agent 의 다음 `completed` 알림으로 받는다.' \
+    '`completed` 알림을 받고 `--wait` 없이 한 번 한 판정에 `셸 PID <pid> (<shell id>) 살아 있음` 줄이 있으면, 그것이 Claude Code 의 `report was delivered` 와 `still running` 이니 그 줄마다 `references/waking.md` 의 "OpenCode 에서 옛 agent 를 바꾼다" 2 대로(같은 `kill_tree`, 같은 제외) 리포트마다 한 번 멈춘다.' \
+    '그 리포트 뒤에 오는 그 agent 의 알림은 정보로만 읽는다.' \
+    '`state="cancelled"` 는 interrupt 로 멈춘 agent 의 알림이라 정보로만 읽는다.' \
+    '이 값들의 출처는 OpenCode v2.3.2 관측(#130)이고, `cancelled` 는 #122 관측이다.' \
     '`<subagent>` 알림이 오면 그 agent 를 감시와 같은 `--path` 로 `--wait` 없이 한 번 판정해 그 판정 줄을 보고의 근거로 쓴다(`STALLED` 면 `references/waking.md` 의 "깨운다").' \
     '`<shell id state="completed">` 알림이 감시 셸의 것이면 그 출력의 판정 줄로 `references/waking.md` 의 "감시가 끝났다" 대로 한다.'
   sent_in "harnesses.md '모델' 절" "$(ref_sec "$hn" '모델' | joined)" \
