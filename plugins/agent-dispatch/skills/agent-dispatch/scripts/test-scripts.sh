@@ -2776,10 +2776,12 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
   done
   exact_block '(f) 7단계 5항' "$(awk '/^5\. \*\*주장을 재현한다\*\*/ { f = 1 } /^6\. / { f = 0 } f' "$sk")" "${review_5[@]}"
   # (g) 5단계 계약서 시험 항목 전체
-  # 시험, PR 항목은 references/contract.md 로 옮겼다(#109): 5단계에는 가리킴만
+  # 시험, PR 항목은 references/contract.md 로 옮겼다(#109). 5단계의 항목 목록도 그 파일의 "본문에 담는 것" 절로 옮겼다(#128): 5단계에는 가리킴만
   exact_block '(g) contract.md 시험 항목' "$(ref_sec "$dir/references/contract.md" '시험, PR 항목' | awk '/^- \*\*시험\*\*/ { f = 1 } /^- \*\*PR\*\*/ { f = 0 } f')" "${contract_test[@]}"
-  [ "$(awk '/^## 5\. / { f = 1; next } /^## / { f = 0 } f && /^- \*\*시험\*\*/' "$sk")" = '- **시험**, **PR**: [`references/contract.md`](references/contract.md) 의 "시험, PR 항목" 대로 적는다.' ] || bad "(g) 5단계에 시험, PR 항목의 contract.md 가리킴이 없다"
-  for f in '시험마다 **이어 받기' '`커밋별 싼 검사:' '**마지막 PR 의 본문에**'; do
+  [ "$(ref_sec "$dir/references/contract.md" '본문에 담는 것' | grep -E '^- \*\*시험\*\*')" = '- **시험**, **PR**: 아래 "시험, PR 항목" 대로 적는다.' ] || bad "(g) contract.md '본문에 담는 것' 절에 시험, PR 항목의 가리킴이 없다"
+  sent_in '(g) SKILL.md 5단계' "$(awk '/^## 5\. / { f = 1; next } /^## / { f = 0 } f' "$sk" | joined)" \
+    '본문에 담는 항목은 [`references/contract.md`](references/contract.md) 의 "본문에 담는 것" 대로 적는다.'
+  for f in '시험마다 **이어 받기' '`커밋별 싼 검사:' '**마지막 PR 의 본문에**' '등급 상한은 가벼움 0장' '`선행:` 줄은 지우지 않고' 'SHA 가 있어야 어긋남을'; do
     grep -qF -- "$f" "$sk" && bad "(g) SKILL.md 에 contract.md 로 옮긴 글 '$f' 가 다시 있다"
   done
   # (h) sequence 카드 전체
