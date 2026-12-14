@@ -1119,6 +1119,12 @@ t_frontier_body_others_skip() {
   echo '[{"number":3,"state":"open","title":"theirs","labels":[],"user":{"login":"bob"},"assignees":[],"issue_dependencies_summary":{"blocked_by":0},"body":"선행: #9"},
    {"number":4,"state":"closed","title":"done","labels":[],"user":{"login":"me"},"assignees":[],"issue_dependencies_summary":{"blocked_by":0},"body":"선행: #9"}]' > "$ST/sub_issues.json"
   RUN_DIR=$T run frontier.sh --repo o/r --map 9; RUN_DIR=''; expect_rc 0; expect_has OTHERS; expect_not_called "issue view"; }
+# 풀린 선행 줄(#128): 줄 끝에 덧붙인 해소 표기는 번호를 바꾸지 않는다. 풀림은 트래커 상태 하나로 가른다
+t_frontier_body_resolved() { local b='"선행: #9 -- 해소(2026-12-14 닫힘 확인)"'
+  fb_run "$b" OPEN; expect_rc 0; expect_has "BLOCKED"$'\t'"#1"$'\t\t'"t"$'\t'"선행 #9(본문), 링크 없음"
+  [ "$(grep -c 'issue view' "$ST/calls")" = 1 ] || bad "issue view 9 말고 다른 조회가 있다: $(tr '\n' '|' < "$ST/calls")"; expect_called "issue view 9 --repo o/r"
+  fb_run "$b" CLOSED; expect_rc 0; expect_has "READY"$'\t'"#1"; expect_not BLOCKED
+  [ "$(grep -c 'issue view' "$ST/calls")" = 1 ] || bad "issue view 9 말고 다른 조회가 있다: $(tr '\n' '|' < "$ST/calls")"; expect_called "issue view 9 --repo o/r"; }
 t_frontier_body_fail() { fb_run '"선행: #9"' FAIL; expect_rc 1; case $ERR in *"frontier: 선행 #9 조회 실패"*) ;; *) bad "stderr: $ERR" ;; esac; }
 
 # ---- land.sh 고리(저장소 명령이 있을 때). live_head 로 PR HEAD 를 bare 원격의 feat 에서 읽는다
@@ -1527,7 +1533,7 @@ tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_or
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
-frontier_body_others_skip frontier_body_fail missing_case_fn'
+frontier_body_others_skip frontier_body_resolved frontier_body_fail missing_case_fn'
 ran=0
 for c in $CASES; do
   label=${c//_/ }

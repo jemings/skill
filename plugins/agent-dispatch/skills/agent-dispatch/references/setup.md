@@ -1,11 +1,15 @@
-# 0단계 값 -- 모양 규칙, 사본 준비, OpenCode 의 자기 세션 id
+# 0단계 값 -- 모양 규칙, 사본 준비, 멈춤, OpenCode 의 자기 세션 id
 
-SKILL.md 0단계에서 모양 규칙과 사본 준비 값을 정할 때 읽는다. 정한 값은 상태 블록의 `모양`, `사본` 칸에 적는다.
+SKILL.md 0단계에서 모양 규칙, 사본 준비, 멈춤 값을 정할 때 읽는다. 정한 값은 상태 블록의 `모양`, `사본` 칸과 `멈춤` 줄에 적는다.
 
 ## OpenCode 의 자기 세션 id
 
 하네스가 OpenCode 이고 `OPENCODE_SESSION_ID` 가 비었으면(`printenv OPENCODE_SESSION_ID` 가 아무것도 내지 않으면)
 `references/harnesses.md` 의 "OpenCode 에서 in-flight.sh 판정을 읽는다" 대로 자기 세션 id 를 사람에게 물어 상태 블록에 적는다.
+
+## 멈춤
+
+사람이 이번 실행을 계약까지만 하라고 하면 `계약`, 아니면 `없음` 이다. `계약` 이면 1단계와 5단계가 `references/contract.md` 의 "인계" 대로 한다.
 
 ## 모양 규칙, 사본 준비
 

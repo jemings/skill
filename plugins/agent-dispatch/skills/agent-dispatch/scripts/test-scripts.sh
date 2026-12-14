@@ -2508,8 +2508,8 @@ case_orch_delegation_static() {
     *) bad "(g) 9단계에 reporting.md 가리킴이 없다" ;; esac
   case $sec in *'**범위 안에서 열려 있는 이슈**는'*|*'이슈마다 상태 한 줄'*) bad "(g) 9단계에 reporting.md 로 옮긴 글이 다시 있다" ;; esac
   sec=$(ref_sec "$dir/references/reporting.md" '범위 안에서 열려 있는 이슈' | joined)
-  case $sec in *'**범위 안에서 열려 있는 이슈**는 보고에 진행 목록의 단계, 이름 붙은 막힘(`blocked_by #N` 또는 `선행 #N(본문)`, `사람 답`, `사람 답(모아 둠)`, `ready-for-human`, BUSY 와 세션 이름, `사람 병합 대기 PR #N`), 범위 밖 이유 가운데 하나로만 적는다.'*) ;;
-    *) bad "(g) reporting.md 이름 붙은 막힘 목록에 '사람 답(모아 둠)' 이 없다" ;; esac
+  case $sec in *'**범위 안에서 열려 있는 이슈**는 보고에 진행 목록의 단계, 이름 붙은 막힘(`blocked_by #N` 또는 `선행 #N(본문)`, `사람 답`, `사람 답(모아 둠)`, `인계`, `ready-for-human`, BUSY 와 세션 이름, `사람 병합 대기 PR #N`), 범위 밖 이유 가운데 하나로만 적는다.'*) ;;
+    *) bad "(g) reporting.md 이름 붙은 막힘 목록에 '사람 답(모아 둠)', '인계' 가 없다" ;; esac
   sec=$(awk '/^\*\*끝낸다\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk" | joined)
   case $sec in *'마지막 보고에는 닫힌 이슈와 PR, 남은 이슈와 이유(사람이 풀어야 할 것 먼저), 지도 실행의 담당 밖 이슈, 함께 처리한 범위 밖 버그, `위임으로 정한 것`(줄마다 결정과 이슈 링크), 정리한 worktree 와 주인 없이 남은 것을 싣는다.'*) ;;
     *) bad "(g) 9단계 끝낸다의 마지막 보고에 '위임으로 정한 것' 이 없다" ;; esac
@@ -2776,10 +2776,12 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
   done
   exact_block '(f) 7단계 5항' "$(awk '/^5\. \*\*주장을 재현한다\*\*/ { f = 1 } /^6\. / { f = 0 } f' "$sk")" "${review_5[@]}"
   # (g) 5단계 계약서 시험 항목 전체
-  # 시험, PR 항목은 references/contract.md 로 옮겼다(#109): 5단계에는 가리킴만
+  # 시험, PR 항목은 references/contract.md 로 옮겼다(#109). 5단계의 항목 목록도 그 파일의 "본문에 담는 것" 절로 옮겼다(#128): 5단계에는 가리킴만
   exact_block '(g) contract.md 시험 항목' "$(ref_sec "$dir/references/contract.md" '시험, PR 항목' | awk '/^- \*\*시험\*\*/ { f = 1 } /^- \*\*PR\*\*/ { f = 0 } f')" "${contract_test[@]}"
-  [ "$(awk '/^## 5\. / { f = 1; next } /^## / { f = 0 } f && /^- \*\*시험\*\*/' "$sk")" = '- **시험**, **PR**: [`references/contract.md`](references/contract.md) 의 "시험, PR 항목" 대로 적는다.' ] || bad "(g) 5단계에 시험, PR 항목의 contract.md 가리킴이 없다"
-  for f in '시험마다 **이어 받기' '`커밋별 싼 검사:' '**마지막 PR 의 본문에**'; do
+  [ "$(ref_sec "$dir/references/contract.md" '본문에 담는 것' | grep -E '^- \*\*시험\*\*')" = '- **시험**, **PR**: 아래 "시험, PR 항목" 대로 적는다.' ] || bad "(g) contract.md '본문에 담는 것' 절에 시험, PR 항목의 가리킴이 없다"
+  sent_in '(g) SKILL.md 5단계' "$(awk '/^## 5\. / { f = 1; next } /^## / { f = 0 } f' "$sk" | joined)" \
+    '본문에 담는 항목은 [`references/contract.md`](references/contract.md) 의 "본문에 담는 것" 대로 적는다.'
+  for f in '시험마다 **이어 받기' '`커밋별 싼 검사:' '**마지막 PR 의 본문에**' '등급 상한은 가벼움 0장' '`선행:` 줄은 지우지 않고' 'SHA 가 있어야 어긋남을'; do
     grep -qF -- "$f" "$sk" && bad "(g) SKILL.md 에 contract.md 로 옮긴 글 '$f' 가 다시 있다"
   done
   # (h) sequence 카드 전체
@@ -2919,6 +2921,83 @@ case_harnesses_static() {
       'run a long command as a background run of your shell tool (in Claude Code the Bash tool'\''s `run_in_background` on the command itself, in OpenCode the shell tool'\''s `background: true` on the command itself).' \
       'In OpenCode you stop a background run by killing the PID its start notice gave, never the `opencode` process.'
   done
+}
+# 계약서의 자리, 인계, 멈춤(#128): 규칙 문장은 문장 전체를 그 절 안에서만 본다(줄바꿈은 한 칸으로 잇는다).
+skill_step() { awk -v h="^## $2\\\\. " '/^## / { f = ($0 ~ h); n = 0; next } f && (n || NF) { n = 1; print }' "$1" | joined; }  # <SKILL.md> <단계 번호> -- 그 단계 본문(앞 빈 줄 없이)
+case_contract_handoff_static() {
+  local dir=$SCRIPTS/.. sk ct blk got
+  local items=(
+    '- **선행, 상위**: 막는 이슈, 지도, 설계 문서, ADR, 경계를 맞대는 이슈. 원 본문 맨 앞의 `선행:` 줄은 지우지 않고 유지한다(가능하면 blocked_by 링크도 건다). 풀린 선행은 아래 "선행 줄" 대로 적는다.'
+    '- **사실**: 제목 줄을 `## 사실 (<base> <sha> 기준)` 으로 쓴다(위 "계약서가 있다" 가 이 줄을 본다). 바로잡은 경로, 줄 번호, 이름. SHA 가 있어야 어긋남을 알아본다.'
+    '- **끝난 것**: 일부만 끝난 이슈면 아래 "끝난 것" 대로 적는다.'
+    '- **할 일**: 단계로. 사람이 정한 것은 "사용자 결정(날짜)".'
+    '- **시험**, **PR**: 아래 "시험, PR 항목" 대로 적는다.'
+    '- **`규율:`**: 카드 id 마다 그 이슈에서의 뜻 한 줄. 등급 상한은 가벼움 0장 / 보통 1장 이하 / 무거움 이상 3장'
+    '  이하다. 카드는 근거이지 결정이 아니다(3단계 분류를 바꾸지 않는다).'
+    '- **완료 기준**: 하나씩 확인할 수 있는 것. **범위 밖**과 **경계**.'
+  )
+  local handoff=(
+    '`멈춤 계약` 인 실행과 본문을 고치지 못한 5단계는 계약을 다른 환경(구현할 곳)에 넘기고 이 이슈에서 손을 뗀다. 보고에는 `인계` 로 적는다.'
+    '- **`멈춤 계약` 의 frontier**: 1단계 frontier 는 초안 댓글이 없는 `needs-triage` 만이다(PR 없는 `ready-for-agent` 와 이 실행 같은 쪽이 남긴 초안을 다시 고르는 순환을 막는다).'
+    '- **`멈춤 계약` 의 5단계**: 게시 전에 아래 "리허설" 대로 한다. 라벨을 옮긴 뒤 아래 "인계한 이슈" 대로 한다. 6단계 이후로 가지 않는다.'
+    '- **본문을 고치지 못하면**: `gh issue edit --body-file` 이 0 이 아닌 값으로 끝나면 계약을 초안 댓글(한 줄이 `## 계약서 초안`)로 남기고, 라벨은 옮기지 않고(`needs-triage` 든 `ready-for-agent` 든 그대로 둔다) 아래 "인계한 이슈" 대로 한다.'
+    '- **인계한 이슈**: 진행 목록에서 빼고 `--release` 하고, 상태 블록의 `범위에서 뺀 이슈` 에 `#N(인계)` 로 적는다. `멈춤 계약` 과 본문 수정 실패 둘 다 그렇다.'
+  )
+  local rehearsal=(
+    '`멈춤 계약` 이고 계약의 시험 명령을 이 환경에서 돌릴 수 있으면(저장소가 있고, 계약의 시험을 사본에 넣은 뒤 돌린 시험 명령이 exit 127 이 아니면) 게시 전에 리허설한다. 계약을 쓴 쪽이 시험 명령의 오타를 구현 쪽보다 먼저 잡는다.'
+    '1. `temp-tree.sh add <사본> origin/<base>` 로 사본을 만들고, 계약의 시험을 넣은 뒤 할 일의 교체를 적용한다.'
+    '2. `mutate.sh --file <파일> --from '\''<교체 후>'\'' --to '\''<교체 전>'\'' -- <시험 명령>` 이 `KILLED` 인지 본다(수정 전 빨강, 수정 후 초록). 변이 전에 이미 빨강이면 exit 2(기대값 오류)이고, `SURVIVED` 면 시험이 결정을 지키지 못한다. 둘 다 계약의 시험이나 교체를 고쳐 다시 한다. 단 exit 2 이고 stderr 에 `(exit 127)` 이 있으면 기대값 오류가 아니라 돌릴 수 없다는 뜻이다(아래 `리허설: 못 함`).'
+    '3. `temp-tree.sh remove <사본>` 으로 지운다.'
+    '돌릴 수 없으면 계약서 시험 항목에 `리허설: 못 함(<이유>)` 를 적는다. 리허설은 쓴 쪽 SHA 에서 돈 결과라 7단계의 증거가 아니다.'
+  )
+  local draft='- **초안**: 댓글의 어느 한 줄이 줄 끝 공백과 CR 을 떼고 `## 계약서 초안` 과 정확히 같으면 초안이다(첫 줄일 필요 없다). 초안이 둘 이상이면 `createdAt` 이 가장 늦은 것을 쓴다. `grep -x` 는 쓰지 않는다(CRLF 에서 GNU grep 과 ugrep 이 다르게 답한다). 판정 예시(가장 늦은 초안의 본문, 없으면 빈 출력): ```sh gh issue view <N> --repo <o>/<r> --json comments --jq '\''[.comments[] | select(.body | split("\n") | map(sub("\\s+$"; "")) | any(. == "## 계약서 초안"))] | max_by(.createdAt) | .body // empty'\'' ``` '
+  sk=$dir/SKILL.md ct=$dir/references/contract.md
+  blk=$(awk '/^\*\*상태 블록\*\*/ { f = 1 } f' "$sk")
+  # (a) SKILL.md: 0단계 멈춤 불릿, 1단계 frontier 문장과 갈래 행, 5단계 첫 문장과 인계 가리킴, 상태 블록 멈춤 줄
+  [ "$(item_in "$sk" '^## 0[.] ' '^- [*][*]멈춤[*][*]:')" = '- **멈춤**: [`references/setup.md`](references/setup.md) 의 "멈춤" 대로 정한다.' ] || bad "(a) 0단계에 '멈춤' 불릿이 기대한 글로 없다"
+  sent_in '(a) SKILL.md 1단계' "$(skill_step "$sk" 1)" \
+    '`READY` 가운데 `needs-triage` 인 것과, `ready-for-agent` 인데 열린 PR 이 없는 것이 이번 frontier 다(`멈춤 계약` 이면 `references/contract.md` 의 "인계" 대로 거른다).' \
+    '| grilling | 결정이 남았거나 본문이 코드와 어긋났을 수 있다. 계약서도 초안 댓글도 없는 `ready-for-agent` | 2단계 |' \
+    '| 바로 계약 | 남은 일이 다 정해졌다. 계약서는 없고 초안 댓글이 있는 `ready-for-agent` | 5단계 |' \
+    '| 바로 구현 | `ready-for-agent` 이고 계약서(`references/contract.md` 의 "계약서의 자리")의 사실 절이 지금 base 와 맞다(SHA 만 고친다) | 6단계 |' \
+    '진행 목록에 있는 이슈, 사람이 범위에서 뺀 이슈, 이 실행이 인계한 이슈는 뺀다.'
+  got=$(skill_step "$sk" 5)
+  case $got in '본문만 구현 서브에이전트의 **계약서**다(`references/contract.md` 의 "계약서의 자리"). '*) ;; *) bad "(a) 5단계 첫 문장이 '본문만 ... 계약서다' 가 아니다" ;; esac
+  sent_in '(a) SKILL.md 5단계' "$got" '`멈춤 계약` 이거나 본문을 고치지 못했으면 `references/contract.md` 의 "인계" 대로 하고 6단계로 가지 않는다.'
+  [ "$(printf '%s\n' "$blk" | awk '/^판단 위임 </ { getline; print; exit }')" = '멈춤 <없음 | 계약>' ] || bad "(a) 상태 블록 '판단 위임' 다음 줄이 '멈춤 <없음 | 계약>' 이 아니다"
+  printf '%s\n' "$blk" | grep -qxF '범위에서 뺀 이슈: #<x>[(인계)] | 없음' || bad "(a) 상태 블록에 '범위에서 뺀 이슈: #<x>[(인계)] | 없음' 줄이 없다"
+  case $(joined < "$sk") in *'(댓글은 놓친다)'*) bad "(a) SKILL.md 에 옛 규칙 '(댓글은 놓친다)' 가 남아 있다" ;; esac
+  # (b) contract.md '계약서의 자리': 본문만 계약서, 계약서가 있다의 판정, 초안 판정(줄 하나가 정확히 같다, 가장 늦은 것, grep -x 금지), 본문 우선
+  got=$(ref_sec "$ct" '계약서의 자리' | joined)
+  sent_in "(b) contract.md '계약서의 자리' 절" "$got" \
+    '본문만 계약서다(사용자 결정 2026-12-14). 다른 환경이 남긴 계약은 **계약서 초안** 댓글이고, 5단계가 본문으로 옮겨 쓰는 입력일 뿐이다.' \
+    '- **계약서가 있다**: 본문에 `## 사실 (` 나 `## 사실(` 로 시작하고 SHA 가 든 제목 줄이 있다. 오케스트레이터가 이슈를 읽어 가른다(`frontier.sh` 는 댓글을 받아 오지 않는다).' \
+    '판정 예시는 `gh issue view <N> --repo <o>/<r> --json body --jq '\''.body | split("\n") | any(test("^## 사실 ?\\(.*\\b[0-9a-f]{7,40}\\b"))'\''` 가 `true` 를 내는지 본다.' \
+    '- **어긋나면**: 본문과 댓글이 어긋나면 본문이 이긴다. 5단계는 초안의 사실 절을 지금 base 에 다시 대조한 뒤 본문으로 옮겨 쓴다.'
+  # 초안 항목은 통째로(판정 예시의 머리와 jq 한 줄 전체까지)
+  [ "$(item_in "$ct" '^## 계약서의 자리' '^- [*][*]초안[*][*]:' | joined)" = "$draft" ] || bad "(b) contract.md '계약서의 자리' 절의 초안 항목이 기대한 글과 같지 않다"
+  # (c) contract.md '본문에 담는 것' 절은 통째로(옮긴 항목, 사실 제목 줄의 꼴, 끝난 것과 선행 줄 가리킴)
+  exact_block "(c) contract.md '본문에 담는 것' 절" "$(ref_sec "$ct" '본문에 담는 것' | sed '/^$/d')" "${items[@]}"
+  # (d) contract.md '인계' 절은 통째로: 멈춤 계약의 frontier 거르기, 5단계, 본문 수정 실패 경로(라벨은 옮기지 않는다), 인계한 이슈의 자리
+  exact_block "(d) contract.md '인계' 절" "$(ref_sec "$ct" '인계' | sed '/^$/d')" "${handoff[@]}"
+  # (e) contract.md '리허설' 절은 통째로: 조건(사본에 시험을 넣은 뒤의 exit 127), 기존 도구로 하는 방법, 다시 하기, 지우기, 못 할 때, 7단계 증거가 아니다
+  exact_block "(e) contract.md '리허설' 절" "$(ref_sec "$ct" '리허설' | sed '/^$/d')" "${rehearsal[@]}"
+  # (f) contract.md '끝난 것', '선행 줄'(해소 꼴과 쓰지 않는 꼴)
+  sent_in "(f) contract.md '끝난 것' 절" "$(ref_sec "$ct" '끝난 것' | joined)" \
+    '일부만 끝난 이슈는 계약서에 **끝난 것** 절을 둔다. 항목마다 무엇, 결과가 보이는 URL 이나 읽기 전용 확인 명령과 그 출력 요지, 확인 날짜를 적는다.' \
+    '5단계가 직접 확인한 것만 적고 확인 못 한 것은 할 일에 남긴다. 남은 것은 기존 `할 일` 이다(새 칸 없음). 완료 기준에는 `[x] (끝남: <근거>)` 로 적는다.'
+  sent_in "(f) contract.md '선행 줄' 절" "$(ref_sec "$ct" '선행 줄' | joined)" \
+    '풀린 `선행:` 줄은 지우지 않고 같은 줄 끝에 ` -- 해소(<YYYY-MM-DD> 닫힘 확인)` 를 덧붙인다. 덧붙이는 글에 `#` 을 쓰지 않고, 새 줄을 넣지 않으며, 선행 줄은 맨 앞 5줄 안에 둔다.' \
+    '풀렸는지는 트래커 상태 하나로 가른다(`frontier.sh` 는 이 줄의 번호를 그대로 읽고 닫힌 이슈를 풀림으로 본다).' \
+    '다음 꼴은 쓰지 않는다: 덧붙인 글의 `PR #12` 같은 번호(선행으로 읽힌다), `docs/a.md#5` 같은 경로 조각(저장소 참조로 읽혀 조회가 실패한다), `[해소] 선행:` 이나 `- [x] 선행:` 처럼 글자가 든 접두(선행 줄로 보지 않아 번호가 통째로 빠진다), `선행(해소):`, 체크박스, 선행 줄 앞이나 사이에 넣은 새 줄(뒤 선행 줄이 5줄 창 밖으로 밀린다).'
+  # (g) setup.md 머리와 '멈춤' 값
+  sent_in '(g) setup.md 머리' "$(pre_of "$dir/references/setup.md")" \
+    'SKILL.md 0단계에서 모양 규칙, 사본 준비, 멈춤 값을 정할 때 읽는다. 정한 값은 상태 블록의 `모양`, `사본` 칸과 `멈춤` 줄에 적는다.'
+  sent_in "(g) setup.md '멈춤' 절" "$(ref_sec "$dir/references/setup.md" '멈춤' | joined)" \
+    '사람이 이번 실행을 계약까지만 하라고 하면 `계약`, 아니면 `없음` 이다. `계약` 이면 1단계와 5단계가 `references/contract.md` 의 "인계" 대로 한다.'
+  # (h) 두 지시문: 계약서 줄 안에서 본문 우선
+  sent_in '(h) implement-brief 계약서 줄' "$(grep -F -- '- The issue body is your **contract**.' "$dir/references/implement-brief.md" || true)" 'If a comment disagrees with the body, the body wins.'
+  sent_in '(h) review-brief 계약서 줄' "$(grep -F -- '- **The contract** is the issue body:' "$dir/references/review-brief.md" || true)" 'If a comment disagrees with the body, the body wins.'
 }
 
 # ---- 정적 검사 ----
@@ -3325,6 +3404,7 @@ CASES=(
   'CI 전용 시험의 증명 정적 검사:case_ci_proof_static'
   '시험 범위 정적 검사(내부 고리 좁게, 최종 전체 한 번):case_test_scope_static'
   '하네스 대응 정적 검사(harnesses.md, waking.md 의 OpenCode 갈래, 옮긴 lifecycle):case_harnesses_static'
+  '계약서 인계 정적 검사(계약서의 자리, 초안, 인계, 리허설, 끝난 것, 선행 줄, 멈춤):case_contract_handoff_static'
   'in-flight 7 6 -> 0바이트 claim 이 판정을 막지 않는다:case_flight_empty_claim_file'
   'in-flight 7 6 -> 깨진 claim 이 판정을 막지 않는다:case_flight_broken_claim_file'
   'in-flight --claim -> 임시 파일이 남지 않고 새 파일로 바뀐다:case_flight_claim_atomic'

@@ -8,7 +8,7 @@ SKILL.md 6단계에서 이슈마다 채워 보낸다. `<...>` 를 채우고, 종
 ---
 
 Implement issue **#<N> "<제목>"** of `<owner>/<repo>`.
-- The issue body is your **contract**. Read it and every comment first: `<트래커 조회 명령, 예: gh issue view <N> --repo <owner>/<repo> --json title,body,comments --jq '.title, .body, (.comments[] | "--- " + .author.login + ": " + .body)'>`.
+- The issue body is your **contract**. Read it and every comment first: `<트래커 조회 명령, 예: gh issue view <N> --repo <owner>/<repo> --json title,body,comments --jq '.title, .body, (.comments[] | "--- " + .author.login + ": " + .body)'>`. If a comment disagrees with the body, the body wins.
 - Then read `<저장소 규칙 파일들>`. Its rules bind you: worktree, tests, commits, PR, version and CHANGELOG, file ownership.
 
 Respond in <언어>.
