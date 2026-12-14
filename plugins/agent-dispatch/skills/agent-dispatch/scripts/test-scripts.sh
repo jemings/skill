@@ -1999,6 +1999,7 @@ case_oc_no_python() { # python3 가 PATH 에 없으면 이유 python3 가 없다
   local d n f; mkdir -p "$OCX/nopy"
   for d in ${PATH//:/ }; do for f in "$d"/*; do n=${f##*/}
     case $n in python*) continue ;; esac
+    [ -f "$f" ] || continue; [ -x "$f" ] || continue
     [ -e "$OCX/nopy/$n" ] || ln -s "$f" "$OCX/nopy/$n" 2>/dev/null
   done; done
   local keep=$PATH; PATH=$OCX/nopy
