@@ -2863,7 +2863,7 @@ case_harnesses_static() {
   sent_in "waking.md '감시가 끝났다' 절" "$got" \
     "$seen" \
     '다르거나 `감시 없음` 이거나 그 줄이 없으면 이미 거둔 감시이니, 판정이 무엇이든 정보로만 읽고 깨우지도 다시 걸지도 않는다.' \
-    '같으면 아래대로 한다.'
+    '같으면 아래대로 하고, 감시를 다시 걸 때마다 새 task id 로 그 줄의 `감시 <task id>` 를 고친다.'
   case ${got#"${got%%[! ]*}"} in "$seen"*) ;; *) bad "waking.md '감시가 끝났다' 절이 task id 를 견주는 문장으로 시작하지 않는다" ;; esac
   sent_in "waking.md '깨운다' 절" "$(ref_sec "$wk" '깨운다' | joined)" \
     '다시 건 감시의 task id 로 진행 목록 그 줄의 `감시 <task id>` 를 고친다(안 고치면 그 알림이 "감시가 끝났다" 에서 걸러진다).'
