@@ -65,6 +65,27 @@ Claude Code 밖의 하네스는 0단계에 등급 표의 칸마다 쓸 `provider
 그 줄은 상태 블록의 `판단 위임` 줄 앞에 `모델 <등급>/<칸> <provider/model>, ...` 꼴로 둔다. `subagent` 도구의 `model` 에 그 값을
 `providerID/modelID` 로 준다(effort 인자는 없다).
 
+## OMP 의 세션 파일, claim, 비 영구 세션
+
+`in-flight.sh` 는 명령 환경의 `PI_SESSION_FILE`, `PI_SESSION_ID`, `PI_TOOL_CALL_ID` 로 OMP 를 판별한다. `IN_FLIGHT_HARNESS=omp` 로
+선택하되 Claude 또는 OpenCode 기록으로 대체 탐색하지 않는다. 현재 부모 파일의 절대경로와 header 의 session id, 그 옆의 `<agent id>.jsonl` 만
+읽는다. 자식은 부모 파일을 가리키는 header 가 있어야 하며 slash/path traversal 이름은 거절한다. header 의 JSON만 읽으므로 손상된 부분이 있으면
+`UNKNOWN` 이다. OpenCode 의 sqlite와 겹치지 않는다. `IN_FLIGHT_HARNESS=claude` 는 상위 OMP 조상보다 우선하는 override 이다.
+
+`OMP` 의 대체 도구는 `write agent://<id>` 메시지와 `write proc://<id>/kill` 이며, 소유 상태는 본문의 `proc://` 상태로 직접 읽는다.
+죽이는 건 NONCONVERGENT 탐지 자체의 자동 동작이 아니니 사람이 실제 중단을 허락했을 때만 사용한다. task 이름은 그 세션에 부여한 이름과
+등록한 진행 목록이 대응하는지 먼저 확인한다.
+
+`omp session lease --json -- <PI_SESSION_ID>` 와 살아 있는 OMP native PID/procStart 로 자기 claim 을 쓴다. 남의 OMP 세션은 이 claim 에 대해서만
+sessionFile 과 lease를 읽는다. held 가 확인되면 BUSY, 확인할 수 없거나 없으면 MAYBE다. `--peers` 에도 claim 근거로 보이며
+조회 실패 뜻을 함께 쓴다. 전체 세션 directory를 뒤지거나 claim 없는 오래된 PID 만으로 작업을 추정하지는 않는다.
+
+`PI_SESSION_FILE` 이 비었으면 파일 감시를 지원하지 않는다고 `UNKNOWN` 과 사유를 낸다. 플러그인이 live provider 요청 수, agent 상태나 독립적인
+원격 registry를 추정하지 않는다. 0단계와 9단계에서 claim/파일 감시를 하지 못하는 이유를 적고, orchestrator 의 `proc://<task id>` 상태와 완료
+알림, `history://<task id>` 리포트를 대체 근거로 직접 읽는다. 이들은 orchestrator 내장 도구이지 별도 OMP registry는 아니다. 독립 셸이
+`omp read` 로 registry에 접근한다고 가정하지 말고 확장/RPC 서버를 띄우거나 설치하지 않는다. 세션 파일이 다시 나타나기 전 `--wait` 를
+영구 반복하지 않는다.
+
 ## OpenCode 에서 in-flight.sh 판정을 읽는다
 
 0단계 `--where` 는 스킬 루트(`~/.claude/skills`, `~/.config/opencode/skills`, `~/.agents/skills`)의 `agent-dispatch` symlink

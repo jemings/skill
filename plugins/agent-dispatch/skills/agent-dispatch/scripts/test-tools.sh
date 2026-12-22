@@ -55,6 +55,7 @@ case "$1 $2" in
   "pr ready") setf "$3" '.isDraft=false' ;;
   "pr merge")
     n=$3; [ ! -f "$st/merge_hook" ] || sh "$st/merge_hook"
+    : >> "$st/calls"
     [ ! -f "$st/merge_err" ] || { cat "$st/merge_err" >&2; exit 1; }
     live "$n"; on_merge "$n"
     want=$(arg --match-head-commit "$@"); head=$(field "$n" headRefOid)
@@ -75,7 +76,14 @@ case "$1 $2" in
       *" defaultBranchRef "*) echo main ;;
       *) [ ! -f "$st/fail_repo_view" ] || { echo "gh: could not read repository" >&2; exit 1; }; emit < "$st/repo.json" ;;
     esac ;;
+  "api repos/"*labels/*)
+    label=${2##*/}
+    if [ -f "$st/missing_labels" ] && grep -qx -- "$label" "$st/missing_labels"; then echo "gh: label $label not found" >&2; exit 1; fi
+    echo "{\"name\":\"$label\"}" ;;
+  "api repos/o/r/issues/"[0-9]*)
+    n=${2##*/}; [ -f "$st/issue_$n.json" ] || { echo "gh: issue $n not found" >&2; exit 1; }; cat "$st/issue_$n.json" ;;
   "api graphql")
+    shift
     oid=''; for a in "$@"; do case $a in oid=*) oid=${a#oid=} ;; query=*) printf '%s\n' "${a#query=}" > "$st/graphql_query" ;; esac; done
     f=$st/rollup_$oid.json; [ -f "$f" ] || { echo "gh stub: rollup 이 없는 oid: $oid" >&2; exit 1; }
     printf '{"data":{"repository":{"object":%s}}}\n' "$(cat "$f")" | emit
@@ -86,7 +94,7 @@ case "$1 $2" in
     case " $* " in
       *" -X PATCH "*pulls/*) all="$*"; n=${all##*pulls/}; n=${n%% *}; b=$(arg -f "$@"); setf "$n" ".baseRefName=\"${b#base=}\"" ;;
       *sub_issues*) cat "$st/sub_issues.json" ;;
-      *search/issues*) arg -f "$@" > "$st/search_q"; cat "$st/search.json" ;;
+      *search/issues*) [ ! -f "$st/fail_search" ] || exit 1; arg -f "$@" > "$st/search_q"; cat "$st/search.json" ;;
       *) echo "gh stub: 모르는 호출: $*" >&2; exit 1 ;;
     esac ;;
 esac
@@ -101,7 +109,7 @@ expect_last() { [ "$(printf '%s\n' "$OUT" | tail -1)" = "$1" ] || bad "마지막
 expect_has() { case $OUT in *"$1"*) ;; *) bad "출력에 '$1' 이 없다: $OUT" ;; esac; }
 expect_not() { case $OUT in *"$1"*) bad "출력에 '$1' 이 있으면 안 된다: $OUT" ;; esac; }
 expect_called() { grep -qF -- "$1" "$ST/calls" 2>/dev/null || bad "gh 호출 '$1' 이 없다: $(tr '\n' '|' < "$ST/calls" 2>/dev/null)"; }
-expect_not_called() { ! grep -qF -- "$1" "$ST/calls" 2>/dev/null || bad "gh 호출 '$1' 이 있으면 안 된다"; }
+expect_not_called() { ! grep -qF -- "$1" "$ST/calls" 2>/dev/null || bad "gh 호출 '$1' 이 있으면 안 된다: $(tr '\n' '|' < "$ST/calls")"; }
 expect_err() { case $ERR in *"$1"*) ;; *) bad "stderr 에 '$1' 이 없다: $ERR" ;; esac; }
 expect_path() { [ -e "$1" ] || bad "$1 이 있어야 한다"; }
 expect_gone() { [ ! -e "$1" ] || bad "$1 이 없어야 한다"; }
@@ -1073,6 +1081,73 @@ t_frontier_query() {
   expect_rc 0; expect_has "READY"$'\t'"#8"$'\t'"bug"$'\t'"q"
   [ "$(cat "$ST/search_q")" = "q=repo:o/r is:issue is:open label:bug" ] || bad "질의가 틀렸다: $(cat "$ST/search_q")"
   RUN_DIR=$T run frontier.sh --repo o/r --query x --map 1; RUN_DIR=''; expect_rc 2
+  RUN_DIR=$T run frontier.sh --repo o/r --query '' --me me; RUN_DIR=''; expect_rc 2
+  echo OPEN > "$ST/issue_9"
+  for q in 'number:9' 'NUMBER:9'; do : > "$ST/calls"; RUN_DIR=$T run frontier.sh --repo o/r --query "$q" --me me; RUN_DIR=''
+    expect_rc 2; expect_err -- '--map 9 또는 --query 9'; expect_not_called 'search/issues'
+  done
+}
+t_frontier_numeric() {
+  T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
+  printf '{"number":122,"state":"open","title":"numeric","labels":[],"user":{"login":"me"},"assignees":[],"issue_dependencies_summary":{"blocked_by":0},"body":"선행: #9"}\n' > "$ST/issue_122.json"
+  echo OPEN > "$ST/issue_9"
+  for q in 122 '"122"'; do : > "$ST/calls"; RUN_DIR=$T run frontier.sh --repo o/r --query "$q" --me me; RUN_DIR=''
+    expect_rc 0; expect_has "BLOCKED"$'\t'"#122"$'\t\t'"numeric"$'\t'"선행 #9(본문), 링크 없음"
+    expect_called 'api repos/o/r/issues/122'; expect_not_called 'search/issues'
+  done
+  rm "$ST/issue_122.json"
+  RUN_DIR=$T run frontier.sh --repo o/r --query 122 --me me; RUN_DIR=''; expect_rc 1
+}
+t_preflight_ok() {
+  T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
+  echo '{"number":122,"state":"open","title":"numeric","labels":[],"user":{"login":"me"},"assignees":[]}' > "$ST/issue_122.json"
+  RUN_DIR=$T run preflight.sh --repo o/r --query 122; RUN_DIR=''
+  expect_rc 0; expect_last 'PREFLIGHT OK o/r'; expect_called 'api repos/o/r/labels/needs-triage'
+  expect_called 'api repos/o/r/labels/ready-for-agent'; expect_called 'api repos/o/r/labels/ready-for-human'; expect_called 'api repos/o/r/issues/122'
+  echo '[]' > "$ST/sub_issues.json"
+  RUN_DIR=$T run preflight.sh --repo o/r --map 141; RUN_DIR=''
+  expect_rc 0; expect_called 'issue view 141 --repo o/r'; expect_called 'sub_issues?per_page=100'
+}
+t_preflight_missing_label() {
+  local miss=needs-triage
+  for miss in needs-triage ready-for-agent ready-for-human; do
+    T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
+    echo "$miss" > "$ST/missing_labels"
+    RUN_DIR=$T run preflight.sh --repo o/r --query q; RUN_DIR=''
+    expect_rc 1; expect_err "$miss"; expect_err 'label'; expect_not_called 'search/issues'
+    [ "$(wc -l < "$ST/calls")" -le 3 ] || bad "누락 뒤 추가 조회: $(cat "$ST/calls")"
+    case $(cat "$ST/calls") in *' issue '*|*' label '*|*' agent '*|*PATCH*|*POST*) bad "mutation 호출: $(cat "$ST/calls")" ;; esac
+  done
+}
+t_preflight_query_boundaries() {
+  T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
+  echo '{"items":[]}' > "$ST/search.json"
+  RUN_DIR=$T run preflight.sh --repo o/r --query 'label:bug author:me'; RUN_DIR=''
+  expect_rc 0; expect_last 'PREFLIGHT OK o/r'
+  [ "$(cat "$ST/search_q")" = "q=repo:o/r is:issue is:open label:bug author:me" ] || bad "multiword query 보존: $(cat "$ST/search_q")"
+  echo '{"items":[]}' > "$ST/search.json"
+  RUN_DIR=$T run preflight.sh --repo o/r --query q; RUN_DIR=''
+  expect_rc 0; expect_last 'PREFLIGHT OK o/r'
+  echo q > "$ST/search.json"; RUN_DIR=$T run preflight.sh --repo o/r --query q; RUN_DIR=''; expect_rc 1
+  echo '{"items":[]}' > "$ST/search.json"; : > "$ST/fail_search"
+  RUN_DIR=$T run preflight.sh --repo o/r --query q; RUN_DIR=''; expect_rc 1
+  RUN_DIR=$T run preflight.sh --repo o/r --map 999; RUN_DIR=''; expect_rc 1
+  RUN_DIR=$T run preflight.sh --repo o/r --query 123 --map 4; RUN_DIR=''; expect_rc 2
+}
+
+t_preflight_map_fails_before_pipeline() {
+  T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; local d=$T/d; mkdir -p "$ST" "$d"; export ST
+  cp "$SCRIPTS/preflight.sh" "$d"
+  cat > "$d/frontier.sh" <<EOF
+#!/bin/sh
+echo pipeline > "$ST/pipeline"
+EOF
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"$ST/calls"\ncase "$*" in issue\\ view*) exit 1;; *labels*) printf '"'"'{"name":"%%s"}'"'"' "${2##*/}";; *) exit 1;; esac\n' > "$ST/gh"
+  chmod +x "$d/frontier.sh" "$ST/gh"
+  ( cd "$T" && PATH="$ST:$PATH" /bin/bash "$d/preflight.sh" --repo o/r --map 141 ) >"$T/so" 2>"$T/se"; RC=$?
+  OUT=$(cat "$T/so"); ERR=$(cat "$T/se")
+  expect_rc 1
+  [ ! -e "$ST/pipeline" ] || bad "지도 취득 실패인데 frontier pipeline 을 넘겼다"
 }
 
 # frontier 의 본문 선행 시험: fb_run <본문 JSON 문자열> [issue_9 상태] [blocked_by]. 이슈 #1 하나, 본문 선행은 #9 를 가리킨다
@@ -1532,7 +1607,7 @@ check_revert_pair_ok check_revert_pair_differs check_revert_pair_unusable
 check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
-mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query
+mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query frontier_numeric preflight_ok preflight_missing_label preflight_query_boundaries preflight_map_fails_before_pipeline
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_resolved frontier_body_fail missing_case_fn'
 ran=0

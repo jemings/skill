@@ -2,6 +2,18 @@
 
 SKILL.md 0단계에서 모양 규칙, 사본 준비, 멈춤 값을 정할 때 읽는다. 정한 값은 상태 블록의 `모양`, `사본` 칸과 `멈춤` 줄에 적는다.
 
+## 라벨과 범위 질의 준비
+
+범위와 저장소가 정해지면 claim, 이슈, 라벨, agent 를 만들기 전에 읽기 전용 준비 확인을 한다. 누락 라벨, 권한 부족,
+없는 map, 지원하지 않는 query 는 여기서 보고하고 그 플로우를 중단한다. 이 스크립트는 lifecycle 라벨을 만들거나
+갱신하지 않는다. 성공하면 이전 생략 불릿의 범위 정보로 기존 frontier 의 판정을 그대로 쓴다.
+
+```sh
+bash "${CLAUDE_SKILL_DIR}/scripts/preflight.sh" --repo <owner>/<repo> (--map <M> | --query '<조건>')
+```
+
+숫자 및 따옴표를 붙인 숫자 query는 direct issue 조회로 검증하며, 일반 검색의 0건은 실패로 오인하지 않는다.
+
 ## OpenCode 의 자기 세션 id
 
 하네스가 OpenCode 이고 `OPENCODE_SESSION_ID` 가 비었으면(`printenv OPENCODE_SESSION_ID` 가 아무것도 내지 않으면)

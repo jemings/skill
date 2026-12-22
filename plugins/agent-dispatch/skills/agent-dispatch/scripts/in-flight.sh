@@ -68,9 +68,14 @@
 # 세션 파일의 cwd 는 기동 디렉터리라 worktree 로 옮겨 간 세션을 가리지 못한다 -- 그래서 기록의 cwd 를 본다.
 # claim 은 ${AGENT_DISPATCH_STATE_DIR:-$CFG/agent-dispatch}/claims 에 둔다.
 #
+# OMP 는 PI_SESSION_FILE 의 절대경로 부모 header 와 PI_SESSION_ID 를 확인한 뒤 그 옆의 <agent id>.jsonl 을 읽는다.
+# 값이 비거나 불일치하면 OMP UNKNOWN 이고 다른 하네스로 넘기지 않는다. 자기 claim 은 live PID/procStart 와
+# `omp session lease --json -- <PI_SESSION_ID>` 로 확인하고, 다른 OMP 는 claim 과 lease 확인 가능한 범위만 본다.
+# 셋 이상 이어진 같은 실패군은 NONCONVERGENT id family 를 내고, 두 번째 근거 줄은 PREMISE_REQUIRED family 다.
+# OMP API 오류나 budget notice 가 있으면 --wait 는 판정과 근거를 내고 끝난다. agent 프로세스를 자동으로 죽이지 않는다.
 # 하네스 판별: $$ 에서 조상으로 올라가며 먼저 나오는 것 -- 세션 파일 $CFG/sessions/<pid>.json 이 있는 pid 면 Claude Code,
 # 실행 파일 이름(comm)이 opencode 인 pid 면 OpenCode 다. 둘 다 없으면 Claude Code 로 돈다(/proc 를 읽고, 없으면 ps).
-# IN_FLIGHT_HARNESS=claude|opencode 는 하네스를 고정한다(시험용. 조상은 그 하네스의 것만 찾는다).
+# IN_FLIGHT_HARNESS=omp|claude|opencode 는 하네스를 고정한다(조상은 그 하네스의 것만 찾는다; claude 선택은 PI 변수보다 우선한다).
 # Claude Code 로 판별되면 OpenCode 기록을 읽지 않는다. OpenCode 에서는 opencode-state.py 가
 # ${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db 를 읽기 전용으로 읽는다:
 #   판정, --peers 는 Claude Code 세션과 함께 살아 있는 최상위 OpenCode 세션(가장 오래된 opencode 프로세스가 뜬 뒤에
@@ -116,16 +121,25 @@ proc_info() {
 # 하네스 판별(머리 주석). HARNESS 와 그 하네스의 조상 pid 를 채운다: self_pid(Claude Code 세션), oc_pid/oc_start(opencode)
 detect_harness() {
   local want=${IN_FLIGHT_HARNESS:-} p=$$ ppid comm start
-  case $want in ''|claude|opencode) ;; *) die "IN_FLIGHT_HARNESS 는 claude 나 opencode 다: '$want'" ;; esac
-  HARNESS=${want:-claude} self_pid= oc_pid= oc_start=-
+  case $want in ''|claude|opencode|omp) ;; *) die "IN_FLIGHT_HARNESS 는 claude, opencode, omp 다: '$want'" ;; esac
+  HARNESS=${want:-claude} self_pid= oc_pid= oc_start=- omp_pid= omp_start=- omp_error=
+  if [ -n "${PI_SESSION_ID:-}${PI_SESSION_FILE:-}${PI_TOOL_CALL_ID:-}" ] && [ "$want" != claude ] && [ "$want" != opencode ]; then HARNESS=omp; fi
   while [ -n "$p" ] && [ "$p" -gt 1 ]; do
-    if [ "$want" != opencode ] && [ -f "$SESS/$p.json" ]; then HARNESS=claude self_pid=$p; return 0; fi
+    if [ "$want" != opencode ] && [ "$want" != omp ] && [ -f "$SESS/$p.json" ]; then HARNESS=claude self_pid=$p; return 0; fi
     proc_info "$p" || return 0
-    if [ "$want" != claude ] && [ "${comm##*/}" = opencode ]; then HARNESS=opencode oc_pid=$p oc_start=$start; return 0; fi
+    if [ "$want" != claude ] && [ "$want" != omp ] && [ "${comm##*/}" = opencode ]; then HARNESS=opencode oc_pid=$p oc_start=$start; return 0; fi
+    if [ "$want" != claude ] && [ "$want" != opencode ] && [ "${comm##*/}" = omp ]; then HARNESS=omp omp_pid=$p omp_start=$start; return 0; fi
     p=$ppid
   done
 }
 oc_helper() { python3 -I "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/opencode-state.py" "$@"; }
+omp_helper() { python3 -I "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/omp-state.py" "$@"; }
+omp_identity() {
+  if [ -z "${PI_SESSION_FILE:-}" ]; then omp_error='PI_SESSION_FILE 이 비어 파일 감시를 지원하지 않는다'; return 1; fi
+  [ -n "${PI_SESSION_ID:-}" ] || { omp_error='PI_SESSION_ID 가 비어 있다'; return 1; }
+  omp_session=$(omp_helper identity "$PI_SESSION_FILE" "$PI_SESSION_ID" 2>&1) || { omp_error=${omp_session:-세션 header 를 읽지 못했다}; return 1; }
+  [ -n "$omp_pid" ] || { omp_error='이 프로세스의 omp 조상을 찾지 못했다'; return 1; }
+}
 
 mode=check repo=
 has_agent=0 agent= paths=() idle_min=15 after=0 wait_mode=0 interval=60 interval_given=0 agent_only=
@@ -260,6 +274,25 @@ opencode_record() {
   done <<<"$res"
 }
 
+omp_record() {
+  local res rc=0 k v line
+  [ -n "${PI_SESSION_FILE:-}" ] || { printf 'UNKNOWN %s - -\n    PI_SESSION_FILE 이 비어 파일 감시를 지원하지 않는다\n' "$agent"; return 1; }
+  res=$(omp_helper agent "$PI_SESSION_FILE" "$agent" "$after" "${PI_SESSION_ID:-}" 2>&1) || rc=$?
+  if [ "$rc" != 0 ]; then printf 'UNKNOWN %s - -\n    OMP 기록을 읽지 못했다(%s)\n' "$agent" "${res:-세션 파일 부재 또는 부모/session 불일치}"; return 1; fi
+  rec="$PI_SESSION_FILE#$agent" rec_row="- $rec"
+  while IFS= read -r line; do
+    IFS=$'\t' read -r k v _ <<< "$line"
+    case $k in
+      rec) rec=$v ;;
+      last) [ "$v" = - ] || rec_row="$v $rec" ;;
+      reply) IFS=$'\t' read -r _ t n _ <<< "$line"; reply="$t $n" ;;
+      api) err=$(printf '%s' "${line#*$'\t'}" | tr '\t' ' ') ;;
+      premise) rec_note="PREMISE_REQUIRED ${line#*$'\t'}" ;;
+      nonconvergent) rec_note="NONCONVERGENT ${line#*$'\t'} -- 같은 실패 두 번에 전제 점검, 이 판정에서 사람에게 보고; 중단하지 않음" ;;
+      budget) omp_notice=${line#*$'\t'} ;;
+    esac
+  done <<< "$res"
+}
 # shell_pid_state <pid> <기록의 메시지 시각 epoch 초|-> [<기록된 명령>] -- 기록의 셸 pid 가 지금 어떤가. 그 시각 뒤에 떴고
 # args 에 기록된 명령의 앞 40자가 그대로 있는 살아 있는 프로세스만 살아 있음이다(pid 는 재사용된다. 셸이 끝난 뒤 그 pid 를 받은
 # 새 프로세스도 기록 뒤에 뜨니 명령으로 가린다). 뜬 시각은 ps 의 etime 을 읽은 뒤의 지금에서 빼고, etime 이 초 단위라 1초 늦게 잡는다
@@ -281,7 +314,7 @@ judge_agent() {
   local rec rec_row= rec_note= err= reply= now out_rows rows row t latest base age verdict mins o p n c
   local -a outs=() ev=() shell_pids=()
   now=$(date +%s)
-  if [ "$HARNESS" = opencode ]; then opencode_record || return 0; else claude_record || return 0; fi
+  case $HARNESS in opencode) opencode_record || return 0 ;; omp) omp_record || return 0 ;; *) claude_record || return 0 ;; esac
   out_rows=$(stat_rows ${outs[@]+"${outs[@]}"} | clamp_rows "$now")
   rows=$({ printf '%s\n' "$rec_row"; path_rows; } | clamp_rows "$now"; printf '%s\n' "$out_rows")
   row=$(printf '%s\n' "$rows" | usable_rows | latest_row)
@@ -316,6 +349,7 @@ judge_agent() {
   done
   while IFS= read -r p; do ev+=("$p"); done < <(procs_on_paths)
   [ -z "$err" ] || ev+=("API 오류 $err")
+  [ -z "${omp_notice:-}" ] || ev+=("OMP budget notice $omp_notice")
   if [ "$after" != 0 ]; then
     read -r t n <<<"$reply"
     if [ -z "$t" ]; then ev+=("깨움 뒤 응답 판정 불가(기록을 읽지 못했다)")
@@ -324,6 +358,7 @@ judge_agent() {
     else ev+=("깨움 뒤 응답 없음"); fi
   fi
 
+  case $rec_note in NONCONVERGENT*) verdict=NONCONVERGENT ;; esac
   printf '%s %s %s %s\n' "$verdict" "$agent" "$mins" "$latest"
   printf '    %s\n' ${ev[@]+"${ev[@]}"}
 }
@@ -341,6 +376,9 @@ if [ $has_agent = 1 ]; then
   command -v jq >/dev/null || die "jq 가 필요하다"
   while :; do
     block=$(judge_agent)
+    if [ "$HARNESS" = omp ] && [ "$wait_mode" = 1 ] && case $block in *"API 오류 "*|*"OMP budget notice "*) true ;; *) false ;; esac; then
+      printf '%s\n' "$block"; exit 0
+    fi
     if [ $wait_mode = 0 ] || [ "${block%% *}" != WORKING ]; then printf '%s\n' "$block"; exit 0; fi
     sleep "$interval"
   done
@@ -369,12 +407,12 @@ if [ "$mode" = where ]; then
     [ "$list" = "$(tree_files "$2")" ] || return 1
     while read -r kind f; do [ "$kind" != file ] || cmp -s "$1/$f" "$2/$f" || return 1; done <<<"$list"
   }
-  if [ "$HARNESS" = opencode ]; then
+  if [ "$HARNESS" = opencode ] || [ "$HARNESS" = omp ]; then
     where=copy verdict=NONE installed=()
     for r in "$HOME/.claude/skills" "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills" "$HOME/.agents/skills"; do
       [ -L "$r/agent-dispatch" ] || continue
       P=$(CDPATH= cd -- "$r/agent-dispatch" 2>/dev/null && pwd -P) || continue
-      installed+=("INSTALLED opencode:$r - $P")
+      installed+=("INSTALLED $HARNESS:$r - $P")
       if [ "$P" = "$D" ]; then where=plugin verdict=PLUGIN
       else case $verdict in PLUGIN|SAME) ;; *) if same_tree "$D" "$P"; then verdict=SAME; else verdict=STALE; fi ;; esac
       fi
@@ -423,13 +461,29 @@ alive() {
   [ "$2" != - ] && [ -r "/proc/$1/stat" ] || return 0
   [ "$(sed 's/.*) //' "/proc/$1/stat" | awk '{print $20}')" = "$2" ]
 }
+# saved OMP claim must still belong to the same live executable, not only a live pid
+omp_alive() {
+  local ppid="" comm="" start=""
+  alive "$1" "$2" && proc_info "$1" && [ "${comm##*/}" = omp ]
+}
 
 # 이 세션(detect_harness 가 찾은 조상): Claude Code 는 self_pid, OpenCode 는 자기 세션 id(claim 의 sessionId)로 가린다
 self_sid=
-[ "$HARNESS" != opencode ] || self_sid=${OPENCODE_SESSION_ID:-}
+omp_has_lease() {
+  local sid=$2 leases file
+  file=$(jq -er .sessionFile "$1" 2>/dev/null) || return 1
+  omp_helper identity "$file" "$sid" >/dev/null 2>&1 || return 1
+  leases=$(omp session lease --json -- "$sid" 2>/dev/null) || return 1
+  jq -e --arg sid "$sid" '.held | type == "array" and index($sid) != null' <<< "$leases" >/dev/null
+}
+case $HARNESS in opencode) self_sid=${OPENCODE_SESSION_ID:-} ;; omp) self_sid=${PI_SESSION_ID:-} ;; esac
+[ "$HARNESS" != omp ] || omp_identity || {
+  case $mode in claim|release) die "$omp_error" ;; esac
+}
 
 if [ "$mode" = claim ] || [ "$mode" = release ]; then
-  if [ "$HARNESS" = opencode ]; then [ -n "$oc_pid" ] || die "이 프로세스의 opencode 조상을 찾지 못했다"
+  if [ "$HARNESS" = omp ]; then [ -n "$omp_pid" ] || die "$omp_error"
+  elif [ "$HARNESS" = opencode ]; then [ -n "$oc_pid" ] || die "이 프로세스의 opencode 조상을 찾지 못했다"
   else [ -n "$self_pid" ] || die "이 프로세스의 Claude Code 세션을 찾지 못했다"; fi
   mkdir -p "$CLAIMS"
   for n; do
@@ -439,7 +493,12 @@ if [ "$mode" = claim ] || [ "$mode" = release ]; then
       # 점으로 시작해 --peers 의 "${key}_*.json" 과 판정의 "${key}_$n.json" 어느 쪽에도 걸리지 않는다.
       [ ! -d "$f" ] || die "표시 자리가 디렉터리다: $f"
       t=$(mktemp "$CLAIMS/.${key}_$n.XXXXXX")
-      if [ "$HARNESS" = opencode ]; then
+      if [ "$HARNESS" = omp ]; then
+        leases=$(omp session lease --json -- "$PI_SESSION_ID") || { rm -f "$t"; die "omp session lease 조회 실패"; }
+        jq -e --arg sid "$PI_SESSION_ID" '.held | type == "array" and index($sid) != null' <<< "$leases" >/dev/null || { rm -f "$t"; die "OMP session lease 가 이 세션을 held 로 보지 않는다"; }
+        jq -n --argjson pid "$omp_pid" --arg ps "$omp_start" --arg sid "$PI_SESSION_ID" --arg sf "$PI_SESSION_FILE" \
+          '{pid: $pid, procStart: $ps, name: ("omp:" + $sid), sessionId: $sid, sessionFile: $sf}' > "$t"
+      elif [ "$HARNESS" = opencode ]; then
         jq -n --argjson pid "$oc_pid" --arg ps "$oc_start" --arg sid "${OPENCODE_SESSION_ID:--}" \
           '{pid: $pid, procStart: $ps, name: "-", sessionId: $sid}' > "$t"
       else
@@ -498,6 +557,18 @@ opencode_since() {
     END { if (found) print now - max - 1 }'
 }
 # OpenCode 에서는 살아 있는 최상위 OpenCode 세션도 같은 중간 파일로 더한다(판정 로직은 위와 같다)
+# OMP 는 저장된 claim 한정으로만 본다. 전체 세션 directory scan 은 하지 않는다.
+for cf in "$CLAIMS/${key}"_*.json; do
+  [ -f "$cf" ] || continue
+  IFS=$'\t' read -r cpid cstart cname csid cfile < <(jq -r '[.pid, .procStart, .name, (.sessionId | strings // null), .sessionFile] | map(if . == null or . == "" then "-" else . end) | @tsv' "$cf" 2>/dev/null) || continue
+  [[ $cname == omp:* ]] || continue
+  [ -n "$cpid" ] && [ "$cpid" != - ] && [ "$csid" != "$self_sid" ] || continue
+  alive "$cpid" "$cstart" || continue
+  omp_alive "$cpid" "$cstart" || continue
+  i=${#names[@]}; names+=("$cname"); pids+=("$cpid"); sids+=("$csid")
+  : > "$tmp/$i.scwd"; : > "$tmp/$i.tcwd"; : > "$tmp/$i.cwd"; : > "$tmp/$i.cmd"; : > "$tmp/$i.ask"
+  omp_has_lease "$cf" "$csid" || unk[i]='OMP session lease 확인 불가'
+done
 if [ "$HARNESS" = opencode ]; then
   command -v python3 >/dev/null 2>&1 || die "OpenCode 기록을 읽지 못했다(python3 가 없다)"
   since=$(opencode_since) || die "살아 있는 opencode 프로세스를 읽지 못했다(ps -A -o etime=,comm= 가 실패했다)"
@@ -578,7 +649,7 @@ if [ "$mode" = peers ]; then
 fi
 
 verdict=FREE
-up() { case "$verdict:$1" in FREE:*|HELD:MAYBE|HELD:BUSY|MAYBE:BUSY) verdict=$1 ;; esac; }
+up() { case "$verdict:$1" in FREE:*|HELD:*) verdict=$1 ;; esac; }
 
 wt_lines=$(printf '%s\n' "$wt" | awk '/^worktree /{p=substr($0,10)} /^branch /{print p "\t" substr($0,19)} /^detached/{print p "\t-"}')
 
@@ -593,7 +664,18 @@ for n in "$@"; do
     if ! IFS=$'\t' read -r cpid cstart cname csid < <(jq -r '[.pid, .procStart, .name, (.sessionId | strings // null)] | map(if . == null or . == "" then "-" else . end) | @tsv' "$cf" 2>/dev/null); then
       ev+=("claim: 읽을 수 없는 표시 $cf")
     elif [ "$cpid" = "$self_pid" ] || { [ -n "$self_sid" ] && [ "$csid" = "$self_sid" ]; }; then ev+=("claim: 이 세션");
-    elif alive "$cpid" "$cstart"; then up BUSY; ev+=("claim: 세션 $cname 이 맡았다")
+    elif alive "$cpid" "$cstart"; then
+      case $cname in
+        omp:*)
+          if ! omp_alive "$cpid" "$cstart"; then
+            up MAYBE; ev+=("claim: $cname 의 조상이 실제 live OMP 프로세스가 아니다 -- 확인 필요")
+          elif omp_has_lease "$cf" "$csid"; then
+            up BUSY; ev+=("claim: 세션 $cname 이 맡았다(lease 확인)")
+          else
+            up MAYBE; ev+=("claim: 세션 $cname 의 OMP session lease 를 확인하지 못했다")
+          fi ;;
+        *) up BUSY; ev+=("claim: 세션 $cname 이 맡았다") ;;
+      esac
     else rm -f "$cf"; ev+=("claim: 죽은 세션 $cname 의 표시를 지웠다"); fi
   fi
 
@@ -657,7 +739,13 @@ for n in "$@"; do
 
   # 기록을 판정하지 못한 OpenCode 세션은 이 이슈를 하는지 모른다
   for i in "${!names[@]}"; do
-    [ -z "${unk[i]-}" ] || { up MAYBE; ev+=("세션 ${names[$i]} 의 OpenCode 기록을 판정하지 못했다(${unk[i]}) -- 그 세션에 물어 확인"); }
+    [ -z "${unk[i]-}" ] || {
+      up MAYBE
+      case ${names[$i]} in
+        omp:*) ev+=("세션 ${names[$i]} 의 ${unk[i]}") ;;
+        *) ev+=("세션 ${names[$i]} 의 OpenCode 기록을 판정하지 못했다(${unk[i]}) -- 그 세션에 물어 확인") ;;
+      esac
+    }
   done
 
   printf '#%s %s\n' "$n" "$verdict"
