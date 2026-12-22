@@ -43,12 +43,17 @@ Claude Code 는 `references/waking.md` 의 알림 본문 글(`has not reported y
 
 `completed` 알림을 받고 `--wait` 없이 한 번 한 판정에 `셸 PID <pid> (<shell id>) 살아 있음` 줄이 있으면, 그것이 Claude Code 의
 `report was delivered` 와 `still running` 이니 그 줄마다 `references/waking.md` 의 "OpenCode 에서 옛 agent 를 바꾼다" 2 대로(같은
-`kill_tree`, 같은 제외) 리포트마다 한 번 멈춘다. 그 리포트 뒤에 오는 그 agent 의 알림은 정보로만 읽는다.
+`kill_tree`, 같은 제외) 리포트마다 한 번 멈춘다. 그 리포트 뒤에 이어 하기 없이 오는 그 agent 의 알림은 `state` 와 상관없이
+정보로만 읽는다(판정하지도 깨우지도 않는다). 이어 하기(Fix, 따라잡기, Next PR)를 보내면 그 agent 는 다시 리포트 전이고,
+그다음에 온 `completed` 알림이 새 리포트이며 거기서 이 규칙(셸 PID 멈춤, 뒤의 알림은 정보)이 새로 시작된다(`references/waking.md`
+의 "리포트 뒤의 알림" 과 같다).
 `state="cancelled"` 는 interrupt 로 멈춘 agent 의 알림이라 정보로만 읽는다. 이 값들의 출처는 OpenCode v2.3.2 관측(#130)이고,
 `cancelled` 는 #122 관측이다.
 
-`<subagent>` 알림이 오면 그 agent 를 감시와 같은 `--path` 로 `--wait` 없이 한 번 판정해 그 판정 줄을 보고의 근거로 쓴다(`STALLED`
-면 `references/waking.md` 의 "깨운다"). `<shell id state="completed">` 알림이 감시 셸의 것이면 그 출력의 판정 줄로
+리포트 전의 `running` 알림과 리포트인 `completed` 알림이 오면 그 agent 를 감시와 같은 `--path` 로 `--wait` 없이 한 번 판정해
+그 판정 줄을 보고의 근거로 쓴다. `running` 알림의 판정이 `STALLED` 면 `references/waking.md` 의 "깨운다" 대로 한다.
+`completed` 알림의 판정은 `셸 PID ... 살아 있음` 줄을 보려는 것이라 `STALLED` 여도 깨우지 않고, SKILL.md 대로 그 agent 의
+감시 task 를 멈춘다. `<shell id state="completed">` 알림이 감시 셸의 것이면 그 출력의 판정 줄로
 `references/waking.md` 의 "감시가 끝났다" 대로 한다.
 
 ## 모델
