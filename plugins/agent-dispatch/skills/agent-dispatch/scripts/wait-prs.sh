@@ -24,6 +24,7 @@
 # Bash 의 백그라운드 실행(run_in_background)으로 띄운다 -- 끝나면 harness 가 오케스트레이터를 다시 부른다.
 # 헤더 규칙: 도움말(-h)은 2행부터 첫 비주석 줄 직전까지 낸다 -- 헤더 안에 빈 줄이나 비주석 줄을 두면 거기서 끊긴다.
 # 필요한 것: bash 4+, gh. timeout(coreutils)이 있으면 조회 하나를 60초에서 끊는다.
+[ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0" "$@"
 set -uo pipefail
 
 die() { echo "wait-prs: $*" >&2; exit 2; }

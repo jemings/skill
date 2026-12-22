@@ -19,6 +19,7 @@
 #   OpenCode fixture DB 는 oc_setup 과 oc_session/oc_msg/oc_build 로 둔다(python3 로 만들고, 없으면 그 경우만 SKIP).
 #   bash:3.2 컨테이너에서도 돌릴 경우는 CASES_32 에 적는다 -- run_script 가 알아서 docker 로 돌린다.
 # shellcheck disable=SC2016  # 정적 검사의 시험 입력이 작은따옴표 안의 ${...} 를 담는다
+[ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0" "$@"
 set -uo pipefail
 
 SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -3057,6 +3058,56 @@ case_static_detects() { # 검사 자체의 시험: 실제 검사(find_unguarded)
   [ "$r" = 0 ] || bad "안전한 꼴을 놓아줘야 하는데 $r 줄을 잡았다"
 }
 
+# OMP 내장 셸은 `bash x.sh` 를 제 안에서 돌리고 $$ 에 2^30 이상의 가상 pid 를 준다(PATH 스텁과 ps, /proc 이 통하지 않는다).
+# 그래서 스크립트마다 헤더 바로 뒤 첫 실행 줄에서 진짜 bash 로 바뀐다. MUTATE 면 변이한 사본을 본다.
+REAL_BASH_GUARD='[ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0" "$@"'
+first_code_line() { grep -v -m 1 -E '^[[:space:]]*(#|$)' "$1"; }  # <스크립트>
+all_scripts() { local f m; for f in "$SCRIPTS"/*.sh; do m=$(dirname "$FLIGHT")/${f##*/}; if [ -f "$m" ]; then echo "$m"; else echo "$f"; fi; done; }
+case_static_real_bash() {
+  local f line n=0
+  while IFS= read -r f; do
+    n=$((n + 1)); line=$(first_code_line "$f")
+    [ "$line" = "$REAL_BASH_GUARD" ] || bad "${f##*/}: 첫 실행 줄이 진짜 bash 가드가 아니다: '$line'"
+  done <<<"$(all_scripts)"
+  [ "$n" -ge 9 ] || bad "scripts/*.sh 를 $n 개만 보았다"
+}
+
+# 가상 pid 는 흉내 낼 수 없으니 가드의 문턱을 바꾼 사본으로 재실행을 본다: 문턱은 처음 볼 때 0(어느 pid 든 다시 실행), 그 뒤로는 원래 값이다.
+# 본 횟수는 $STUB_DATA/guard_seen 의 줄 수다.
+guard_fires_once() { # <스크립트> <사본>
+  printf '%s\n' 'echo x >> "$1"' 'if [ "$(wc -l < "$1")" -gt 1 ]; then echo 1073741824; else echo 0; fi' > "$TMP/threshold.sh"
+  rm -f "$STUB_DATA/guard_seen"
+  T="\$(sh '$TMP/threshold.sh' '$STUB_DATA/guard_seen')" perl -pe 's/ 1073741824 / $ENV{T} / if /^\[ "\$\$" -lt 1073741824 \] /' "$1" > "$2"
+}
+expect_reran_once() { local n; n=$(cat "$STUB_DATA/guard_seen" 2>/dev/null | wc -l); [ "$n" -eq 2 ] || bad "가드를 두 번(재실행 앞뒤) 보아야 하는데 $n 번"; }
+case_guard_keeps_call() { # via -- 빈 인자, 공백, 글롭 글자, stdin, exit code 가 재실행 뒤에도 그대로다
+  { echo '#!/usr/bin/env bash'; first_code_line "$FLIGHT"; printf '%s\n' 'printf "[%s]" "$#" "$@"; echo' 'cat' 'exit 7'; } > "$TMP/probe-src.sh"
+  guard_fires_once "$TMP/probe-src.sh" "$TMP/probe.sh"
+  printf 'printf "in 1\\nin 2\\n" | bash "%s" "" "a  b" "*" -x\n' "$TMP/probe.sh" > "$TMP/probe-call.sh"
+  run_script "$1" "$TMP/probe-call.sh"
+  expect_rc 7; expect_err_empty; expect_out $'[4][][a  b][*][-x]\nin 1\nin 2'
+  expect_reran_once
+}
+case_guard_keeps_call_32() { # CASES_32 는 gh 응답을 대조하는 경우만 받으므로(case_precomputed_vs_jq) 여기서 docker 로 돌린다
+  if docker image inspect bash:3.2 >/dev/null 2>&1; then case_guard_keeps_call docker
+  else SKIP=$((SKIP + 1)); echo "SKIP $CASE (이미지 없음)"; fi
+}
+case_guard_keeps_help() { # -h 는 가드가 없는 사본(수정 전)과 바이트까지 같고, 재실행해도 같다
+  local f n=0 plain=$TMP/plain.sh
+  while IFS= read -r f; do
+    grep -q '^usage()' "$f" || continue
+    n=$((n + 1))
+    grep -vxF -- "$REAL_BASH_GUARD" "$f" > "$plain"
+    run_script native "$plain" -h; expect_rc 0; [ -n "$OUT" ] || bad "${f##*/} -h 가 비었다"
+    cp "$TMP/so" "$TMP/plain.out"
+    run_script native "$f" -h; expect_rc 0; cmp -s "$TMP/so" "$TMP/plain.out" || bad "${f##*/} -h 가 가드 때문에 달라졌다"
+    guard_fires_once "$f" "$TMP/rerun.sh"
+    run_script native "$TMP/rerun.sh" -h; expect_rc 0; cmp -s "$TMP/so" "$TMP/plain.out" || bad "${f##*/} -h 가 재실행 뒤 달라졌다"
+    expect_reran_once
+  done <<<"$(all_scripts)"
+  [ "$n" -ge 7 ] || bad "-h 를 내는 스크립트를 $n 개만 보았다"
+}
+
 # land.sh 의 BLOCKED 줄(이유)마다 references/landing-results.md 의 착륙 결과 표에 다음 행동을 적은 행이 있다. 이유를 변수와 괄호에서 끊은 조각 가운데
 # 10바이트 이상인 것이 모두 한 행의 결과 칸(첫 칸)에 글자 그대로 있어야 한다.
 blocked_keys() { # <이유> -> 조각(한 줄에 하나)
@@ -3484,6 +3535,10 @@ CASES=(
   'in-flight OpenCode --where -> symlink 가 없으면 NONE:case_oc_where_none'
   '정적 검사: 빈 배열 펼침 없음:case_static_empty_array'
   '정적 검사: 검사기 자체:case_static_detects'
+  '정적 검사: 스크립트마다 첫 실행 줄이 진짜 bash 가드:case_static_real_bash'
+  '진짜 bash 가드가 다시 실행해도 인자, stdin, exit code 가 그대로:case_guard_keeps_call native'
+  '진짜 bash 가드가 bash 3.2 에서도 다시 실행한다:case_guard_keeps_call_32'
+  '진짜 bash 가드가 있어도 -h 출력이 그대로:case_guard_keeps_help'
   '정적 검사: land.sh 의 BLOCKED 줄마다 착륙 결과 표 행:case_land_blocked_rows'
   '정적 검사: BLOCKED 조각 고르기:case_land_blocked_key'
   'wait-prs -h -> 헤더 중간에 낀 주석 줄도 낸다:case_hdr_comment_wait'

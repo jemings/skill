@@ -31,6 +31,7 @@
 # 새 worktree 를 만든 뒤의 실패는 그것을 지우고 옛 worktree 를 브랜치로 되돌린 뒤 exit 2 로 끝나므로 같은 명령을 다시 돌릴 수 있다.
 # 헤더 규칙: 도움말(-h)은 2행부터 첫 비주석 줄 직전까지 낸다.
 # 필요한 것: bash, git(--venv 는 uv).
+[ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0" "$@"
 set -euo pipefail
 
 die() { echo "temp-tree: $*" >&2; exit 2; }
