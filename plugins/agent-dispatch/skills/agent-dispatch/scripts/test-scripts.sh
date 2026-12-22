@@ -2857,16 +2857,14 @@ case_harnesses_static() {
   [ "$(printf '%s\n' "$got" | grep '^4\. ')" = "$wk4" ] || bad "waking.md OpenCode 갈래 4 가 판정이 깨끗할 때만 치우는 문장 통째가 아니다: '$(printf '%s\n' "$got" | grep '^4\. ')'"
   ref_sec "$wk" 'OpenCode 에서 옛 agent 를 바꾼다' | sed 's/^ *//' | grep -qxF -- "$wkfn" \
     || bad "waking.md OpenCode 갈래에 kill_tree 함수 줄이 통째로 없다"
-  # 이미 거둔 감시의 알림(#139): '감시가 끝났다' 절의 맨 앞에서 task id 를 견주고, '깨운다' 는 다시 건 감시의 id 를 적는다
-  local seen='먼저 끝난 감시의 task id(OpenCode 면 셸 id)를 진행 목록 그 agent 줄의 `감시 <task id>` 와 견준다.'
+  # 늦게 온 감시의 알림(#139): '감시가 끝났다' 절은 네 문장을 차례로 이은 글로 시작한다(다른 자리로 옮기면 FAIL)
+  local late1='먼저 판정 줄의 agent id 를 본다.'
+  local late2='그 agent 의 리포트를 이미 받았고 그 뒤에 이어 하기를 보내지 않았거나, 그 agent 를 새 agent 로 바꿔 띄웠으면, 판정이 무엇이든 정보로만 읽고 깨우지도 다시 걸지도 않는다.'
+  local late3='아니면 끝난 감시의 명령에서 `--wait` 만 빼고 한 번 더 판정해 그 판정으로 아래대로 한다(이어 하기 전에 건 옛 감시의 알림일 수 있다).'
+  local late4='그 판정이 `WORKING` 이면 깨우지 않고, 그 agent 의 다른 감시가 돌고 있지 않을 때만 끝난 감시의 명령 그대로 다시 건다.'
   got=$(ref_sec "$wk" '감시가 끝났다' | joined)
-  sent_in "waking.md '감시가 끝났다' 절" "$got" \
-    "$seen" \
-    '다르거나 `감시 없음` 이거나 그 줄이 없으면 이미 거둔 감시이니, 판정이 무엇이든 정보로만 읽고 깨우지도 다시 걸지도 않는다.' \
-    '같으면 아래대로 하고, 감시를 다시 걸 때마다 새 task id 로 그 줄의 `감시 <task id>` 를 고친다.'
-  case ${got#"${got%%[! ]*}"} in "$seen"*) ;; *) bad "waking.md '감시가 끝났다' 절이 task id 를 견주는 문장으로 시작하지 않는다" ;; esac
-  sent_in "waking.md '깨운다' 절" "$(ref_sec "$wk" '깨운다' | joined)" \
-    '다시 건 감시의 task id 로 진행 목록 그 줄의 `감시 <task id>` 를 고친다(안 고치면 그 알림이 "감시가 끝났다" 에서 걸러진다).'
+  case ${got#"${got%%[! ]*}"} in "$late1 $late2 $late3 $late4 "*) ;;
+    *) bad "waking.md '감시가 끝났다' 절이 늦게 온 알림의 네 문장을 차례로 이은 글로 시작하지 않는다" ;; esac
   sent_in "waking.md '쉬게 하라면' 절" "$(ref_sec "$wk" '쉬게 하라면' | joined)" \
     '사람이 쉬게 하라면 서브에이전트와 그 감시를 `TaskStop` 한다.' \
     '커밋은 worktree 에 남으니 나중에 `SendMessage` 로 이어 하게 한다.'
