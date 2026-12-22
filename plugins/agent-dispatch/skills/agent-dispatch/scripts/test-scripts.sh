@@ -3079,7 +3079,7 @@ guard_fires_once() { # <스크립트> <사본>
   rm -f "$STUB_DATA/guard_seen"
   T="\$(sh '$TMP/threshold.sh' '$STUB_DATA/guard_seen')" perl -pe 's/ 1073741824 / $ENV{T} / if /^\[ "\$\$" -lt 1073741824 \] /' "$1" > "$2"
 }
-expect_reran_once() { local n; n=$(wc -l < "$STUB_DATA/guard_seen"); [ "$n" = 2 ] || bad "가드를 두 번(재실행 앞뒤) 보아야 하는데 $n 번"; }
+expect_reran_once() { local n; n=$(cat "$STUB_DATA/guard_seen" 2>/dev/null | wc -l); [ "$n" -eq 2 ] || bad "가드를 두 번(재실행 앞뒤) 보아야 하는데 $n 번"; }
 case_guard_keeps_call() { # via -- 빈 인자, 공백, 글롭 글자, stdin, exit code 가 재실행 뒤에도 그대로다
   { echo '#!/usr/bin/env bash'; first_code_line "$FLIGHT"; printf '%s\n' 'printf "[%s]" "$#" "$@"; echo' 'cat' 'exit 7'; } > "$TMP/probe-src.sh"
   guard_fires_once "$TMP/probe-src.sh" "$TMP/probe.sh"
