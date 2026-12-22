@@ -17,6 +17,14 @@ SKILL.md "실행 전반의 원칙" 의 "서브에이전트의 알림과 감시" 
 기다리고, 다음 알림과 보고 때마다 `--wait` 없이 한 번 판정해 판정이 나오면 그때 다시 건다. `STALLED` 면 아래
 "깨운다"의 차례대로 다시 건다.
 
+## OMP의 비수렴, API 오류와 파일 감시 불가
+
+`PI_SESSION_FILE` 이 비거나 header/session 불일치, 하위 기록 누락이면 그 사유를 포함한 `UNKNOWN` 으로 처리한다. 다른 하네스 파일로 넘기지 않고, harnesses.md 의 대체 보고를 한다. 독립적인 요청 수 registry 를 발명하지 않는다.
+
+`NONCONVERGENT <id> <family>`와 `PREMISE_REQUIRED <family>`는 실제 `toolResult` 실패 반복의 근거다. agent 를 즉시 죽이지 않고 좁은 실패 명령, family, log 경로, 보존한 worktree/diff를 확인한 뒤 구현 변경을 멈추고 보고를 받는다. 두 번째에는 premise를 직접 확인하고, NONCONVERGENT 판정에서는 그 변경을 멈춘다. 관련 시험의 성공과 다른 실패는 연속 streak를 reset한다.
+
+`OMP budget notice ... soft budget: N ...`은 tool-call soft budget 안내다. API 오류 429는 provider 사용 한도 후보고 503 등은 응답 오류다. 셋을 합치지 않고 사용 한도를 올리는 식으로 정리하지 않는다. 새 polling 루프를 영구 반복하지 말고 근거를 보고하며, 이미 끝난 명령은 다시 돌리지 않는다.
+
 ## 깨운다
 
 감시가 `STALLED` 로 끝나면 이 차례로 한다.

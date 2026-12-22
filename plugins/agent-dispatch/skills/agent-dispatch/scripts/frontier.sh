@@ -50,6 +50,14 @@ done
 [[ $repo =~ ^[^/]+/[^/]+$ ]] || die "--repo 는 OWNER/REPO 다: '$repo'"
 { [ -n "$map" ] || [ -n "$query" ]; } && { [ -z "$map" ] || [ -z "$query" ]; } || die "--map 과 --query 가운데 하나만 줘라"
 [ -z "$map" ] || [[ $map =~ ^[0-9]+$ ]] || die "--map 은 번호다: $map"
+if [[ $query =~ ^[[:space:]]*[Nn][Uu][Mm][Bb][Ee][Rr]:[0-9]+[[:space:]]*$ ]]; then
+  num=${query#*:}; num=${num//[[:space:]]/}
+  die "number:$num 검색 대신 --map $num 또는 --query $num 를 써라"
+fi
+numeric=''
+[ -z "$map" ] || numeric=$map
+if [[ $query =~ ^[0-9]+$ ]]; then numeric=$query
+elif [[ $query =~ ^\"[0-9]+\"$ ]]; then numeric=${query:1:${#query}-2}; fi
 [ "$anyone" = 0 ] || [ -z "$me" ] || die "--me 와 --anyone 은 함께 줄 수 없다"
 if [ "$anyone" = 0 ] && [ -z "$me" ]; then
   me=$(gh api user --jq .login) || { echo "frontier: gh api user 실패" >&2; exit 1; }
@@ -59,8 +67,13 @@ echo "# me=${me:-*}"
 if [ -n "$map" ]; then
   raw=$(gh api --paginate "repos/$repo/issues/$map/sub_issues?per_page=100") || { echo "frontier: sub_issues 조회 실패" >&2; exit 1; }
   sel='.[]'
+elif [ -n "$numeric" ]; then
+  raw=$(gh api "repos/$repo/issues/$numeric") || { echo "frontier: 이슈 #$numeric 조회 실패" >&2; exit 1; }
+  raw=$(jq -ce '[.]' <<< "$raw") || { echo "frontier: 응답을 읽지 못했다" >&2; exit 1; }
+  sel='.[]'
 else
   raw=$(gh api -X GET --paginate search/issues -f q="repo:$repo is:issue is:open $query" -F per_page=100) || { echo "frontier: 검색 실패" >&2; exit 1; }
+  raw=$(jq -ce . <<< "$raw") || { echo "frontier: 응답을 읽지 못했다" >&2; exit 1; }
   sel='.items[]'
 fi
 

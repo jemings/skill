@@ -9,7 +9,7 @@
 #   MUTATE='in-flight.sh:s/exit 2/exit 1/' ONLY='git 밖' bash .../test-scripts.sh
 #                                                        $TMP 의 사본에 perl 변이를 걸고 돈다(원본은 그대로). FAIL 이 있으면
 #                                                        MUTANT KILLED(exit 0), 없으면 MUTANT SURVIVED(exit 1), 변이 오류, 무변경, 돈 경우 없음은 exit 2
-#                                                        대상은 wait-prs.sh, in-flight.sh, opencode-state.py 다
+#                                                        대상은 wait-prs.sh, in-flight.sh, opencode-state.py, omp-state.py, preflight.sh 다
 #
 # 경우를 더하는 법:
 #   1. case_<이름>() 함수를 쓴다. 안에서 run_script 로 스크립트를 돌리고 OUT/ERR/RC 를 expect_* 로 대조한다.
@@ -43,9 +43,9 @@ if [ -n "${MUTATE:-}" ]; then
     *:*) m_target=${MUTATE%%:*}; m_expr=${MUTATE#*:} ;;
     *) echo "MUTATE 는 '<스크립트 이름>:<perl 식>' 꼴이어야 한다: '$MUTATE'" >&2; exit 2 ;;
   esac
-  case $m_target in wait-prs.sh|in-flight.sh|opencode-state.py) ;; *) echo "MUTATE 의 대상은 wait-prs.sh 나 in-flight.sh 여야 한다(in-flight.sh 가 부르는 opencode-state.py 도): '$m_target'" >&2; exit 2 ;; esac
+  case $m_target in wait-prs.sh|in-flight.sh|opencode-state.py|omp-state.py|preflight.sh) ;; *) echo "MUTATE 의 대상은 알려진 하네스 스크립트여야 한다" >&2; exit 2 ;; esac
   mkdir -p "$TMP/mutant"
-  cp "$WAIT" "$FLIGHT" "$SCRIPTS/opencode-state.py" "$TMP/mutant/"
+  cp "$WAIT" "$FLIGHT" "$SCRIPTS/opencode-state.py" "$SCRIPTS/omp-state.py" "$SCRIPTS/preflight.sh" "$SCRIPTS/frontier.sh" "$SCRIPTS/test-omp-state.py" "$SCRIPTS/test-omp-monitor.py" "$TMP/mutant/"
   timeout 30 perl -pi -e "$m_expr" "$TMP/mutant/$m_target" || { echo "MUTATE 의 perl 식이 실패했거나 30초를 넘겼다: '$m_expr'" >&2; exit 2; }
   if cmp -s "$SCRIPTS/$m_target" "$TMP/mutant/$m_target"; then echo "변이가 아무것도 바꾸지 않았다: '$MUTATE'" >&2; exit 2; fi
   WAIT=$TMP/mutant/wait-prs.sh
@@ -717,6 +717,11 @@ case_flight_claim_dir_slot() { # 표시 자리가 디렉터리면 --claim 은 �
   case $ERR in *'표시 자리가 디렉터리다'*) ;; *) bad "stderr 에 이유가 없다: '$ERR'" ;; esac
   [ -z "$(ls -A "$PCFG/agent-dispatch/claims/o_r_5.json")" ] || bad "디렉터리 안에 파일이 생겼다"
   [ "$(ls -A "$PCFG/agent-dispatch/claims")" = o_r_5.json ] || bad "claims 에 다른 파일이 생겼다"
+}
+
+# public monitor CLI에 대한 OMP 유닛/통합 fixture: mock 프로세스, header, lease, JSONL만 사용한다.
+case_omp_monitor_protocol() {
+  /usr/bin/python3 -B "$SCRIPTS/test-omp-monitor.py" MonitorTests || bad "내부 OMP unittest 실패(exit $?)"
 }
 
 # ---- in-flight --agent: 서브에이전트의 정체 판정(흔적: 기록, 기록에 나온 task 출력, --path 아래 파일) ----
@@ -1498,7 +1503,7 @@ case_oc_detect_env_claude() { # IN_FLIGHT_HARNESS=claude 면 opencode 조상이 
 case_oc_detect_neither() { # 조상에 세션 파일도 opencode 도 없으면 Claude Code 경로다(부모가 없어진 프로세스로 돌린다)
   oc_setup || return 0
   rm -f "$OCX/fifo"; mkfifo "$OCX/fifo"; exec 7<>"$OCX/fifo"
-  ( ( cd "$TMP/nogit" && IN_FLIGHT_HARNESS= OCX="$OCX" oc_env bash -c \
+  ( ( cd "$TMP/nogit" && PI_SESSION_FILE= PI_SESSION_ID= PI_TOOL_CALL_ID= IN_FLIGHT_HARNESS= OCX="$OCX" oc_env bash -c \
       'timeout 20 bash "$@" >"$OCX/so" 2>"$OCX/se"; echo $? >"$OCX/fifo"' _ "$FLIGHT" --agent zz9 ) & )
   RC=; read -r -t 25 RC <&7; exec 7<&-
   OUT=$(cat "$OCX/so" 2>/dev/null)
@@ -2009,10 +2014,10 @@ case_oc_no_python() { # python3 가 PATH 에 없으면 이유 python3 가 없다
 }
 
 # --where: 스킬 루트의 agent-dispatch symlink 대상이 설치본이다(Claude Code 의 installed_plugins.json 은 보지 않는다). PATH 에는 dirname, cmp 만
-run_oc_where() { # <스크립트 디렉터리>
+run_oc_where() { # <스크립트 디렉터리> [하네스]
   local d=$WH/ocmin; rm -rf "$d"; mkdir "$d"; ln -s "$(command -v dirname)" "$d/dirname"; ln -s "$(command -v cmp)" "$d/cmp"
   RC=0
-  OUT=$(cd "$TMP/nogit" && PATH=$d HOME=$WH/home XDG_CONFIG_HOME=$WH/home/.config IN_FLIGHT_HARNESS=opencode CLAUDE_CONFIG_DIR=$WH/cfg "$BASH" "$1/in-flight.sh" --where 2>"$TMP/se") || RC=$?
+  OUT=$(cd "$TMP/nogit" && PATH=$d HOME=$WH/home XDG_CONFIG_HOME=$WH/home/.config IN_FLIGHT_HARNESS=${2:-opencode} CLAUDE_CONFIG_DIR=$WH/cfg "$BASH" "$1/in-flight.sh" --where 2>"$TMP/se") || RC=$?
   ERR=$(cat "$TMP/se")
 }
 oc_where_link() { mkdir -p "$WH/home/$1"; ln -s "$2" "$WH/home/$1/agent-dispatch"; }   # <홈 아래 스킬 루트> <대상>
@@ -2033,6 +2038,12 @@ case_oc_where_stale() { # ~/.claude/skills 의 symlink 대상과 내용이 다�
   run_oc_where "$(WCOPY)"
   expect_rc 0
   expect_out "WHERE copy $WH/copy/skills/agent-dispatch"$'\n'"INSTALLED opencode:$WH/home/.claude/skills - $WINST/skills/agent-dispatch"$'\n'"VERDICT STALE"
+}
+case_oc_where_omp() { # OMP 도 ~/.agents/skills symlink 가 설치본이다
+  where_setup; oc_where_link .agents/skills "$WH/copy/skills/agent-dispatch"
+  run_oc_where "$(WCOPY)" omp
+  expect_rc 0; expect_err_empty
+  expect_out "WHERE plugin $WH/copy/skills/agent-dispatch"$'\n'"INSTALLED omp:$WH/home/.agents/skills - $WH/copy/skills/agent-dispatch"$'\n'"VERDICT PLUGIN"
 }
 case_oc_where_none() { # 스킬 루트에 symlink 가 없으면 NONE(Claude Code 의 플러그인 설치 기록이 있어도)
   where_setup; mkdir -p "$WH/home/.agents/skills/agent-dispatch"
@@ -3415,6 +3426,7 @@ CASES=(
   'in-flight 5 를 git 밖에서 -> 이유와 exit 2:case_flight_outside_git'
   'in-flight --agent: 기록이 새것 -> WORKING:case_agent_fresh_log'
   'in-flight --agent: 없는 id -> UNKNOWN:case_agent_unknown'
+  'OMP monitor protocol:case_omp_monitor_protocol'
   'in-flight --agent: 기록에 나온 task 출력이 새것 -> WORKING:case_agent_fresh_output'
   'in-flight --agent: --path 아래 파일이 새것 -> WORKING:case_agent_fresh_path'
   'in-flight --agent: 사고 재연(흔적 모두 낡음, 루프 생존) -> STALLED:case_agent_incident'
@@ -3533,6 +3545,7 @@ CASES=(
   'in-flight OpenCode --where -> 내용이 같은 symlink 대상이면 SAME:case_oc_where_same'
   'in-flight OpenCode --where -> 내용이 다른 symlink 대상이면 STALE:case_oc_where_stale'
   'in-flight OpenCode --where -> symlink 가 없으면 NONE:case_oc_where_none'
+  'in-flight OMP --where -> agents skills symlink가 설치본이면 PLUGIN:case_oc_where_omp'
   '정적 검사: 빈 배열 펼침 없음:case_static_empty_array'
   '정적 검사: 검사기 자체:case_static_detects'
   '정적 검사: 스크립트마다 첫 실행 줄이 진짜 bash 가드:case_static_real_bash'
