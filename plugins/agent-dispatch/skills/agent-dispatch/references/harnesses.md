@@ -44,9 +44,10 @@ Claude Code 는 `references/waking.md` 의 알림 본문 글(`has not reported y
 `completed` 알림을 받고 `--wait` 없이 한 번 한 판정에 `셸 PID <pid> (<shell id>) 살아 있음` 줄이 있으면, 그것이 Claude Code 의
 `report was delivered` 와 `still running` 이니 그 줄마다 `references/waking.md` 의 "OpenCode 에서 옛 agent 를 바꾼다" 2 대로(같은
 `kill_tree`, 같은 제외) 리포트마다 한 번 멈춘다. 그 리포트 뒤에 이어 하기 없이 오는 그 agent 의 알림은 `state` 와 상관없이
-정보로만 읽는다(판정하지도 깨우지도 않는다). 이어 하기(Fix, 따라잡기, Next PR)를 보내면 그 agent 는 다시 리포트 전이고,
-그다음에 온 `completed` 알림이 새 리포트이며 거기서 이 규칙(셸 PID 멈춤, 뒤의 알림은 정보)이 새로 시작된다(`references/waking.md`
-의 "리포트 뒤의 알림" 과 같다).
+정보로만 읽는다(판정하지도 깨우지도 않는다). 리포트 뒤에 그 agent 에 일을 더 시키려고 보낸 메시지는 모두 이어 하기다(Fix,
+따라잡기, Next PR, 계약의 빈틈을 메운 재전송 등). 이어 하기를 보내면 그 agent 는 다시 리포트 전이고, 그다음에 온 `completed`
+알림이 새 리포트이며 거기서 이 규칙(셸 PID 멈춤, 뒤의 알림은 정보)이 새로 시작된다(`references/waking.md` 의 "리포트 뒤의 알림"
+과 같다).
 `state="cancelled"` 는 interrupt 로 멈춘 agent 의 알림이라 정보로만 읽는다. 이 값들의 출처는 OpenCode v2.3.2 관측(#130)이고,
 `cancelled` 는 #122 관측이다.
 

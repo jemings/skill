@@ -2857,6 +2857,16 @@ case_harnesses_static() {
   [ "$(printf '%s\n' "$got" | grep '^4\. ')" = "$wk4" ] || bad "waking.md OpenCode 갈래 4 가 판정이 깨끗할 때만 치우는 문장 통째가 아니다: '$(printf '%s\n' "$got" | grep '^4\. ')'"
   ref_sec "$wk" 'OpenCode 에서 옛 agent 를 바꾼다' | sed 's/^ *//' | grep -qxF -- "$wkfn" \
     || bad "waking.md OpenCode 갈래에 kill_tree 함수 줄이 통째로 없다"
+  # 이미 거둔 감시의 알림(#139): '감시가 끝났다' 절의 맨 앞에서 task id 를 견주고, '깨운다' 는 다시 건 감시의 id 를 적는다
+  local seen='먼저 끝난 감시의 task id(OpenCode 면 셸 id)를 진행 목록 그 agent 줄의 `감시 <task id>` 와 견준다.'
+  got=$(ref_sec "$wk" '감시가 끝났다' | joined)
+  sent_in "waking.md '감시가 끝났다' 절" "$got" \
+    "$seen" \
+    '다르거나 `감시 없음` 이거나 그 줄이 없으면 이미 거둔 감시이니, 판정이 무엇이든 정보로만 읽고 깨우지도 다시 걸지도 않는다.' \
+    '같으면 아래대로 한다.'
+  case ${got#"${got%%[! ]*}"} in "$seen"*) ;; *) bad "waking.md '감시가 끝났다' 절이 task id 를 견주는 문장으로 시작하지 않는다" ;; esac
+  sent_in "waking.md '깨운다' 절" "$(ref_sec "$wk" '깨운다' | joined)" \
+    '다시 건 감시의 task id 로 진행 목록 그 줄의 `감시 <task id>` 를 고친다(안 고치면 그 알림이 "감시가 끝났다" 에서 걸러진다).'
   sent_in "waking.md '쉬게 하라면' 절" "$(ref_sec "$wk" '쉬게 하라면' | joined)" \
     '사람이 쉬게 하라면 서브에이전트와 그 감시를 `TaskStop` 한다.' \
     '커밋은 worktree 에 남으니 나중에 `SendMessage` 로 이어 하게 한다.'
@@ -2894,7 +2904,8 @@ case_harnesses_static() {
     '`running` 본문이 최종 보고처럼 보여도 `state` 와 블록으로는 중간 보고와 가를 수 없으니 본문은 정보로만 읽고, 리포트는 그 agent 의 다음 `completed` 알림으로 받는다.' \
     '`completed` 알림을 받고 `--wait` 없이 한 번 한 판정에 `셸 PID <pid> (<shell id>) 살아 있음` 줄이 있으면, 그것이 Claude Code 의 `report was delivered` 와 `still running` 이니 그 줄마다 `references/waking.md` 의 "OpenCode 에서 옛 agent 를 바꾼다" 2 대로(같은 `kill_tree`, 같은 제외) 리포트마다 한 번 멈춘다.' \
     '그 리포트 뒤에 이어 하기 없이 오는 그 agent 의 알림은 `state` 와 상관없이 정보로만 읽는다(판정하지도 깨우지도 않는다).' \
-    '이어 하기(Fix, 따라잡기, Next PR)를 보내면 그 agent 는 다시 리포트 전이고, 그다음에 온 `completed` 알림이 새 리포트이며 거기서 이 규칙(셸 PID 멈춤, 뒤의 알림은 정보)이 새로 시작된다(`references/waking.md` 의 "리포트 뒤의 알림" 과 같다).' \
+    '리포트 뒤에 그 agent 에 일을 더 시키려고 보낸 메시지는 모두 이어 하기다(Fix, 따라잡기, Next PR, 계약의 빈틈을 메운 재전송 등).' \
+    '이어 하기를 보내면 그 agent 는 다시 리포트 전이고, 그다음에 온 `completed` 알림이 새 리포트이며 거기서 이 규칙(셸 PID 멈춤, 뒤의 알림은 정보)이 새로 시작된다(`references/waking.md` 의 "리포트 뒤의 알림" 과 같다).' \
     '`state="cancelled"` 는 interrupt 로 멈춘 agent 의 알림이라 정보로만 읽는다.' \
     '이 값들의 출처는 OpenCode v2.3.2 관측(#130)이고, `cancelled` 는 #122 관측이다.' \
     '리포트 전의 `running` 알림과 리포트인 `completed` 알림이 오면 그 agent 를 감시와 같은 `--path` 로 `--wait` 없이 한 번 판정해 그 판정 줄을 보고의 근거로 쓴다.' \
