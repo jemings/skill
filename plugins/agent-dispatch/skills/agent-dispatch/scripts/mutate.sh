@@ -14,6 +14,7 @@
 # 헤더 규칙: 도움말(-h)은 2행부터 첫 비주석 줄 직전까지 낸다.
 # 시험은 PYTHONDONTWRITEBYTECODE=1 로 돌리고, 대상의 __pycache__/<이름>.*.pyc 를 변이를 쓴 뒤와 되돌린 뒤에 지운다(낡은 .pyc 로 거짓 판정이 나지 않게).
 # 필요한 것: bash, perl.
+[ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0" "$@"
 set -uo pipefail
 
 die() { echo "mutate: $*" >&2; exit 2; }

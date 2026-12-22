@@ -88,6 +88,7 @@
 #   ~/.agents/skills 의 agent-dispatch symlink 대상을 설치본으로 본다(INSTALLED opencode:<루트> - <대상>, python3 없이 돈다).
 # 헤더 규칙: 도움말(-h)은 2행부터 첫 비주석 줄 직전까지 낸다 -- 헤더 안에 빈 줄이나 비주석 줄을 두면 거기서 끊긴다.
 # 필요한 것: bash 4+, jq, git, gh(--agent 는 jq 만). OpenCode 에서는 python3(sqlite3 모듈)도(--where 는 빼고).
+[ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0" "$@"
 set -euo pipefail
 
 die() { echo "in-flight: $*" >&2; exit 2; }

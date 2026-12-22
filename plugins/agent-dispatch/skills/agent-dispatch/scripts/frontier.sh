@@ -29,6 +29,7 @@
 # 순환(서로 선행이면 영원히 BLOCKED).
 # 헤더 규칙: 도움말(-h)은 2행부터 첫 비주석 줄 직전까지 낸다.
 # 필요한 것: bash, gh, jq.
+[ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0" "$@"
 set -uo pipefail
 
 die() { echo "frontier: $*" >&2; exit 2; }

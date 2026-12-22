@@ -19,6 +19,7 @@
 #   OpenCode fixture DB 는 oc_setup 과 oc_session/oc_msg/oc_build 로 둔다(python3 로 만들고, 없으면 그 경우만 SKIP).
 #   bash:3.2 컨테이너에서도 돌릴 경우는 CASES_32 에 적는다 -- run_script 가 알아서 docker 로 돌린다.
 # shellcheck disable=SC2016  # 정적 검사의 시험 입력이 작은따옴표 안의 ${...} 를 담는다
+[ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0" "$@"
 set -uo pipefail
 
 SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

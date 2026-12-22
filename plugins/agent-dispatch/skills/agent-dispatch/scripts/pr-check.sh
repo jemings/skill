@@ -67,6 +67,7 @@
 # mergeable 이 UNKNOWN 이면 PR_CHECK_POLL 초(기본 10) 간격으로 PR_CHECK_TRIES 번(기본 12) 다시 본다.
 # 헤더 규칙: 도움말(-h)은 2행부터 첫 비주석 줄 직전까지 낸다.
 # 필요한 것: bash, git, gh.
+[ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0" "$@"
 set -uo pipefail
 
 die() { echo "pr-check: $*" >&2; exit 2; }
