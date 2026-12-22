@@ -2859,7 +2859,7 @@ case_harnesses_static() {
     || bad "waking.md OpenCode 갈래에 kill_tree 함수 줄이 통째로 없다"
   # 늦게 온 감시의 알림(#139): '감시가 끝났다' 절은 네 문장을 차례로 이은 글로 시작한다(다른 자리로 옮기면 FAIL)
   local late1='먼저 판정 줄의 agent id 를 본다.'
-  local late2='그 agent 의 리포트를 이미 받았고 그 뒤에 이어 하기를 보내지 않았거나, 그 agent 를 새 agent 로 바꿔 띄웠으면, 판정이 무엇이든 정보로만 읽고 깨우지도 다시 걸지도 않는다.'
+  local late2='그 agent 의 리포트를 이미 받았고 그 뒤에 일을 더 시키는 메시지(Fix, 계약의 빈틈을 메운 재전송 등)를 보내지 않았거나, 그 agent 를 새 agent 로 바꿔 띄웠으면, 판정이 무엇이든 정보로만 읽고 깨우지도 다시 걸지도 않는다.'
   local late3='아니면 끝난 감시의 명령에서 `--wait` 만 빼고 한 번 더 판정해 그 판정으로 아래대로 한다(이어 하기 전에 건 옛 감시의 알림일 수 있다).'
   local late4='그 판정이 `WORKING` 이면 깨우지 않고, 그 agent 의 다른 감시가 돌고 있지 않을 때만 끝난 감시의 명령 그대로 다시 건다.'
   got=$(ref_sec "$wk" '감시가 끝났다' | joined)
