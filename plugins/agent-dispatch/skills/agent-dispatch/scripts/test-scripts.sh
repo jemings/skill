@@ -3088,6 +3088,10 @@ case_guard_keeps_call() { # via -- 빈 인자, 공백, 글롭 글자, stdin, exi
   expect_rc 7; expect_err_empty; expect_out $'[4][][a  b][*][-x]\nin 1\nin 2'
   expect_reran_once
 }
+case_guard_keeps_call_32() { # CASES_32 는 gh 응답을 대조하는 경우만 받으므로(case_precomputed_vs_jq) 여기서 docker 로 돌린다
+  if docker image inspect bash:3.2 >/dev/null 2>&1; then case_guard_keeps_call docker
+  else SKIP=$((SKIP + 1)); echo "SKIP $CASE (이미지 없음)"; fi
+}
 case_guard_keeps_help() { # -h 는 가드가 없는 사본(수정 전)과 바이트까지 같고, 재실행해도 같다
   local f n=0 plain=$TMP/plain.sh
   while IFS= read -r f; do
@@ -3533,6 +3537,7 @@ CASES=(
   '정적 검사: 검사기 자체:case_static_detects'
   '정적 검사: 스크립트마다 첫 실행 줄이 진짜 bash 가드:case_static_real_bash'
   '진짜 bash 가드가 다시 실행해도 인자, stdin, exit code 가 그대로:case_guard_keeps_call native'
+  '진짜 bash 가드가 bash 3.2 에서도 다시 실행한다:case_guard_keeps_call_32'
   '진짜 bash 가드가 있어도 -h 출력이 그대로:case_guard_keeps_help'
   '정적 검사: land.sh 의 BLOCKED 줄마다 착륙 결과 표 행:case_land_blocked_rows'
   '정적 검사: BLOCKED 조각 고르기:case_land_blocked_key'
@@ -3557,7 +3562,6 @@ CASES=(
 )
 # bash:3.2 컨테이너에서 같은 경우를 돌린다(3.2 의 빈 배열 동작은 4.0~4.3 과 같다)
 CASES_32=(
-  '진짜 bash 가드가 다시 실행해도 인자, stdin, exit code 가 그대로:case_guard_keeps_call'
   'wait-prs --other 5 -> MERGED 5:case_wait_other_merged'
   'wait-prs 7 -> CONFLICTING 7:case_wait_mine_conflicting'
   'wait-prs 피드백: --since 와 --other 를 함께:case_fb_since_32'
