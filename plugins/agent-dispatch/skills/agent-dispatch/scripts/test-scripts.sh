@@ -395,12 +395,13 @@ case_show_bad_args() { # --show 에 지켜보기 옵션, PR 0개나 2개, 위치
     expect_rc 2; expect_out_empty
   done
 }
-case_precomputed_vs_jq() { # bash:3.2 경우의 미리 정한 출력이 같은 fixture 에 실제 jq 를 적용한 결과와 같다
+case_precomputed_vs_jq() { # PR 응답 fixture 를 쓰는 bash:3.2 경우의 미리 정한 출력이 같은 fixture 에 실제 jq 를 적용한 결과와 같다
   local c fn
   for c in "${CASES_32[@]}"; do
     fn=case_${c#*:case_}
     rm -rf "$STUB_DATA"; mkdir -p "$STUB_DATA"
     "$fn" native   # 다르면 run_script 가 mismatch 로 실패를 적는다
+    compgen -G "$STUB_DATA/pr_*.json" >/dev/null || continue
     [ -s "$STUB_DATA/checked" ] || bad "$fn: 미리 정한 출력을 대조하지 못했다"
   done
   # 대조 자체의 시험: 틀린 미리 정한 출력은 잡힌다
@@ -3134,13 +3135,26 @@ case_static_detects() { # 검사 자체의 시험: 실제 검사(find_unguarded)
 REAL_BASH_GUARD='[ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0" "$@"'
 first_code_line() { grep -v -m 1 -E '^[[:space:]]*(#|$)' "$1"; }  # <스크립트>
 all_scripts() { local f m; for f in "$SCRIPTS"/*.sh; do m=$(dirname "$FLIGHT")/${f##*/}; if [ -f "$m" ]; then echo "$m"; else echo "$f"; fi; done; }
+has_real_bash_guard() { [ "$(first_code_line "$1")" = "$REAL_BASH_GUARD" ]; }  # <스크립트>
 case_static_real_bash() {
-  local f line n=0
+  local f n=0
   while IFS= read -r f; do
-    n=$((n + 1)); line=$(first_code_line "$f")
-    [ "$line" = "$REAL_BASH_GUARD" ] || bad "${f##*/}: 첫 실행 줄이 진짜 bash 가드가 아니다: '$line'"
+    n=$((n + 1))
+    has_real_bash_guard "$f" || bad "${f##*/}: 첫 실행 줄이 진짜 bash 가드가 아니다: '$(first_code_line "$f")'"
   done <<<"$(all_scripts)"
   [ "$n" -ge 9 ] || bad "scripts/*.sh 를 $n 개만 보았다"
+}
+case_static_real_bash_detects() { # 검사 자체의 시험: 비슷하지만 틀린 줄과 자리를 잡고, 옳은 줄은 놓아준다
+  local t=$TMP/guard-probe.sh g
+  printf '%s\n' '#!/usr/bin/env bash' '# 머리말' '' "$REAL_BASH_GUARD" 'set -u' > "$t"
+  has_real_bash_guard "$t" || bad "옳은 가드를 놓아줘야 한다"
+  for g in '[ "$$" -lt 1073741823 ] || exec /usr/bin/env bash "$0" "$@"' '[ "$$" -gt 1073741824 ] || exec /usr/bin/env bash "$0" "$@"' \
+    '[ "$$" -lt 1073741824 ] && exec /usr/bin/env bash "$0" "$@"' '[ "$$" -lt 1073741824 ] || exec bash "$0" "$@"' \
+    '[ "$$" -lt 1073741824 ] || /usr/bin/env bash "$0" "$@"' '[ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0" $@' \
+    '[ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0"' "# $REAL_BASH_GUARD" "set -u"$'\n'"$REAL_BASH_GUARD" ''; do
+    printf '%s\n' '#!/usr/bin/env bash' '# 머리말' "$g" 'echo x' > "$t"
+    ! has_real_bash_guard "$t" || bad "틀린 첫 줄을 잡지 못했다: '$g'"
+  done
 }
 
 # 가상 pid 는 흉내 낼 수 없으니 가드의 문턱을 바꾼 사본으로 재실행을 본다: 문턱은 처음 볼 때 0(어느 pid 든 다시 실행), 그 뒤로는 원래 값이다.
@@ -3158,10 +3172,6 @@ case_guard_keeps_call() { # via -- 빈 인자, 공백, 글롭 글자, stdin, exi
   run_script "$1" "$TMP/probe-call.sh"
   expect_rc 7; expect_err_empty; expect_out $'[4][][a  b][*][-x]\nin 1\nin 2'
   expect_reran_once
-}
-case_guard_keeps_call_32() { # CASES_32 는 gh 응답을 대조하는 경우만 받으므로(case_precomputed_vs_jq) 여기서 docker 로 돌린다
-  if docker image inspect bash:3.2 >/dev/null 2>&1; then case_guard_keeps_call docker
-  else SKIP=$((SKIP + 1)); echo "SKIP $CASE (이미지 없음)"; fi
 }
 case_guard_keeps_help() { # -h 는 가드가 없는 사본(수정 전)과 바이트까지 같고, 재실행해도 같다
   local f n=0 plain=$TMP/plain.sh
@@ -3613,8 +3623,8 @@ CASES=(
   '정적 검사: 빈 배열 펼침 없음:case_static_empty_array'
   '정적 검사: 검사기 자체:case_static_detects'
   '정적 검사: 스크립트마다 첫 실행 줄이 진짜 bash 가드:case_static_real_bash'
+  '정적 검사: 진짜 bash 가드 검사기 자체:case_static_real_bash_detects'
   '진짜 bash 가드가 다시 실행해도 인자, stdin, exit code 가 그대로:case_guard_keeps_call native'
-  '진짜 bash 가드가 bash 3.2 에서도 다시 실행한다:case_guard_keeps_call_32'
   '진짜 bash 가드가 있어도 -h 출력이 그대로:case_guard_keeps_help'
   '정적 검사: land.sh 의 BLOCKED 줄마다 착륙 결과 표 행:case_land_blocked_rows'
   '정적 검사: BLOCKED 조각 고르기:case_land_blocked_key'
@@ -3642,6 +3652,7 @@ CASES_32=(
   'wait-prs --other 5 -> MERGED 5:case_wait_other_merged'
   'wait-prs 7 -> CONFLICTING 7:case_wait_mine_conflicting'
   'wait-prs 피드백: --since 와 --other 를 함께:case_fb_since_32'
+  '진짜 bash 가드가 다시 실행해도 인자, stdin, exit code 가 그대로:case_guard_keeps_call'
 )
 
 # ONLY=<ERE> -- 라벨(PASS/FAIL 줄에 찍히는 글)이 맞는 경우만 돈다. 배열은 그대로 두고 루프에서 거른다.
