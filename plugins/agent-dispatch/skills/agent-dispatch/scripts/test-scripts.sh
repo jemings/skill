@@ -602,6 +602,16 @@ case_flight_maybe_then_busy() { # 앞선 근거가 MAYBE 여도 뒤의 BUSY 근�
   expect_rc 0; expect_out_has '#5 BUSY'; expect_out_has "세션 peer-m 이 worktree $PWT 에서 일한다"; expect_out_has '#6 BUSY'
   rm -f "$STUB_DATA/pr_list"; peers_teardown
 }
+case_flight_held_then_maybe() { # HELD 뒤의 MAYBE 근거는 판정을 올리고, MAYBE 뒤의 HELD 근거는 내리지 않는다
+  peers_setup; live_pid
+  git -C "$PREPO" worktree add -q -b feat/6 "$TMP/wt-6"
+  fake_session "$LIVE" peer-q sq "$TMP/repo"; fake_ask sq "$TMP/repo" 'work on #5 now'
+  echo '[{"number":9,"title":"t","headRefName":"b9","body":"Refs #6"}]' > "$STUB_DATA/pr_list"
+  run_flight_at "$PREPO" --repo o/r 5 6
+  expect_rc 0; expect_out_has '#5 MAYBE'; expect_out_has "worktree $PWT [feat/5]"; expect_out_has '세션 peer-q 의 사람 지시에 #5 이 나온다'
+  expect_out_has '#6 MAYBE'; expect_out_has "worktree $TMP/wt-6 [feat/6]"
+  rm -f "$STUB_DATA/pr_list"; peers_teardown; git -C "$PREPO" worktree remove --force "$TMP/wt-6"
+}
 case_flight_busy_session_cwd() { # 세션 파일 cwd 가 그 이슈의 worktree 면 BUSY
   peers_setup; live_pid
   fake_session "$LIVE" peer-s ss2 "$PWT"
@@ -3485,6 +3495,7 @@ CASES=(
   'in-flight 7: repo 의 . 은 이스케이프:case_flight_ask_dot_in_repo'
   'in-flight 5: 세션 파일 cwd 가 worktree -> BUSY:case_flight_busy_session_cwd'
   'in-flight 5 6: MAYBE 근거 뒤의 BUSY 근거 -> BUSY:case_flight_maybe_then_busy'
+  'in-flight 5 6: HELD 근거와 MAYBE 근거 -> 순서와 상관없이 MAYBE:case_flight_held_then_maybe'
   'in-flight --release 5 -> 표시를 지운다:case_flight_release'
   'in-flight 5: name 이 빈 세션도 기록 cwd 로 BUSY:case_flight_empty_name_busy'
   'in-flight --peers: name 이 빈 세션은 이름 -, 기록 cwd:case_peers_empty_name_transcript'
