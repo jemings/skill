@@ -162,30 +162,23 @@ def edited_files(args):
 
 
 def called(tool, call, cwd):
-    """기록의 toolCall 을 되풀이를 세는 호출로 읽는다. 파일을 고치는 호출은 내용이 아니라 고치려는 파일마다 센다."""
+    """기록의 toolCall 을 되풀이를 세는 호출로 읽는다. 파일을 고치는 호출은 내용이 아니라 고치려는 파일마다 세고,
+    그 밖은 의도 `i` 와 `timeout` 을 뺀 인자 전체를 그대로 견준다."""
     args = call.get("arguments", call.get("args", {}))
     if isinstance(args, str):
         try:
             args = json.loads(args)
         except json.JSONDecodeError:
-            return Call(tool, args, ((tool, args),))
-    files = edited_files(args) if tool in FILE_TOOLS and isinstance(args, dict) else []
-    if files:
-        places = dict.fromkeys(os.path.normpath(os.path.join(cwd, path)) for path in files)
-        return Call(tool, ", ".join(files), tuple(("<file>", place) for place in places))
-    target = tool_target(args)
-    return Call(tool, target, ((tool, target),))
-
-
-def tool_target(args):
-    """호출이 겨눈 것. 다른 파일의 실패가 한 호출로 모이지 않게 값을 그대로 쓴다. 겨눈 것을 적은 인자가 없으면 의도 `i` 를 뺀 전체다."""
-    if not isinstance(args, dict):
-        return "<no-target>"
-    named = {key: args[key] for key in ("command", "cwd", "path", "paths", "filePath", "file", "pattern", "url") if args.get(key)}
-    if len(named) == 1 and isinstance(next(iter(named.values())), str):
-        return next(iter(named.values()))
-    named = named or {key: value for key, value in args.items() if key != "i"}
-    return json.dumps(named, sort_keys=True, ensure_ascii=False) if named else "<no-arguments>"
+            pass
+    if isinstance(args, dict):
+        files = edited_files(args) if tool in FILE_TOOLS else []
+        if files:
+            places = dict.fromkeys(os.path.normpath(os.path.join(cwd, path)) for path in files)
+            return Call(tool, ", ".join(files), tuple(("<file>", place) for place in places))
+        args = {key: value for key, value in args.items() if key not in ("i", "timeout")}
+    exact = json.dumps(args, sort_keys=True, ensure_ascii=False)
+    only = next(iter(args.values())) if isinstance(args, dict) and len(args) == 1 else args
+    return Call(tool, only if isinstance(only, str) else exact, ((tool, exact),))
 
 
 class Failure(NamedTuple):

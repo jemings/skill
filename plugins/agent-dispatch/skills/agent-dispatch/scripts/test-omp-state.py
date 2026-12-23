@@ -277,6 +277,25 @@ class OmpStateTests(unittest.TestCase):
         return [entry for n, (path, tool, error) in enumerate(steps) for entry in
                 call_pair(f"x{n}", tool, {"path": path, "content": f"try {n}"}, error, f"no match for try {n}" if error else "ok")]
 
+    def test_calls_that_differ_in_any_argument_are_different_calls(self):
+        def attempts(tool, *arguments):
+            return [entry for n, each in enumerate(arguments) for entry in call_pair(n, tool, each)]
+        lsp = {"action": "rename", "file": "a.ts", "symbol": "x"}
+        different = {
+            "lsp": [{**lsp, "line": n} for n in range(3)],
+            "ast_grep": [{"pat": f"foo({n})", "path": "src"} for n in range(3)],
+            "find": [{"paths": ["src"], "limit": n} for n in range(3)],
+            "bash": [{"command": "make", "env": {"CASE": str(n)}} for n in range(3)],
+            "grep": [{"pattern": "src"}, {"path": "src"}, {"url": "src"}],
+        }
+        for tool, arguments in different.items():
+            self.assertEqual(self.judged(attempts(tool, *arguments)), (False, False), tool)
+            self.assertEqual(self.judged(attempts(tool, *[arguments[0]] * 3)), (True, True), tool)
+        same = [{**lsp, "timeout": 10 * n, "i": f"try {n}"} for n in range(3)]
+        self.assertEqual(self.judged(attempts("lsp", *same)), (True, True))
+        self.assertEqual(self.judged(attempts("bash", *[{"command": "make", "timeout": n} for n in range(3)])), (True, True))
+        self.assertTrue(self.read()["nonconvergent"].startswith("bash | make | "))
+
     def test_failures_on_one_file_are_a_streak_whatever_was_written(self):
         self.assertEqual(self.judged(self.edits("a.sh", "a.sh")), (True, False))
         self.assertEqual(self.judged(self.edits(*["a.sh"] * 3)), (True, True))
