@@ -193,6 +193,14 @@ esac
         self.assertRegex(result.stdout, r"\n    OMP budget stop .* \(--after 앞\)\n")
         self.assertNotRegex(result.stdout, r"\n    OMP budget notice .*--after 앞")
 
+    def test_budget_notice_before_after_is_only_evidence(self):
+        now = int(time.time())
+        self.child()
+        self.append([fixtures.budget_notice(now - 60), self.fresh_message()])
+        result = self.flight("--agent", "Implement122", "--after", str(now - 10))
+        self.assertTrue(result.stdout.startswith("WORKING Implement122 "), result.stdout)
+        self.assertRegex(result.stdout, r"\n    OMP budget notice \[budget notice\] .* \(--after 앞\)\n")
+
     def test_check_min_ends_a_working_wait(self):
         self.child()
         self.append([self.fresh_message()])

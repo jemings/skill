@@ -411,6 +411,13 @@ class OmpStateTests(unittest.TestCase):
         self.assertEqual(result["wake"], "nonconvergent")
         self.assertIn("bash | bash other.sh", result["nonconvergent"])
 
+    def test_event_without_a_timestamp_wakes(self):
+        for key, record in (("budget", budget_notice()), ("stop", budget_stop()), ("api", api_error())):
+            del record["timestamp"]
+            self.child()
+            self.append([record])
+            self.assertEqual(self.read(after=2_000_000_000)["wake"], key)
+
     def test_streaming_toolless_trace(self):
         self.child()
         self.append([{"type": "message", "timestamp": "2026-01-01T00:00:00+09:00", "message": {"role": "assistant", "content": []}}, {"type": "model_usage", "timestamp": "2026-01-01T00:00:01Z", "data": "x" * 5_000_000}])
