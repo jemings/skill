@@ -66,12 +66,13 @@ def normalized(value):
     # 줄:칸(12:34)과 가를 수 없어 초 없는 시각은 날짜가 붙은 것만 지운다. 통과/실패 개수는 진전의 흔적이라 남긴다
     value = re.sub(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?", "<TIME>", value)
     value = re.sub(r"(?<![\w:.])\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?(?![\w:])", "<TIME>", value)
-    value = re.sub(r"\b(?:\d+(?:\.\d+)?(?:ms|us|ns|[smh]))+\b", "<TIME>", value)
-    value = re.sub(r"\b\d+(?:\.\d+)? (?:ms|secs?|seconds?|mins?|minutes?|hours?)\b", "<TIME>", value)
+    value = re.sub(r"\b(?:\d+(?:\.\d+)?(?:ms|[u\u00b5\u03bc]s|ns|[smh]))+\b", "<TIME>", value)
+    value = re.sub(r"\b(?:\d+:)?\d+(?:\.\d+)? (?:ms|[u\u00b5\u03bc]s|ns|s(?!-)|secs?|seconds?|mins?|minutes?|hours?)\b", "<TIME>", value)
+    value = re.sub(r"\b((?:duration|elapsed)(?:_?(?:ms|s|secs?|seconds))?[\"']?\s*[:=]?\s*)\d+(?:\.\d+)?\b", r"\1<TIME>", value)
     value = re.sub(r"(?:/tmp|/var/tmp)/[^\s'\"]+", "<TMP>", value)
     value = re.sub(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b", "<UUID>", value)
     value = re.sub(r"\b(?:local|artifact|proc)://[^\s`]+", "<URI>", value)
-    return re.sub(r"\s+", " ", value)
+    return re.sub(r"<TIME>(?: <TIME>)+", "<TIME>", re.sub(r"\s+", " ", value))
 
 
 def tool_target(call):

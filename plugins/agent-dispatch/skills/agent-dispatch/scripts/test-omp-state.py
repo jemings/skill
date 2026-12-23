@@ -222,10 +222,19 @@ class OmpStateTests(unittest.TestCase):
 
     def test_elapsed_and_clock_times_are_not_part_of_a_failure(self):
         for values in (["FAIL a\n\n[took 3.01s]", "FAIL a\n\n[took 1m2.5s]", "FAIL a\n\n[took 900ms]"],
+                       ["FAIL a\nTime:        1.234 s", "FAIL a\nTime:        1.301 s", "FAIL a\nTime:        2 s"],
+                       ["FAIL a\n[INFO] Total time:  1.234 s", "FAIL a\n[INFO] Total time:  0.998 s", "FAIL a\n[INFO] Total time:  01:02 min"],
+                       ["FAIL a\n# duration_ms 1.234", "FAIL a\n# duration_ms 0.998", "FAIL a\n# duration_ms 12"],
+                       ['FAIL a "duration": 1.2', 'FAIL a "duration": 33', 'FAIL a "duration": 0.4'],
+                       ["FAIL a 12\u00b5s", "FAIL a 1.5\u03bcs", "FAIL a 3 \u00b5s"],
+                       ["FAIL a in 58.1s", "FAIL a in 1m 2.5s", "FAIL a in 1 min 3 s"],
                        ["FAIL a in 3 seconds", "FAIL a in 1.5 seconds", "FAIL a in 12 seconds"],
                        ["09:00:01 FAIL a", "09:01:59.123 FAIL a", "10:00:00 FAIL a"],
                        ["2026-12-22T09:00:08.034Z FAIL a", "2026-12-22 09:00:09 FAIL a", "2026-12-23T01:02:03+09:00 FAIL a"]):
             self.assertEqual(self.judged(fail_then_edit(values)), (True, True), values)
+        for values in (["9 failed", "8 failed", "7 failed"], ["3 s-expressions bad", "2 s-expressions bad", "1 s-expressions bad"],
+                       ["duration test: 9 failed", "duration test: 8 failed", "duration test: 7 failed"]):
+            self.assertEqual(self.judged(fail_then_edit(values)), (False, False), values)
         self.assertEqual(self.judged(fail_then_edit(["a.sh:12:34: bad", "a.sh:13:34: bad", "a.sh:14:34: bad"])), (False, False))
 
     def test_target_is_compared_exactly(self):
