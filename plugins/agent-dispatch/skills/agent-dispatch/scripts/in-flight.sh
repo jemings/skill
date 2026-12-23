@@ -68,7 +68,8 @@
 # 세션 파일의 cwd 는 기동 디렉터리라 worktree 로 옮겨 간 세션을 가리지 못한다 -- 그래서 기록의 cwd 를 본다.
 # claim 은 ${AGENT_DISPATCH_STATE_DIR:-$CFG/agent-dispatch}/claims 에 둔다.
 #
-# OMP 는 PI_SESSION_FILE 의 절대경로 부모 header 와 PI_SESSION_ID 를 확인한 뒤 그 옆의 <agent id>.jsonl 을 읽는다.
+# OMP 는 PI_SESSION_FILE 의 절대경로 부모 header 와 PI_SESSION_ID 를 확인한 뒤 ${PI_SESSION_FILE%.jsonl}/<agent id>.jsonl 을 읽는다
+# (없으면 부모 기록 옆의 <agent id>.jsonl).
 # 값이 비거나 불일치하면 OMP UNKNOWN 이고 다른 하네스로 넘기지 않는다. 자기 claim 은 live PID/procStart 와
 # `omp session lease --json -- <PI_SESSION_ID>` 로 확인하고, 다른 OMP 는 claim 과 lease 확인 가능한 범위만 본다.
 # 셋 이상 이어진 같은 실패군은 NONCONVERGENT id family 를 내고, 두 번째 근거 줄은 PREMISE_REQUIRED family 다.

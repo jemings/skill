@@ -11,6 +11,15 @@ omp = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(omp)
 
 
+TITLE = json.dumps({"type": "title", "v": 1, "title": "", "pad": "  "}) + "\n"
+
+
+def child_header(parent):
+    return TITLE + json.dumps({
+        "type": "session", "version": 3, "id": "child", "cwd": "/repo", "parentSession": str(parent), "forkTrigger": "task",
+    }) + "\n"
+
+
 def tool_pair(n, target="a.sh", error=True, value="No such file", tool="bash"):
     return [
         {"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": str(n), "name": tool, "arguments": {"path": target}}]}},
@@ -19,12 +28,14 @@ def tool_pair(n, target="a.sh", error=True, value="No such file", tool="bash"):
 
 
 class OmpStateTests(unittest.TestCase):
-    pass
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        self.parent = self.root / "parent.jsonl"
-        self.parent.write_text(json.dumps({"type": "session", "id": "parent"}) + "\n")
+        # OMP 19.8.9 의 배치: <cwd 키>/<시각>_<세션 id>.jsonl 과 그 이름의 디렉터리 안 <agent id>.jsonl
+        self.parent = self.root / "sessions/-repo/2026-12-22T09-00-08-034Z_parent.jsonl"
+        self.children = self.parent.with_suffix("")
+        self.children.mkdir(parents=True)
+        self.parent.write_text(TITLE + json.dumps({"type": "session", "version": 3, "id": "parent", "cwd": "/repo"}) + "\n")
 
     def tearDown(self):
         self.temp.cleanup()
@@ -32,13 +43,14 @@ class OmpStateTests(unittest.TestCase):
     def read(self, name="Implement122"):
         return omp.agent(str(self.parent), name, 0, "parent")
 
+    def record(self, name="Implement122"):
+        return self.children / f"{name}.jsonl"
+
     def child(self, name="Implement122"):
-        (self.root / f"{name}.jsonl").write_text(json.dumps({
-            "type": "session", "id": "child", "parentSession": str(self.parent)
-        }) + "\n")
+        self.record(name).write_text(child_header(self.parent))
 
     def append(self, records, name="Implement122"):
-        with (self.root / f"{name}.jsonl").open("a") as out:
+        with self.record(name).open("a") as out:
             for record in records:
                 json.dump(record, out)
                 out.write("\n")
@@ -52,18 +64,25 @@ class OmpStateTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             self.read()
         self.child()
-        self.assertEqual(self.read()["rec"], str(self.root / "Implement122.jsonl"))
+        self.assertEqual(self.read()["rec"], str(self.record()))
         for name in ("../other", "a/b", "122"):
             with self.assertRaises(ValueError):
                 self.read(name)
 
+    def test_sibling_record_is_read_only_without_nested_one(self):
+        sibling = self.parent.with_name("Implement122.jsonl")
+        sibling.write_text(child_header(self.parent))
+        self.assertEqual(self.read()["rec"], str(sibling))
+        self.child()
+        self.assertEqual(self.read()["rec"], str(self.record()))
+
     def test_child_anchor_mismatch_or_invalid_header_is_unknown(self):
         self.child("other")
-        (self.root / "other.jsonl").write_text(json.dumps({"type": "session", "id": "child", "parentSession": "/elsewhere.jsonl"}) + "\n")
+        self.record("other").write_text(child_header("/elsewhere.jsonl"))
         with self.assertRaises(ValueError):
             self.read("other")
         self.child("broken")
-        with (self.root / "broken.jsonl").open("a") as out:
+        with self.record("broken").open("a") as out:
             out.write("{bad json}\n")
         with self.assertRaises(json.JSONDecodeError):
             self.read("broken")

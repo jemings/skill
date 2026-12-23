@@ -26,6 +26,13 @@ def header(path, expected=None):
     raise ValueError("세션 header 가 없다")
 
 
+def child_record(parent, agent_id):
+    """OMP 19.8.9 는 하위 기록을 부모 기록 이름의 디렉터리에 둔다. 옆 자리는 그 배치가 아닌 판을 위한 것이다."""
+    nested = os.path.join(os.path.splitext(parent)[0], agent_id + ".jsonl")
+    sibling = os.path.join(os.path.dirname(parent), agent_id + ".jsonl")
+    return sibling if os.path.exists(sibling) and not os.path.exists(nested) else nested
+
+
 def text(value):
     if isinstance(value, str):
         return value
@@ -104,7 +111,7 @@ def agent(path, agent_id, after, expected):
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", agent_id) or agent_id.isdigit():
         raise ValueError("agent id 는 안전한 단일 path component 여야 합니다")
     parent_header = header(path, expected)
-    rec = os.path.join(os.path.dirname(path), agent_id + ".jsonl")
+    rec = child_record(path, agent_id)
     child = header(rec)
     parent_link = child.get("parentSession")
     same_session = child["id"] == parent_header["id"]

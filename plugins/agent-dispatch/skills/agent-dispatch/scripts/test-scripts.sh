@@ -721,7 +721,7 @@ case_flight_claim_dir_slot() { # 표시 자리가 디렉터리면 --claim 은 �
 
 # public monitor CLI에 대한 OMP 유닛/통합 fixture: mock 프로세스, header, lease, JSONL만 사용한다.
 case_omp_monitor_protocol() {
-  /usr/bin/python3 -B "$SCRIPTS/test-omp-monitor.py" MonitorTests || bad "내부 OMP unittest 실패(exit $?)"
+  python3 -B "$(dirname "$FLIGHT")/test-omp-monitor.py" MonitorTests || bad "내부 OMP unittest 실패(exit $?)"
 }
 
 # ---- in-flight --agent: 서브에이전트의 정체 판정(흔적: 기록, 기록에 나온 task 출력, --path 아래 파일) ----
