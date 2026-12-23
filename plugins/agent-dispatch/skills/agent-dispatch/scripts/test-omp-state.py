@@ -297,7 +297,6 @@ class OmpStateTests(unittest.TestCase):
             varied = [{"command": "make", "pattern": "x", key: value} for value in ("/a", "/b", "/c")]
             self.assertEqual(self.judged(attempts("any", *varied)), (False, False), key)
         self.assertEqual(self.judged(attempts("edit", *[{"path": "b.sh", "edits": f"try {n}", "i": f"why {n}"} for n in range(3)])), (True, True))
-        self.assertEqual(self.judged(attempts("edit", *[{"input": f"a.sh\ntry {n}"} for n in range(3)])), (False, False))
 
     def edits(self, *steps):
         """파일을 고치는 호출들. 단계는 경로(실패) 나 (경로, 도구, 실패 여부)이고 내용과 실패 본문은 번마다 다르다."""
@@ -366,6 +365,11 @@ class OmpStateTests(unittest.TestCase):
                 self.assertEqual(self.judged(attempts(*["src/a b.sh"] * 3)), (True, True), name)
                 self.assertRegex(self.read()["nonconvergent"], r"^%s \| (old2\.sh, )?src/a b\.sh \| tool_error" % tool, name)
                 self.assertEqual(self.judged(attempts("a.sh", "b.sh", "c.sh")), (False, False), name)
+
+    def test_an_edit_that_names_no_file_is_counted_by_its_whole_arguments(self):
+        for inputs, expected in ((["old\nnew"] * 3, (True, True)), ([f"old {n}\nnew" for n in range(3)], (False, False))):
+            records = [entry for n, each in enumerate(inputs) for entry in call_pair(n, "edit", {"input": each}, value=f"no header {n}")]
+            self.assertEqual(self.judged(records), expected)
 
     def test_each_file_of_a_patch_has_its_own_streak(self):
         def patch(n, *paths, error=True):

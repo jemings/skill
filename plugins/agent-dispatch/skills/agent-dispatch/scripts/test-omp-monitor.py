@@ -235,6 +235,17 @@ esac
         self.assertEqual(self.sleeps(), ["60"] * 3)
         self.assertTrue(result.stdout.startswith("NONCONVERGENT Implement122 "), result.stdout)
 
+    def test_wait_ends_at_the_third_failed_edit_of_one_file(self):
+        self.child()
+        *twice, call, result = self.edits(*["a.sh"] * 3)
+        self.append(twice)
+        self.fake_clock()
+        self.sleep_append.write_text(json.dumps(call) + "\n" + json.dumps(result) + "\n")
+        result = self.flight("--agent", "Implement122", "--wait", "--interval", "60")
+        self.assertEqual(self.sleeps(), ["60"] * 3)
+        self.assertTrue(result.stdout.startswith("NONCONVERGENT Implement122 "), result.stdout)
+        self.assertIn("\n    NONCONVERGENT edit | a.sh | tool_error | no match for try 2 ", result.stdout)
+
     def test_check_min_ends_a_wait_without_a_record(self):
         self.fake_clock()
         result = self.flight("--agent", "Implement122", "--wait", "--interval", "60", "--idle-min", "10", "--check-min", "1")
