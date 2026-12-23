@@ -311,6 +311,17 @@ class OmpStateTests(unittest.TestCase):
         self.assertEqual(self.judged(reused), (True, False))
         self.assertIn("bash | bash 0.sh", self.read()["premise"])
 
+    def test_running_snapshot_is_not_an_outcome(self):
+        records = [entry for n in range(3) for entry in launched(n, f"j-{n}") + waited(f"r{n}", (f"j-{n}", "running", ""))
+                   + waited(n, (f"j-{n}", "failed", "exit 3\nboom"))]
+        self.assertEqual(self.judged(records), (True, True))
+
+    def test_relaunched_id_belongs_to_the_later_call(self):
+        records = [entry for n in range(3) for entry in launched(f"a{n}", "j-1", target="bash old.sh")
+                   + launched(f"b{n}", "j-1", target="bash new.sh") + async_result(n, ("j-1", "failed", "exit 3"))]
+        self.assertEqual(self.judged(records), (True, True))
+        self.assertIn("bash | bash new.sh", self.read()["nonconvergent"])
+
     def test_jobs_of_one_call_are_counted_apart(self):
         records = [entry for n in range(3) for entry in launched(n, f"a-{n}", f"b-{n}", f"c-{n}")
                    + waited(n, (f"a-{n}", "completed", ""), (f"b-{n}", "failed", "exit 3\nboom"))
@@ -379,6 +390,11 @@ class OmpStateTests(unittest.TestCase):
         self.child()
         self.append(events["nonconvergent"] + tool_pair("again", value="FAIL a", at=2000))
         self.assertEqual(self.read(after=1500)["wake"], "nonconvergent")
+        self.child()
+        self.append(events["nonconvergent"] + [entry for n in range(3) for entry in tool_pair(f"n{n}", "bash other.sh", at=2000)])
+        result = self.read(after=1500)
+        self.assertEqual(result["wake"], "nonconvergent")
+        self.assertIn("bash | bash other.sh", result["nonconvergent"])
 
     def test_streaming_toolless_trace(self):
         self.child()
