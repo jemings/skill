@@ -138,17 +138,17 @@ def delivered_body(content, job):
 
 
 class Streaks:
-    """호출(도구, 대상)마다 같은 실패가 이어진 횟수. 가장 나중에 실패한 호출이 끝에 있다."""
+    """호출(도구, 대상)마다 같은 실패가 이어진 횟수와 마지막 시각. 가장 나중에 실패한 호출이 끝에 있다."""
 
     def __init__(self):
         self.calls = {}
         self.jobs = {}
 
-    def settle(self, call, failure):
+    def settle(self, call, failure, at):
         """호출 하나의 결과를 더한다. failure 는 (종류, 정규화한 본문)이고 성공이면 None 이다."""
-        last, count = self.calls.pop(call, (None, 0))
+        last, count, _ = self.calls.pop(call, (None, 0, None))
         if failure is not None:
-            self.calls[call] = (failure, count + 1 if failure == last else 1)
+            self.calls[call] = (failure, count + 1 if failure == last else 1, at)
 
     def resume(self):
         self.calls = {}
@@ -162,20 +162,20 @@ class Streaks:
         for job in ids:
             self.jobs.pop(job, None)
 
-    def settle_job(self, job, job_id, body):
+    def settle_job(self, job, job_id, body, at):
         """끝난 job 의 결과를 그 id 를 가장 최근에 띄운 호출에 한 번만 더한다."""
         if job.get("status") not in ("failed", "completed") or job_id not in self.jobs:
             return
         (tool, target), several = self.jobs.pop(job_id)
         if several:
             target = "%s [%s]" % (target, normalized(text(job.get("label"))))
-        self.settle((tool, target), (error_kind(body), normalized(body)) if job["status"] == "failed" else None)
+        self.settle((tool, target), (error_kind(body), normalized(body)) if job["status"] == "failed" else None, at)
 
     def latest(self, least):
-        """least 번 이상 이어진 실패 가운데 가장 나중 것의 이름을 낸다."""
-        for (tool, target), ((kind, body), count) in reversed(list(self.calls.items())):
+        """least 번 이상 이어진 실패 가운데 가장 나중 것의 (이름, 시각)을 낸다."""
+        for (tool, target), ((kind, body), count, at) in reversed(list(self.calls.items())):
             if count >= least:
-                return "%s | %s | %s | %s" % (tool, target[:500], kind, body[:500])
+                return "%s | %s | %s | %s" % (tool, target[:500], kind, body[:500]), at
         return None
 
 
@@ -198,6 +198,7 @@ def agent(path, agent_id, after, expected):
     reply = None
     missing_timestamp = 0
     notice = None
+    stop = None
     api = None
     calls = {}
     streaks = Streaks()
@@ -216,7 +217,7 @@ def agent(path, agent_id, after, expected):
                 streaks.resume()
             elif entry.get("type") == "custom_message" and entry.get("customType") == "async-result":
                 for job in dicts(fields(entry, "details").get("jobs")):
-                    streaks.settle_job(job, str(job.get("jobId")), delivered_body(text(entry.get("content")), job))
+                    streaks.settle_job(job, str(job.get("jobId")), delivered_body(text(entry.get("content")), job), stamp)
             if entry.get("type") != "message":
                 continue
             msg = entry.get("message", {})
@@ -231,7 +232,8 @@ def agent(path, agent_id, after, expected):
                 elif after > 0 and stamp >= after:
                     reply = stamp
                 if msg.get("stopReason") == "error":
-                    api = (msg.get("errorStatus", "-"), text(msg.get("errorMessage", "")).splitlines()[0])
+                    first = (text(msg.get("errorMessage", "")).splitlines() or ["-"])[0]
+                    api = ((msg.get("errorStatus", "-"), first), stamp)
                 else:
                     api = None
                 content = msg.get("content", [])
@@ -244,7 +246,11 @@ def agent(path, agent_id, after, expected):
                     streaks.resume()
                 body = text(msg.get("content", ""))
                 if re.search(r"soft budget:\s*\d+", body) and "Wrap up now" in body:
-                    notice = body
+                    notice = ((body,), stamp)
+            elif role == "developer":
+                crossed = re.search(r"Request budget crossed.*", text(msg.get("content", "")))
+                if crossed:
+                    stop = ((crossed.group(),), stamp)
             elif role == "toolResult":
                 call_id = str(msg.get("toolCallId", ""))
                 call = calls.pop(call_id, None)
@@ -255,26 +261,30 @@ def agent(path, agent_id, after, expected):
                 details = fields(msg, "details")
                 launched = job_ids(details)
                 if msg.get("isError") is True:  # 호출의 결과가 이미 났으니 함께 띄운 job 의 끝은 세지 않는다
-                    streaks.settle(key, (error_kind(body), normalized(body)))
+                    streaks.settle(key, (error_kind(body), normalized(body)), stamp)
                     streaks.forget(launched)
                 elif launched:
                     streaks.launch(key, launched)
                 else:
-                    streaks.settle(key, None)
+                    streaks.settle(key, None, stamp)
                 for job in dicts(details.get("jobs")):
-                    streaks.settle_job(job, str(job.get("id")), waited_body(body, job))
+                    streaks.settle_job(job, str(job.get("id")), waited_body(body, job), stamp)
     emit("rec", rec)
     emit("last", latest if latest is not None else "-")
     emit("reply", reply if reply is not None else "-", missing_timestamp)
-    if api:
-        emit("api", *api)
-    if notice:
-        emit("budget", notice)
-    premise, nonconvergent = streaks.latest(2), streaks.latest(3)
+    premise = streaks.latest(2)
     if premise:
-        emit("premise", premise)
-    if nonconvergent:
-        emit("nonconvergent", nonconvergent)
+        emit("premise", premise[0])
+    repeated = streaks.latest(3)
+    events = {"api": api, "budget": notice, "stop": stop, "nonconvergent": repeated and ((repeated[0],), repeated[1])}
+    wake = []
+    for key, event in events.items():
+        if event:
+            values, at = event
+            emit(key, *values)
+            if at is None or at >= after:
+                wake.append(key)
+    emit("wake", " ".join(wake))
     return _result
 
 

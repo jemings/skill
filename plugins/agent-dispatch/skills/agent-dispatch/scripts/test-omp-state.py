@@ -45,6 +45,20 @@ def tool_pair(n, target="bash test.sh", error=True, value="FAIL case a\n\n[exit 
     return [tool_call(n, target, tool, at, **arguments), tool_result(n, error, value, tool, at)]
 
 
+def budget_notice(at=None):
+    return message("user", "[budget notice] You have used 200 requests in this run (soft budget: 200). Wrap up now: "
+                   "finish the current step and deliver your final report.", at, steering=True)
+
+
+def budget_stop(at=None):
+    return message("developer", "<system-reminder>\nRequest budget crossed; in-flight turn stopped \u2192 forced wrap-up. "
+                   "Tools disabled.\n\n- Consolidate all gathered value.\n</system-reminder>", at)
+
+
+def api_error(at=None):
+    return message("assistant", [], at, stopReason="error", errorStatus=429, errorMessage="429 rate limit\n(type=rate_limit)")
+
+
 def edit_ok(n, at=None):
     return tool_pair(n, "a.sh", False, "ok", "edit", at)
 
@@ -102,8 +116,8 @@ class OmpStateTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def read(self, name="Implement122"):
-        return omp.agent(str(self.parent), name, 0, "parent")
+    def read(self, name="Implement122", after=0):
+        return omp.agent(str(self.parent), name, after, "parent")
 
     def record(self, name="Implement122"):
         return self.children / f"{name}.jsonl"
@@ -294,15 +308,30 @@ class OmpStateTests(unittest.TestCase):
 
     def test_soft_budget_and_api_status_remain_separate(self):
         self.child()
-        self.append([
-            {"type": "message", "message": {"role": "assistant", "stopReason": "error", "errorStatus": 429, "errorMessage": "quota"}},
-            {"type": "message", "message": {"role": "assistant", "stopReason": "error", "errorStatus": 503, "errorMessage": "unavailable"}},
-            {"type": "message", "message": {"role": "user", "content": "You used 200 requests (soft budget: 200). Wrap up now"}},
-        ])
+        self.append([message("assistant", [], stopReason="error", errorStatus=503, errorMessage="unavailable"), api_error(), budget_notice()])
         result = self.read()
-        self.assertEqual(result["api"], "503\tunavailable")
-        self.assertEqual(result["budget"], "You used 200 requests (soft budget: 200). Wrap up now")
-        self.assertNotIn("assistant_count", result)
+        self.assertEqual(result["api"], "429\t429 rate limit")
+        self.assertTrue(result["budget"].startswith("[budget notice] You have used 200 requests"))
+        self.assertNotIn("stop", result)
+        self.append([budget_stop()])
+        self.assertTrue(self.read()["stop"].startswith("Request budget crossed; in-flight turn stopped"))
+        self.child()
+        self.append([message("assistant", [], stopReason="error")])
+        self.assertEqual(self.read()["api"], "-\t-")
+
+    def test_only_events_after_the_given_time_wake(self):
+        events = {"nonconvergent": fail_then_edit(["FAIL a"] * 3, 1000), "budget": [budget_notice(1000)],
+                  "stop": [budget_stop(1000)], "api": [api_error(1000)]}
+        for key, records in events.items():
+            self.child()
+            self.append(records)
+            for after, woken in ((0, key), (999, key), (1000, key), (1001, "")):
+                result = self.read(after=after)
+                self.assertIn(key, result)
+                self.assertEqual(result["wake"], woken, (key, after))
+        self.child()
+        self.append(events["nonconvergent"] + tool_pair("again", value="FAIL a", at=2000))
+        self.assertEqual(self.read(after=1500)["wake"], "nonconvergent")
 
     def test_streaming_toolless_trace(self):
         self.child()

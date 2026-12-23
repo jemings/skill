@@ -5,6 +5,7 @@ import json
 import shutil
 import os
 import subprocess
+import time
 import unittest
 
 from pathlib import Path
@@ -58,6 +59,7 @@ esac
         self.claim = self.root / "claims/claims/o_r_141.json"
         self.claim.parent.mkdir(parents=True)
         self.lease_log = self.root / "leases"
+        self.sleep_log, self.sleep_append = self.root / "sleeps", self.root / "sleep-append"
 
     def flight(self, *args, lease="held", session_file=True):
         env = os.environ | {
@@ -68,11 +70,23 @@ esac
             "AGENT_DISPATCH_STATE_DIR": str(self.root / "claims"),
             "OMP_LEASE_MODE": lease,
             "OMP_LEASE_PATH": str(self.lease_log),
+            "SLEEP_LOG": str(self.sleep_log),
+            "SLEEP_APPEND": str(self.sleep_append),
+            "SLEEP_RECORD": str(self.record()),
         }
         return subprocess.run(
             [str(self.native_executable), os.path.join(SCRIPTS, "in-flight.sh"), *args], cwd=self.repo, env=env,
             text=True, capture_output=True, timeout=10,
         )
+
+    def stub_sleep(self, body):
+        """sleep 을 body 로 바꾼다. 부른 초는 $SLEEP_LOG 에 body 가 적는다."""
+        stub = self.bin / "sleep"
+        stub.write_text("#!/usr/bin/env bash\n" + body + "\n")
+        stub.chmod(0o755)
+
+    def sleeps(self):
+        return self.sleep_log.read_text().split() if self.sleep_log.exists() else []
 
     def write_claim(self):
         self.claim.write_text(json.dumps({
@@ -153,23 +167,35 @@ esac
         self.assertIn("UNKNOWN Implement122", result.stdout)
 
     def test_wait_stops_for_api_and_budget_evidence(self):
+        for record, line in ((fixtures.api_error(), "    API 오류 429 429 rate limit\n"),
+                             (fixtures.budget_notice(), "    OMP budget notice [budget notice] You have used 200 requests"),
+                             (fixtures.budget_stop(), "    OMP budget stop Request budget crossed; ")):
+            self.child()
+            self.append([self.fresh_message(), record])
+            result = self.flight("--agent", "Implement122", "--wait", "--interval", "1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(result.stdout.startswith("WORKING Implement122 "), result.stdout)
+            self.assertIn(line, result.stdout)
+
+    def test_rearmed_wait_does_not_end_for_what_was_already_told(self):
+        now = int(time.time())
+        told = fail_then_edit(["FAIL a"] * 3, now - 60) + [fixtures.budget_notice(now - 60), fixtures.budget_stop(now - 60), fixtures.api_error(now - 60)]
         self.child()
-        error = self.fresh_message()
-        error["message"]["stopReason"] = "error"
-        error["message"]["errorStatus"] = 503
-        error["message"]["errorMessage"] = "unavailable"
-        notice = self.fresh_message()
-        notice["message"] = {"role": "user", "content": "soft budget: 200. Wrap up now after 200 requests"}
-        self.append([self.fresh_message(), error, notice])
-        result = self.flight("--agent", "Implement122", "--wait", "--interval", "1")
+        self.append(told)
+        self.stub_sleep('printf "%s\\n" "$1" >> "$SLEEP_LOG"; [ "$(wc -l < "$SLEEP_LOG")" -lt 3 ] || cat "$SLEEP_APPEND" >> "$SLEEP_RECORD"')
+        self.sleep_append.write_text(json.dumps(fixtures.budget_notice(now)) + "\n")
+        result = self.flight("--agent", "Implement122", "--after", str(now - 10), "--wait", "--interval", "7")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("API 오류 503 unavailable", result.stdout)
-        self.assertIn("OMP budget notice soft budget: 200", result.stdout)
+        self.assertEqual(self.sleeps(), ["7"] * 3)
+        self.assertTrue(result.stdout.startswith("WORKING Implement122 "), result.stdout)
+        self.assertRegex(result.stdout, r"\n    NONCONVERGENT bash \| bash test.sh .* \(--after 앞\)\n")
+        self.assertRegex(result.stdout, r"\n    API 오류 429 .* \(--after 앞\)\n")
+        self.assertRegex(result.stdout, r"\n    OMP budget stop .* \(--after 앞\)\n")
+        self.assertNotRegex(result.stdout, r"\n    OMP budget notice .*--after 앞")
 
     def test_successful_assistant_clears_previous_api_error(self):
         self.child()
-        self.test_wait_stops_for_api_and_budget_evidence()
-        self.append([self.fresh_message()])
+        self.append([fixtures.api_error(), self.fresh_message()])
         result = self.flight("--agent", "Implement122")
         self.assertNotIn("API 오류", result.stdout)
 

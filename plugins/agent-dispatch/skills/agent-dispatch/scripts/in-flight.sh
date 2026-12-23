@@ -72,8 +72,10 @@
 # (없으면 부모 기록 옆의 <agent id>.jsonl).
 # 값이 비거나 불일치하면 OMP UNKNOWN 이고 다른 하네스로 넘기지 않는다. 자기 claim 은 live PID/procStart 와
 # `omp session lease --json -- <PI_SESSION_ID>` 로 확인하고, 다른 OMP 는 claim 과 lease 확인 가능한 범위만 본다.
-# 셋 이상 이어진 같은 실패군은 NONCONVERGENT id family 를 내고, 두 번째 근거 줄은 PREMISE_REQUIRED family 다.
-# OMP API 오류나 budget notice 가 있으면 --wait 는 판정과 근거를 내고 끝난다. agent 프로세스를 자동으로 죽이지 않는다.
+# 되풀이는 호출(도구, 대상)별로 센다. 같은 실패(종류와 본문. 소요 시간, 시각, 임시 경로는 뺀다)가 세 번 이어지면 판정이 NONCONVERGENT 이고,
+#   두 번이면 근거 줄 PREMISE_REQUIRED 다. 같은 호출의 성공이나 다른 실패, 재개만 횟수를 지운다. 백그라운드 job 의 결과는 띄운 호출에 더한다.
+# NONCONVERGENT, API 오류, OMP budget notice(예산 알림), OMP budget stop(예산 강제 중단)이 있으면 --wait 는 판정과 근거를 내고 끝난다.
+#   --after 를 주면 그 앞의 것은 "(--after 앞)" 을 붙인 근거 줄로만 남는다. agent 프로세스를 자동으로 죽이지 않는다.
 # 하네스 판별: $$ 에서 조상으로 올라가며 먼저 나오는 것 -- 세션 파일 $CFG/sessions/<pid>.json 이 있는 pid 면 Claude Code,
 # 실행 파일 이름(comm)이 opencode 인 pid 면 OpenCode 다. 둘 다 없으면 Claude Code 로 돈다(/proc 를 읽고, 없으면 ps).
 # IN_FLIGHT_HARNESS=omp|claude|opencode 는 하네스를 고정한다(조상은 그 하네스의 것만 찾는다; claude 선택은 PI 변수보다 우선한다).
@@ -289,10 +291,21 @@ omp_record() {
       reply) IFS=$'\t' read -r _ t n _ <<< "$line"; reply="$t $n" ;;
       api) err=$(printf '%s' "${line#*$'\t'}" | tr '\t' ' ') ;;
       premise) rec_note="PREMISE_REQUIRED ${line#*$'\t'}" ;;
-      nonconvergent) rec_note="NONCONVERGENT ${line#*$'\t'} -- 같은 실패 두 번에 전제 점검, 이 판정에서 사람에게 보고; 중단하지 않음" ;;
+      nonconvergent) rec_note="NONCONVERGENT ${line#*$'\t'}" ;;
       budget) omp_notice=${line#*$'\t'} ;;
+      stop) omp_stop=${line#*$'\t'} ;;
+      wake) wake=" $v " ;;
     esac
   done <<< "$res"
+  case $rec_note in NONCONVERGENT*)
+    case $wake in
+      *' nonconvergent '*) rec_note+=" -- 같은 실패 두 번에 전제 점검, 이 판정에서 사람에게 보고; 중단하지 않음" ;;
+      *) rec_note+=$omp_told ;;
+    esac ;;
+  esac
+  case $wake in *' api '*) ;; *) err=${err:+$err$omp_told} ;; esac
+  case $wake in *' budget '*) ;; *) omp_notice=${omp_notice:+$omp_notice$omp_told} ;; esac
+  case $wake in *' stop '*) ;; *) omp_stop=${omp_stop:+$omp_stop$omp_told} ;; esac
 }
 # shell_pid_state <pid> <기록의 메시지 시각 epoch 초|-> [<기록된 명령>] -- 기록의 셸 pid 가 지금 어떤가. 그 시각 뒤에 떴고
 # args 에 기록된 명령의 앞 40자가 그대로 있는 살아 있는 프로세스만 살아 있음이다(pid 는 재사용된다. 셸이 끝난 뒤 그 pid 를 받은
@@ -311,7 +324,9 @@ shell_pid_state() {
   if [ "$m" = 1 ] && [ "$2" != - ] && [ "$s" -ge "$2" ]; then echo 살아 있음; else echo '판정 불가(재사용 가능)'; fi
 }
 
+# judge_agent -- 판정 블록을 낸다. --wait 를 끝낼 OMP 사건(되풀이, 예산, API 오류. --after 를 주면 그 뒤의 것만)이 있으면 10 을 돌려준다
 judge_agent() {
+  local omp_notice= omp_stop= wake= omp_told=' (--after 앞)'
   local rec rec_row= rec_note= err= reply= now out_rows rows row t latest base age verdict mins o p n c
   local -a outs=() ev=() shell_pids=()
   now=$(date +%s)
@@ -350,7 +365,8 @@ judge_agent() {
   done
   while IFS= read -r p; do ev+=("$p"); done < <(procs_on_paths)
   [ -z "$err" ] || ev+=("API 오류 $err")
-  [ -z "${omp_notice:-}" ] || ev+=("OMP budget notice $omp_notice")
+  [ -z "$omp_notice" ] || ev+=("OMP budget notice $omp_notice")
+  [ -z "$omp_stop" ] || ev+=("OMP budget stop $omp_stop")
   if [ "$after" != 0 ]; then
     read -r t n <<<"$reply"
     if [ -z "$t" ]; then ev+=("깨움 뒤 응답 판정 불가(기록을 읽지 못했다)")
@@ -359,9 +375,10 @@ judge_agent() {
     else ev+=("깨움 뒤 응답 없음"); fi
   fi
 
-  case $rec_note in NONCONVERGENT*) verdict=NONCONVERGENT ;; esac
+  case $wake in *' nonconvergent '*) verdict=NONCONVERGENT ;; esac
   printf '%s %s %s %s\n' "$verdict" "$agent" "$mins" "$latest"
   printf '    %s\n' ${ev[@]+"${ev[@]}"}
+  [ -z "${wake// /}" ] || return 10
 }
 
 if [ $has_agent = 1 ]; then
@@ -376,11 +393,9 @@ if [ $has_agent = 1 ]; then
   [ $interval_given = 0 ] || [ $wait_mode = 1 ] || die "--interval 은 --wait 와 함께 쓴다"
   command -v jq >/dev/null || die "jq 가 필요하다"
   while :; do
-    block=$(judge_agent)
-    if [ "$HARNESS" = omp ] && [ "$wait_mode" = 1 ] && case $block in *"API 오류 "*|*"OMP budget notice "*) true ;; *) false ;; esac; then
-      printf '%s\n' "$block"; exit 0
-    fi
-    if [ $wait_mode = 0 ] || [ "${block%% *}" != WORKING ]; then printf '%s\n' "$block"; exit 0; fi
+    woken=0
+    block=$(judge_agent) || woken=$?
+    if [ $wait_mode = 0 ] || [ $woken = 10 ] || [ "${block%% *}" != WORKING ]; then printf '%s\n' "$block"; exit 0; fi
     sleep "$interval"
   done
 fi
