@@ -6,6 +6,7 @@ import os
 import re
 import sys
 from datetime import datetime
+from typing import NamedTuple
 
 
 class NotWritten(ValueError):
@@ -87,14 +88,97 @@ def normalized(value):
     return re.sub(r"<TIME>(?: <TIME>)+", "<TIME>", re.sub(r"\s+", " ", value))
 
 
-def tool_target(call):
-    """호출이 겨눈 것. 다른 파일의 실패가 한 호출로 모이지 않게 값을 그대로 쓴다. 겨눈 것을 적은 인자가 없으면 의도 `i` 를 뺀 전체다."""
+class Call(NamedTuple):
+    """되풀이를 세는 호출 하나. counted 마다 따로 세고, 보고에는 tool 과 target 을 적는다."""
+    tool: str
+    target: str
+    counted: tuple
+
+
+# edit 의 apply_patch 형식은 그 이름의 도구로 기록된다
+FILE_TOOLS = ("edit", "apply_patch", "write")
+
+
+def authored_path(raw):
+    """머리줄에 적힌 경로. 따옴표로 묶은 것은 JSON 문자열이고, 묶지 않은 것 뒤의 all 은 경로가 아니다."""
+    raw = re.sub(r"\s+all$", "", raw.strip(), flags=re.I)
+    if raw.startswith('"'):
+        try:
+            return json.loads(raw)
+        except ValueError:
+            pass
+    return raw
+
+
+def sloppy_paths(rows):
+    return [authored_path(row[len("@@:open "):]) for row in rows if row.startswith("@@:open ")]
+
+
+def retired_sloppy_paths(rows):
+    return [authored_path(found.group(1)) for row in rows if (found := re.match(r"\*{3}[ \t]+Edit[ \t]+File:(.+)", row, re.I))]
+
+
+def apply_patch_paths(rows):
+    paths, updating = [], False
+    for row in rows:
+        found = re.match(r"([ \t]*)\*{3}[ \t]+(?:(Add|Update|Delete)[ \t]+File|Move to):(.+)", row, re.I)
+        if not found or found.group(1) and (updating or not found.group(2)):  # 고치는 본문에서 들여 쓴 줄은 문맥이다
+            continue
+        updating = (found.group(2) or "update").lower() == "update"
+        paths.append(found.group(3).strip())
+    return paths
+
+
+def hashline_paths(rows):
+    found = [re.match(r"\[(.+?)(?:#[^\s#./\\:\[\]]{1,16})?\]\s*$|\s*MV (.+)", row) for row in rows]
+    return [authored_path(each.group(1) or each.group(2)) for each in found if each]
+
+
+def magic_paths(rows):
+    paths, fenced = [], False
+    for row in rows:
+        if re.match(r"\s*```", row):
+            fenced = not fenced
+        elif not fenced and re.match(r"# +\S", row):
+            paths.append(row[2:].strip())
+    return paths
+
+
+def patched_paths(source):
+    """edit 의 input 이 고치려는 파일들. OMP 19.8.9 의 형식은 첫 파일 머리줄로 가른다. 뒤에 나온 다른 형식의 머리줄은 본문이다."""
+    rows = [row.rstrip("\r") for row in source.lstrip("\ufeff").split("\n")]
+    first = next((row for row in rows if not re.fullmatch(r"\s*(?:<<['\"]?EOF['\"]?|\*{3}[ \t]+Begin Patch)?\s*", row, re.I)), "")
+    for paths in (sloppy_paths, retired_sloppy_paths, apply_patch_paths, hashline_paths, magic_paths):
+        if paths([first]):
+            return list(dict.fromkeys(paths(rows)))
+    return []
+
+
+def edited_files(args):
+    path, source = args.get("path"), args.get("input")
+    if isinstance(path, str) and path.strip():
+        return [path.strip()]
+    return patched_paths(source) if isinstance(source, str) else []
+
+
+def called(tool, call, cwd):
+    """기록의 toolCall 을 되풀이를 세는 호출로 읽는다. 파일을 고치는 호출은 내용이 아니라 고치려는 파일마다 센다."""
     args = call.get("arguments", call.get("args", {}))
     if isinstance(args, str):
         try:
             args = json.loads(args)
         except json.JSONDecodeError:
-            return args
+            return Call(tool, args, ((tool, args),))
+    files = edited_files(args) if tool in FILE_TOOLS and isinstance(args, dict) else []
+    if files:
+        places = dict.fromkeys(os.path.normpath(os.path.join(cwd, path)) for path in files)
+        return Call(tool, ", ".join(files), tuple(("<file>", place) for place in places))
+    target = tool_target(args)
+    return Call(tool, target, ((tool, target),))
+
+
+def tool_target(args):
+    """호출이 겨눈 것. 다른 파일의 실패가 한 호출로 모이지 않게 값을 그대로 쓴다. 겨눈 것을 적은 인자가 없으면 의도 `i` 를 뺀 전체다."""
     if not isinstance(args, dict):
         return "<no-target>"
     named = {key: args[key] for key in ("command", "cwd", "path", "paths", "filePath", "file", "pattern", "url") if args.get(key)}
@@ -102,6 +186,15 @@ def tool_target(call):
         return next(iter(named.values()))
     named = named or {key: value for key, value in args.items() if key != "i"}
     return json.dumps(named, sort_keys=True, ensure_ascii=False) if named else "<no-arguments>"
+
+
+class Failure(NamedTuple):
+    kind: str
+    body: str
+
+
+def failure_of(body):
+    return Failure(error_kind(body), normalized(body))
 
 
 def error_kind(body):
@@ -153,21 +246,33 @@ def delivered_body(content, job, ids):
     return (named.group().partition("\n")[2] if named else content.partition("using the result below.\n")[2] or content).strip()
 
 
+class Streak(NamedTuple):
+    compared: object
+    count: int
+    at: object
+    shown: str
+
+
 class Streaks:
-    """호출(도구, 대상)마다 같은 실패가 이어진 횟수와 마지막 시각. 가장 나중에 실패한 호출이 끝에 있다."""
+    """호출마다 같은 실패가 이어진 횟수와 마지막 시각. 가장 나중에 실패한 호출이 끝에 있다."""
 
     def __init__(self):
-        self.calls = {}
+        self.failing = {}
         self.jobs = {}
 
     def settle(self, call, failure, at):
-        """호출 하나의 결과를 더한다. failure 는 (종류, 정규화한 본문)이고 성공이면 None 이다."""
-        last, count, _ = self.calls.pop(call, (None, 0, None))
-        if failure is not None:
-            self.calls[call] = (failure, count + 1 if failure == last else 1, at)
+        """호출 하나의 결과를 더한다. 성공이면 failure 가 None 이다."""
+        # 파일을 고치지 못한 본문은 고치려던 내용을 되비추어 번마다 다르다
+        compared = None if call.tool in FILE_TOOLS else failure
+        for counted in call.counted:
+            last = self.failing.pop(counted, None)
+            if failure is not None:
+                count = last.count + 1 if last and last.compared == compared else 1
+                shown = "%s | %s | %s | %s" % (call.tool, " ".join(call.target.split())[:500], failure.kind, failure.body[:500])
+                self.failing[counted] = Streak(compared, count, at, shown)
 
     def resume(self):
-        self.calls = {}
+        self.failing = {}
 
     def launch(self, call, ids):
         for job in ids:
@@ -182,17 +287,15 @@ class Streaks:
         """끝난 job 의 결과를 그 id 를 가장 최근에 띄운 호출에 한 번만 더한다."""
         if job.get("status") not in ("failed", "completed") or job_id not in self.jobs:
             return
-        (tool, target), several = self.jobs.pop(job_id)
+        call, several = self.jobs.pop(job_id)
         if several:
-            target = "%s [%s]" % (target, text(job.get("label")))
-        self.settle((tool, target), (error_kind(body), normalized(body)) if job["status"] == "failed" else None, at)
+            label = text(job.get("label"))
+            call = Call(call.tool, "%s [%s]" % (call.target, label), tuple((*counted, label) for counted in call.counted))
+        self.settle(call, failure_of(body) if job["status"] == "failed" else None, at)
 
     def latest(self, least):
-        """least 번 이상 이어진 실패 가운데 가장 나중 것의 (이름, 시각)을 낸다."""
-        for (tool, target), ((kind, body), count, at) in reversed(list(self.calls.items())):
-            if count >= least:
-                return "%s | %s | %s | %s" % (tool, " ".join(target.split())[:500], kind, body[:500]), at
-        return None
+        """least 번 이상 이어진 실패 가운데 가장 나중 것이다."""
+        return next((streak for streak in reversed(list(self.failing.values())) if streak.count >= least), None)
 
 
 _result = {}
@@ -224,6 +327,7 @@ def agent(path, agent_id, after, expected):
     api = None
     calls = {}
     streaks = Streaks()
+    cwd = text(child.get("cwd"))
     with open(rec, "rb") as stream:
         for line in stream:
             try:
@@ -280,17 +384,17 @@ def agent(path, agent_id, after, expected):
                 call = calls.pop(call_id, None)
                 if call is None:  # 강제 중단이 돌리지 않은 호출도 짝 없는 오류 결과로 남는다
                     continue
-                key = (msg.get("toolName", call.get("name", "-")), tool_target(call))
+                call = called(msg.get("toolName", call.get("name", "-")), call, cwd)
                 body = text(msg.get("content", ""))
                 details = fields(msg, "details")
                 launched = job_ids(details)
                 if msg.get("isError") is True:  # 호출의 결과가 이미 났으니 함께 띄운 job 의 끝은 세지 않는다
-                    streaks.settle(key, (error_kind(body), normalized(body)), stamp)
+                    streaks.settle(call, failure_of(body), stamp)
                     streaks.forget(launched)
                 elif launched:
-                    streaks.launch(key, launched)
+                    streaks.launch(call, launched)
                 else:
-                    streaks.settle(key, None, stamp)
+                    streaks.settle(call, None, stamp)
                 jobs = dicts(details.get("jobs"))
                 ids = [str(job.get("id")) for job in jobs]
                 for job in jobs:
@@ -300,9 +404,9 @@ def agent(path, agent_id, after, expected):
     emit("reply", reply if reply is not None else "-", missing_timestamp)
     premise = streaks.latest(2)
     if premise:
-        emit("premise", premise[0])
+        emit("premise", premise.shown)
     repeated = streaks.latest(3)
-    events = {"api": api, "budget": notice, "stop": stop, "nonconvergent": repeated and ((repeated[0],), repeated[1])}
+    events = {"api": api, "budget": notice, "stop": stop, "nonconvergent": repeated and ((repeated.shown,), repeated.at)}
     wake = []
     for key, event in events.items():
         if event:

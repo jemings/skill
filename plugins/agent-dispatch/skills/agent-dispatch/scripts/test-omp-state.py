@@ -45,6 +45,11 @@ def tool_pair(n, target="bash test.sh", error=True, value="FAIL case a\n\n[exit 
     return [tool_call(n, target, tool, at, **arguments), tool_result(n, error, value, tool, at)]
 
 
+def call_pair(n, tool, arguments, error=True, value="not found"):
+    call = {"type": "toolCall", "id": f"call_{n}", "name": tool, "arguments": arguments}
+    return [message("assistant", [call], stopReason="toolUse"), tool_result(n, error, value, tool)]
+
+
 def budget_notice(at=None):
     return message("user", "[budget notice] You have used 200 requests in this run (soft budget: 200). Wrap up now: "
                    "finish the current step and deliver your final report.", at, steering=True)
@@ -265,6 +270,73 @@ class OmpStateTests(unittest.TestCase):
             self.assertEqual(self.judged(attempts("any", *varied)), (False, False), key)
         self.assertEqual(self.judged(attempts("edit", *[{"path": "b.sh", "edits": f"try {n}", "i": f"why {n}"} for n in range(3)])), (True, True))
         self.assertEqual(self.judged(attempts("edit", *[{"input": f"a.sh\ntry {n}"} for n in range(3)])), (False, False))
+
+    def edits(self, *steps):
+        """파일을 고치는 호출들. 단계는 경로(실패) 나 (경로, 도구, 실패 여부)이고 내용과 실패 본문은 번마다 다르다."""
+        steps = [(step, "edit", True) if isinstance(step, str) else step for step in steps]
+        return [entry for n, (path, tool, error) in enumerate(steps) for entry in
+                call_pair(f"x{n}", tool, {"path": path, "content": f"try {n}"}, error, f"no match for try {n}" if error else "ok")]
+
+    def test_failures_on_one_file_are_a_streak_whatever_was_written(self):
+        self.assertEqual(self.judged(self.edits("a.sh", "a.sh")), (True, False))
+        self.assertEqual(self.judged(self.edits(*["a.sh"] * 3)), (True, True))
+        self.assertTrue(self.read()["nonconvergent"].startswith("edit | a.sh | tool_error | no match for try 2"))
+        self.assertEqual(self.judged(self.edits("a.sh", ("a.sh", "write", True), "a.sh")), (True, True))
+        self.assertEqual(self.judged(self.edits("a.sh", "b.sh", "c.sh")), (False, False))
+        self.assertEqual(self.judged(self.edits("./a.sh", "/repo/a.sh", "docs/../a.sh")), (True, True))
+
+    def test_only_a_success_on_the_same_file_resets_its_failures(self):
+        for tool in ("edit", "write"):
+            self.assertEqual(self.judged(self.edits("a.sh", "a.sh", ("a.sh", tool, False), "a.sh")), (False, False), tool)
+        others = [("b.sh", "edit", False), ("b.sh", "write", False), ("a.sh", "read", False), ("bash -n a.sh", "bash", False)]
+        for other in others:
+            self.assertEqual(self.judged(self.edits("a.sh", other, "a.sh", other, "a.sh")), (True, True), other)
+
+    def test_edited_files_are_read_from_the_headers_of_each_input_format(self):
+        formats = {
+            "sloppy": "\n@@:open %s\n@@:find\nold {n}\n@@:rep\nnew",
+            "sloppy, quoted": '@@:open "%s"\r\n@@:find\r\nold {n}\r\n@@:rep\r\nnew',
+            "sloppy, all": "@@:open %s all\n@@:find\nold {n}\n@@:rep\nnew",
+            "retired sloppy": '*** Begin Patch\n*** Edit File: "%s" all\n*** Find\nold {n}\n*** Replace\nnew\n*** End Patch',
+            "update": "*** Begin Patch\n*** Update File: %s\n@@\n-old {n}\n+new\n*** End Patch",
+            "bare update": "*** Update File: %s\n@@\n-old {n}\n+new",
+            "add in a heredoc": "<<'EOF'\n*** Begin Patch\n  *** Add File: %s\n+new {n}\n*** End Patch\nEOF",
+            "delete": "*** Begin Patch\n*** Delete File: %s\n*** End Patch\n{n}",
+            "move": "*** Begin Patch\n*** Update File: old{n}.sh\n*** Move to: %s\n@@\n-old\n+new\n*** End Patch",
+            "hashline": "*** Begin Patch\n[%s#1A2{n}]\nPUT 3.={n}:\n+new\n*** End Patch",
+            "hashline, no tag": "[%s]\nPUT >$:\n+new {n}",
+            "hashline, placeholder tag": "[%s#AUTO]\nPUT >$:\n+new {n}",
+            "hashline move": "[old{n}.sh#1A2B]\nMV %s",
+            "magic": "# %s\n- Rename it {n}.",
+        }
+        for name, shape in formats.items():
+            for tool in ("edit", "apply_patch"):
+                def attempts(*paths):
+                    return [entry for n, path in enumerate(paths) for entry in
+                            call_pair(n, tool, {"input": (shape % path).replace("{n}", str(n))}, value=f"no match {n}")]
+                self.assertEqual(self.judged(attempts(*["src/a b.sh"] * 3)), (True, True), name)
+                self.assertRegex(self.read()["nonconvergent"], r"^%s \| (old2\.sh, )?src/a b\.sh \| tool_error" % tool, name)
+                self.assertEqual(self.judged(attempts("a.sh", "b.sh", "c.sh")), (False, False), name)
+
+    def test_each_file_of_a_patch_has_its_own_streak(self):
+        def patch(n, *paths, error=True):
+            return call_pair(n, "edit", {"input": "".join(f"@@:open {path}\n@@:find\nold {n}\n@@:rep\nnew\n" for path in paths)}, error)
+        self.assertEqual(self.judged(patch(1, "a.sh", "b.sh") + patch(2, "b.sh") + patch(3, "c.sh", "b.sh")), (True, True))
+        self.assertTrue(self.read()["nonconvergent"].startswith("edit | c.sh, b.sh | "))
+        self.assertEqual(self.judged(patch(1, "a.sh", "./a.sh") + patch(2, "a.sh", "/repo/a.sh")), (True, False))
+        self.assertEqual(self.judged(patch(1, "a.sh", "b.sh") + patch(2, "b.sh", "a.sh") + patch(3, "a.sh", "b.sh", error=False)
+                                     + patch(4, "a.sh", "b.sh")), (False, False))
+
+    def test_headers_quoted_in_the_new_text_are_not_edited_files(self):
+        quoted = {
+            "sloppy": "@@:open %s\n@@:find\nold\n@@:rep\n*** Update File: same.sh\n[same.sh#1A2B]\n# same.sh\n @@:open same.sh\n\\@@:open same.sh",
+            "update": "*** Begin Patch\n*** Update File: %s\n@@\n *** Add File: same.sh\n-@@:open same.sh\n+[same.sh#1A2B]\n*** End Patch",
+            "hashline": "[%s#1A2B]\nPUT 1.=1:\n+[same.sh#1A2B]\n+*** Update File: same.sh",
+            "magic": "# %s\n- Add this:\n```\n# same.sh\n```",
+        }
+        for name, shape in quoted.items():
+            records = [entry for n, path in enumerate(("a.sh", "b.sh", "c.sh")) for entry in call_pair(n, "edit", {"input": shape % path})]
+            self.assertEqual(self.judged(records), (False, False), name)
 
     def test_success_of_another_temporary_script_keeps_the_streak(self):
         records = [entry for n in range(3) for entry in
