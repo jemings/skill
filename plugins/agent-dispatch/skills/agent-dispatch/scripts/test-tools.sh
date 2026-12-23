@@ -1308,7 +1308,7 @@ t_land_loop_conflict() { # rebase 가 충돌하면 되돌리고 충돌 파일을
   loop_setup; base_commit b other; mkdir "$T/tmp"
   TMPDIR=$T/tmp run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA" --check true
   expect_rc 1; expect_last "BLOCKED #7 base 와 충돌한다 -- 따라잡기가 필요하다"; expect_not_called "pr merge"
-  printf '%s\n' "$ERR" | grep -qx b || bad "stderr 에 충돌 파일 b 가 한 줄로 없다: $ERR"
+  printf '%s\n' "$ERR" | grep -x b >/dev/null || bad "stderr 에 충돌 파일 b 가 한 줄로 없다: $ERR"
   expect_no_temp; expect_pr_branch "$HEAD_SHA"
 }
 t_land_loop_rebase_fails() { # 충돌 없이 rebase 가 지면(prepare-commit-msg 훅이 거절) 충돌이 아닌 이유로 BLOCKED, 임시 worktree 를 남기지 않는다. error: 앞의 훅 줄은 건너뛴다
@@ -1589,7 +1589,7 @@ t_land_loop_squash_conflict() { # squash 갈래도 base 와 충돌하면 merge �
   squash_setup; base_commit b other; mkdir "$T/tmp"
   TMPDIR=$T/tmp run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA" --method squash --check true
   expect_rc 1; expect_last "BLOCKED #7 base 와 충돌한다 -- 따라잡기가 필요하다"; expect_not_called "pr merge"
-  printf '%s\n' "$ERR" | grep -qx b || bad "stderr 에 충돌 파일 b 가 한 줄로 없다: $ERR"
+  printf '%s\n' "$ERR" | grep -x b >/dev/null || bad "stderr 에 충돌 파일 b 가 한 줄로 없다: $ERR"
   expect_no_temp; expect_pr_branch "$HEAD_SHA"
 }
 t_land_loop_squash_retry() { # 병합 때 base 가 움직이면 round 2 는 검수한 SHA 에서 base 를 새로 합친 tip 을 만들어 round 1 에 올린 tip 을 lease 로 대체한다
@@ -1695,7 +1695,7 @@ frontier_body_others_skip frontier_body_resolved frontier_body_fail value_missin
 ran=0
 for c in $CASES; do
   label=${c//_/ }
-  if [ -n "${ONLY:-}" ] && ! printf '%s\n' "$label" | grep -qE -- "$ONLY"; then continue; fi
+  if [ -n "${ONLY:-}" ] && ! printf '%s\n' "$label" | grep -E -- "$ONLY" >/dev/null; then continue; fi
   CASE=$label BAD=0 ran=$((ran + 1))
   if declare -F "t_$c" >/dev/null; then "t_$c"; else bad "t_$c 함수가 없다"; fi
   if [ $BAD = 0 ]; then PASS=$((PASS + 1)); echo "PASS $label"; else FAIL=$((FAIL + 1)); fi
