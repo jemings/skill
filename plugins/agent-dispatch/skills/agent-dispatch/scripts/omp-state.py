@@ -81,7 +81,7 @@ CHOSEN = r"(?:[A-Z]*[a-z]{2,}(?:[A-Z][a-z]{2,})*\d*|[A-Z]+\d*|[a-z]\d+|v\d+[a-z]
 # 임시 이름을 만드는 도구마다, 남길 앞부분 뒤에 실행마다 바뀌는 부분
 RANDOM_NAMES = [re.compile(pattern) for pattern in (
     r"(/tmp\.)(?!%s)[A-Za-z0-9]{6,}(?!\w)" % CHOSEN,  # mktemp
-    r"([-.])(?!%s)[A-Za-z0-9]{6}(?=/|\.?$)" % CHOSEN,  # mktemp <이름>.XXXXXX, Node mkdtemp
+    r"([-.])(?!%s)[A-Za-z0-9]{6}(?=/|\.*$)" % CHOSEN,  # mktemp <이름>.XXXXXX, Node mkdtemp
     r"(/tmp)(?!_[a-z_]*\d*(?!\w))[a-z0-9_]{8}(?!\w)",  # Python tempfile
     r"(/Test\w*?)\d{1,10}(?=/\d{3}(?!\w))",  # Go T.TempDir
     r"(/pytest-of-[^/]+/pytest-)\d+(?!\w)",

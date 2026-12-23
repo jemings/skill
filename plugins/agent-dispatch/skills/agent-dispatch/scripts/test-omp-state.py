@@ -273,6 +273,7 @@ class OmpStateTests(unittest.TestCase):
                        ["/tmp/app-jqUJho/x: bad", "/tmp/app-RWuG80/x: bad", "/tmp/app-b3KdPz/x: bad"],
                        ["in '/var/tmp/foo.aB3dE6'", "in '/var/tmp/foo.Zk29fQ'", "in '/var/tmp/foo.X1y2Z3'"],
                        ["cwd=/tmp/wt/my.app-jqUJho.", "cwd=/tmp/wt/my.app-RWuG80.", "cwd=/tmp/wt/my.app-b3KdPz."],
+                       ["removing /tmp/app-jqUJho...", "removing /tmp/app-RWuG80...", "removing /tmp/app-b3KdPz..."],
                        ["/tmp/TestA1234567/001/x", "/tmp/TestA998456/001/x", "/tmp/TestA4294967295/001/x"],
                        ["server (pid 174000) gone", "server (pid 98) gone", "server (pid 1740021) gone"],
                        ["id 0f8fad5b-d9cb-469f-a165-70867728950e bad", "id 7c9e6679-7425-40de-944b-e07fc1f90ae7 bad", "id 16FD2706-8BAF-433B-82EB-8C7FADA847DA bad"],
