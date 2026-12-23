@@ -16,6 +16,8 @@
 #             blocked_by 링크가 하나도 없으면 사유 뒤에 ", 링크 없음" 이 붙는다. 링크로만 막힌 행은 4열이다
 #   OTHERS    담당 밖(등록 <login>, assignee <login|없음>) -- 지도 실행의 마지막 보고에 적는다
 # 첫 줄은 "# me=<LOGIN>" 이다. exit 0, 조회 실패 1, 인자가 틀리면 2.
+# 검색이 불완전하면(incomplete_results: true) 이유를 stderr 에 내고 exit 1 이다. 담당인 열린 이슈의 응답에
+# issue_dependencies_summary 가 없으면(이 필드가 없는 GHE 등) 번호를 stderr 에 한 번 내고 본문 선행으로만 가른다.
 #
 # 본문 선행: 열려 있고 담당인 이슈의 본문만 본다(OTHERS, 닫힌 이슈는 보지 않는다). 본문의 첫 비어 있지 않은 5줄 가운데
 # 앞의 비문자 접두(장식 기호, -, >, ** 등)를 건너뛴 뒤 "선행" 또는 "Blocked by"(b/B)로 시작하고 ":" 가 따르는 줄에서
@@ -74,6 +76,8 @@ elif [ -n "$numeric" ]; then
 else
   raw=$(gh api -X GET --paginate search/issues -f q="repo:$repo is:issue is:open $query" -F per_page=100) || { echo "frontier: 검색 실패" >&2; exit 1; }
   raw=$(jq -ce . <<< "$raw") || { echo "frontier: 응답을 읽지 못했다" >&2; exit 1; }
+  ! jq -se 'any(.[]; .incomplete_results == true)' >/dev/null <<< "$raw" \
+    || { echo "frontier: 검색 결과가 불완전하다(incomplete_results). 빠진 이슈가 있을 수 있으니 다시 돌리거나 조건을 좁혀라" >&2; exit 1; }
   sel='.items[]'
 fi
 
@@ -95,10 +99,16 @@ while IFS= read -r ref; do
   states=$(jq -c --arg k "$ref" --arg v "$st" '. + {($k): $v}' <<< "$states")
 done <<< "$refs"
 
+unlinked=$(printf '%s\n' "$raw" | jq -r --arg me "$me" --arg repo "$repo" \
+  "$defs $sel | select(.state==\"open\" and mine and .issue_dependencies_summary.blocked_by == null) | \"#\\(.number)\"" | tr '\n' ' ') \
+  || { echo "frontier: 응답을 읽지 못했다" >&2; exit 1; }
+[ -z "$unlinked" ] || echo "frontier: 의존성 필드(issue_dependencies_summary)가 없어 본문 선행으로만 가른다: ${unlinked% }" >&2
+
+# $links 가 null 이면 링크를 모르는 것이다. 0 과 달리 "링크 없음" 을 붙이지 않는다
 classify='
-  select(.state=="open") | (.issue_dependencies_summary.blocked_by // 0) as $links
+  select(.state=="open") | .issue_dependencies_summary.blocked_by as $links
   | (if mine then [prereqs[] | select($st[.] == "OPEN")] else [] end) as $open
-  | [ (if mine then (if $links > 0 or ($open|length) > 0 then "BLOCKED" else "READY" end) else "OTHERS" end),
+  | [ (if mine then (if ($links // 0) > 0 or ($open|length) > 0 then "BLOCKED" else "READY" end) else "OTHERS" end),
     "#\(.number)", ([.labels[].name]|join(",")), .title ]
   + (if mine then [] else ["등록 \(.user.login), assignee \(if (.assignees|length)==0 then "없음" else ([.assignees[].login]|join(",")) end)"] end)
   + (if ($open|length) > 0 then ["선행 \($open | map(if startswith(($repo|ascii_downcase) + "#") then .[($repo|length):] else . end) | join(" "))(본문)\(if $links == 0 then ", 링크 없음" else "" end)"] else [] end)

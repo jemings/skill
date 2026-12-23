@@ -5,6 +5,7 @@ import json
 import shutil
 import os
 import subprocess
+import time
 import unittest
 
 from pathlib import Path
@@ -14,7 +15,7 @@ fixture_loader = spec_from_file_location("_omp_test_fixtures", Path(__file__).wi
 fixtures = module_from_spec(fixture_loader)
 fixture_loader.loader.exec_module(fixtures)
 OmpStateTests = fixtures.OmpStateTests
-tool_pair = fixtures.tool_pair
+tool_pair, fail_then_edit = fixtures.tool_pair, fixtures.fail_then_edit
 
 SCRIPTS = os.path.dirname(__file__)
 
@@ -58,6 +59,7 @@ esac
         self.claim = self.root / "claims/claims/o_r_141.json"
         self.claim.parent.mkdir(parents=True)
         self.lease_log = self.root / "leases"
+        self.sleep_log, self.sleep_append = self.root / "sleeps", self.root / "sleep-append"
 
     def flight(self, *args, lease="held", session_file=True):
         env = os.environ | {
@@ -68,11 +70,23 @@ esac
             "AGENT_DISPATCH_STATE_DIR": str(self.root / "claims"),
             "OMP_LEASE_MODE": lease,
             "OMP_LEASE_PATH": str(self.lease_log),
+            "SLEEP_LOG": str(self.sleep_log),
+            "SLEEP_APPEND": str(self.sleep_append),
+            "SLEEP_RECORD": str(self.record()),
         }
         return subprocess.run(
             [str(self.native_executable), os.path.join(SCRIPTS, "in-flight.sh"), *args], cwd=self.repo, env=env,
             text=True, capture_output=True, timeout=10,
         )
+
+    def stub_sleep(self, body):
+        """sleep 을 body 로 바꾼다. 부른 초는 $SLEEP_LOG 에 body 가 적는다."""
+        stub = self.bin / "sleep"
+        stub.write_text("#!/usr/bin/env bash\n" + body + "\n")
+        stub.chmod(0o755)
+
+    def sleeps(self):
+        return self.sleep_log.read_text().split() if self.sleep_log.exists() else []
 
     def write_claim(self):
         self.claim.write_text(json.dumps({
@@ -153,25 +167,145 @@ esac
         self.assertIn("UNKNOWN Implement122", result.stdout)
 
     def test_wait_stops_for_api_and_budget_evidence(self):
+        for record, line in ((fixtures.api_error(), "    API 오류 429 429 rate limit\n"),
+                             (fixtures.budget_notice(), "    OMP budget notice [budget notice] You have used 200 requests"),
+                             (fixtures.budget_stop(), "    OMP budget stop Request budget crossed; ")):
+            self.child()
+            self.append([self.fresh_message(), record])
+            result = self.flight("--agent", "Implement122", "--wait", "--interval", "1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(result.stdout.startswith("WORKING Implement122 "), result.stdout)
+            self.assertIn(line, result.stdout)
+
+    def test_rearmed_wait_does_not_end_for_what_was_already_told(self):
+        now = int(time.time())
+        told = fail_then_edit(["FAIL a"] * 3, now - 60) + [fixtures.budget_notice(now - 60), fixtures.budget_stop(now - 60), fixtures.api_error(now - 60)]
         self.child()
-        error = self.fresh_message()
-        error["message"]["stopReason"] = "error"
-        error["message"]["errorStatus"] = 503
-        error["message"]["errorMessage"] = "unavailable"
-        notice = self.fresh_message()
-        notice["message"] = {"role": "user", "content": "soft budget: 200. Wrap up now after 200 requests"}
-        self.append([self.fresh_message(), error, notice])
-        result = self.flight("--agent", "Implement122", "--wait", "--interval", "1")
+        self.append(told)
+        self.stub_sleep('printf "%s\\n" "$1" >> "$SLEEP_LOG"; [ "$(wc -l < "$SLEEP_LOG")" -lt 3 ] || cat "$SLEEP_APPEND" >> "$SLEEP_RECORD"')
+        self.sleep_append.write_text(json.dumps(fixtures.budget_notice(now)) + "\n")
+        result = self.flight("--agent", "Implement122", "--after", str(now - 10), "--wait", "--interval", "7")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("API 오류 503 unavailable", result.stdout)
-        self.assertIn("OMP budget notice soft budget: 200", result.stdout)
+        self.assertEqual(self.sleeps(), ["7"] * 3)
+        self.assertTrue(result.stdout.startswith("WORKING Implement122 "), result.stdout)
+        self.assertRegex(result.stdout, r"\n    NONCONVERGENT bash \| bash test.sh .* \(--after 앞\)\n")
+        self.assertRegex(result.stdout, r"\n    API 오류 429 .* \(--after 앞\)\n")
+        self.assertRegex(result.stdout, r"\n    OMP budget stop .* \(--after 앞\)\n")
+        self.assertNotRegex(result.stdout, r"\n    OMP budget notice .*--after 앞")
+
+    def test_budget_notice_before_after_is_only_evidence(self):
+        now = int(time.time())
+        self.child()
+        self.append([fixtures.budget_notice(now - 60), self.fresh_message()])
+        result = self.flight("--agent", "Implement122", "--after", str(now - 10))
+        self.assertTrue(result.stdout.startswith("WORKING Implement122 "), result.stdout)
+        self.assertRegex(result.stdout, r"\n    OMP budget notice \[budget notice\] .* \(--after 앞\)\n")
+
+    def fake_clock(self):
+        """지금에서 시작해 가짜 sleep 만 앞으로 돌리는 시계. $SLEEP_APPEND 가 있으면 세 번째 잠에서 기록에 덧붙인다."""
+        clock = self.root / "clock"
+        clock.write_text(str(int(time.time())))
+        self.stub_sleep(f'printf "%s\\n" "$1" >> "$SLEEP_LOG"; echo $(( $(cat "{clock}") + $1 )) > "{clock}.new"; mv "{clock}.new" "{clock}"\n'
+                        '[ "$(wc -l < "$SLEEP_LOG")" != 3 ] || [ ! -f "$SLEEP_APPEND" ] || cat "$SLEEP_APPEND" >> "$SLEEP_RECORD"')
+        date = self.bin / "date"
+        date.write_text(f'#!/usr/bin/env bash\nif [ "$1" = +%s ]; then cat "{clock}"; else exec {shutil.which("date")} "$@"; fi\n')
+        date.chmod(0o755)
+
+    def test_wait_holds_until_idle_min_for_a_record_not_written_yet(self):
+        header = fixtures.child_header(self.parent)
+        for started in (None, "", fixtures.TITLE[:20], fixtures.TITLE, header[:-30]):
+            if started is not None:
+                self.record().write_text(started)
+            self.fake_clock()
+            self.sleep_log.unlink(missing_ok=True)
+            result = self.flight("--agent", "Implement122", "--wait", "--interval", "250", "--idle-min", "10")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.sleeps(), ["250", "250", "100"], started)
+            self.assertTrue(result.stdout.startswith("UNKNOWN Implement122 - -\n    OMP 기록을 읽지 못했다("), result.stdout)
+            self.sleep_log.unlink()
+            result = self.flight("--agent", "Implement122")
+            self.assertTrue(result.stdout.startswith("UNKNOWN Implement122 - -\n    OMP 기록을 읽지 못했다("), result.stdout)
+            self.assertEqual(self.sleeps(), [])
+
+    def test_wait_goes_on_when_the_record_appears(self):
+        self.fake_clock()
+        self.sleep_append.write_text(fixtures.child_header(self.parent) + "".join(
+            json.dumps(entry) + "\n" for entry in fail_then_edit(["FAIL a"] * 3)))
+        result = self.flight("--agent", "Implement122", "--wait", "--interval", "60", "--idle-min", "10")
+        self.assertEqual(self.sleeps(), ["60"] * 3)
+        self.assertTrue(result.stdout.startswith("NONCONVERGENT Implement122 "), result.stdout)
+
+    def test_wait_ends_at_the_third_failed_edit_of_one_file(self):
+        self.child()
+        *twice, call, result = self.edits(*["a.sh"] * 3)
+        self.append(twice)
+        self.fake_clock()
+        self.sleep_append.write_text(json.dumps(call) + "\n" + json.dumps(result) + "\n")
+        result = self.flight("--agent", "Implement122", "--wait", "--interval", "60")
+        self.assertEqual(self.sleeps(), ["60"] * 3)
+        self.assertTrue(result.stdout.startswith("NONCONVERGENT Implement122 "), result.stdout)
+        self.assertIn("\n    NONCONVERGENT edit | a.sh | tool_error | no match for try 2 ", result.stdout)
+
+    def test_a_character_cut_in_half_does_not_hide_the_verdict(self):
+        half = "\ud83d"  # 출력을 UTF-16 단위로 자른 자리에 남는 짝 없는 서로게이트
+        self.child()
+        self.append([entry for n in range(3) for entry in tool_pair(n, f"bash {half}.sh", value=f"FAIL {half} cut")])
+        result = self.flight("--agent", "Implement122")
+        self.assertIn("NONCONVERGENT bash | bash \\ud83d.sh | tool_error | FAIL \\ud83d cut", result.stdout)
+
+    def test_check_min_ends_a_wait_without_a_record(self):
+        self.fake_clock()
+        result = self.flight("--agent", "Implement122", "--wait", "--interval", "60", "--idle-min", "10", "--check-min", "1")
+        self.assertEqual(self.sleeps(), ["60"])
+        self.assertTrue(result.stdout.startswith("UNKNOWN Implement122 - -\n"), result.stdout)
+        self.assertTrue(result.stdout.endswith("\n    보고 확인 1분 경과\n"), result.stdout)
+
+    def test_wait_ends_at_once_for_a_record_that_waiting_cannot_fix(self):
+        self.stub_sleep("exit 1")
+        broken = {"부모가 다르다": fixtures.child_header("/elsewhere.jsonl"), "깨진 header": '{"type":"session","ver\n', "header 가 아니다": '{"type":"message"}\n'}
+        for name, content in broken.items():
+            self.record().write_text(content)
+            result = self.flight("--agent", "Implement122", "--wait", "--interval", "1")
+            self.assertTrue(result.stdout.startswith("UNKNOWN Implement122 - -\n"), (name, result.stdout))
+        self.record().unlink()
+        self.parent.write_text("")
+        result = self.flight("--agent", "Implement122", "--wait", "--interval", "1")
+        self.assertTrue(result.stdout.startswith("UNKNOWN Implement122 - -\n"), result.stdout)
+
+    def test_check_min_ends_a_working_wait(self):
+        self.child()
+        self.append([self.fresh_message()])
+        self.fake_clock()
+        result = self.flight("--agent", "Implement122", "--wait", "--interval", "600", "--idle-min", "90", "--check-min", "60")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sleeps(), ["600"] * 6)
+        self.assertTrue(result.stdout.startswith("WORKING Implement122 60 "), result.stdout)
+        self.assertTrue(result.stdout.endswith("\n    보고 확인 60분 경과\n"), result.stdout)
+
+    def test_load_is_evidence_that_never_ends_a_wait(self):
+        self.child()
+        self.append(self.edits(*(f"{n}.sh" for n in range(300))) + [self.fresh_message()])
+        self.fake_clock()
+        result = self.flight("--agent", "Implement122", "--wait", "--interval", "600", "--check-min", "10")
+        self.assertEqual(self.sleeps(), ["600"])
+        self.assertTrue(result.stdout.startswith("WORKING Implement122 10 "), result.stdout)
+        self.assertIn("\n    요청 301, 실패 edit 300/300\n", result.stdout)
+        self.child()
+        result = self.flight("--agent", "Implement122")
+        self.assertIn("\n    요청 0\n", result.stdout)
 
     def test_successful_assistant_clears_previous_api_error(self):
         self.child()
-        self.test_wait_stops_for_api_and_budget_evidence()
-        self.append([self.fresh_message()])
+        self.append([fixtures.api_error(), self.fresh_message()])
         result = self.flight("--agent", "Implement122")
         self.assertNotIn("API 오류", result.stdout)
+
+    def test_wait_ends_at_the_third_failure_with_edits_between(self):
+        self.child()
+        self.append(fail_then_edit(["FAIL a"] * 3))
+        result = self.flight("--agent", "Implement122", "--wait", "--interval", "1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith("NONCONVERGENT Implement122 "), result.stdout)
 
     def test_working_and_recovery_after_nonconvergence(self):
         self.child()
@@ -181,7 +315,7 @@ esac
         self.append(tool_pair(1) + tool_pair(2) + tool_pair(3))
         result = self.flight("--agent", "Implement122")
         self.assertIn("NONCONVERGENT Implement122", result.stdout)
-        self.assertIn("bash | a.sh", result.stdout)
+        self.assertIn("bash | bash test.sh", result.stdout)
         self.append(tool_pair(4, error=False, value="ok"))
         result = self.flight("--agent", "Implement122")
         self.assertNotIn("NONCONVERGENT", result.stdout)

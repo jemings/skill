@@ -68,9 +68,11 @@ Claude Code 밖의 하네스는 0단계에 등급 표의 칸마다 쓸 `provider
 ## OMP 의 세션 파일, claim, 비 영구 세션
 
 `in-flight.sh` 는 명령 환경의 `PI_SESSION_FILE`, `PI_SESSION_ID`, `PI_TOOL_CALL_ID` 로 OMP 를 판별한다. `IN_FLIGHT_HARNESS=omp` 로
-선택하되 Claude 또는 OpenCode 기록으로 대체 탐색하지 않는다. 현재 부모 파일의 절대경로와 header 의 session id, 그 옆의 `<agent id>.jsonl` 만
-읽는다. 자식은 부모 파일을 가리키는 header 가 있어야 하며 slash/path traversal 이름은 거절한다. header 의 JSON만 읽으므로 손상된 부분이 있으면
-`UNKNOWN` 이다. OpenCode 의 sqlite와 겹치지 않는다. `IN_FLIGHT_HARNESS=claude` 는 상위 OMP 조상보다 우선하는 override 이다.
+선택하되 Claude 또는 OpenCode 기록으로 대체 탐색하지 않는다. 현재 부모 파일의 절대경로와 header 의 session id 를 확인하고, 하위 기록은
+부모 기록에서 `.jsonl` 을 뗀 이름의 디렉터리에 있는 `<agent id>.jsonl` 을 읽는다. 그것이 없을 때만 부모 기록 옆의 `<agent id>.jsonl` 을 본다.
+자식은 부모 파일을 가리키는 header 가 있어야 하며 slash/path traversal 이름은 거절한다. 하위 기록은 끝까지 읽는다. 쓰는 중인 끝 줄(개행이
+없고 JSON 으로 읽히지 않는 마지막 줄)만 건너뛰고, 그 밖의 깨진 줄이 있으면 `UNKNOWN` 이다. 하위 기록이 아직 없거나 header 줄을 쓰는 중이면
+`--wait` 는 감시를 건 때부터 `--idle-min` 분까지 기다린 뒤 `UNKNOWN` 으로 끝난다(`--wait` 없이는 바로 `UNKNOWN`). OpenCode 의 sqlite와 겹치지 않는다. `IN_FLIGHT_HARNESS=claude` 는 상위 OMP 조상보다 우선하는 override 이다.
 
 `OMP` 의 대체 도구는 `write agent://<id>` 메시지와 `write proc://<id>/kill` 이며, 소유 상태는 본문의 `proc://` 상태로 직접 읽는다.
 죽이는 건 NONCONVERGENT 탐지 자체의 자동 동작이 아니니 사람이 실제 중단을 허락했을 때만 사용한다. task 이름은 그 세션에 부여한 이름과

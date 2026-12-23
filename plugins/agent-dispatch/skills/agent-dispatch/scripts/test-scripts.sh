@@ -395,12 +395,13 @@ case_show_bad_args() { # --show 에 지켜보기 옵션, PR 0개나 2개, 위치
     expect_rc 2; expect_out_empty
   done
 }
-case_precomputed_vs_jq() { # bash:3.2 경우의 미리 정한 출력이 같은 fixture 에 실제 jq 를 적용한 결과와 같다
+case_precomputed_vs_jq() { # PR 응답 fixture 를 쓰는 bash:3.2 경우의 미리 정한 출력이 같은 fixture 에 실제 jq 를 적용한 결과와 같다
   local c fn
   for c in "${CASES_32[@]}"; do
     fn=case_${c#*:case_}
     rm -rf "$STUB_DATA"; mkdir -p "$STUB_DATA"
     "$fn" native   # 다르면 run_script 가 mismatch 로 실패를 적는다
+    compgen -G "$STUB_DATA/pr_*.json" >/dev/null || continue
     [ -s "$STUB_DATA/checked" ] || bad "$fn: 미리 정한 출력을 대조하지 못했다"
   done
   # 대조 자체의 시험: 틀린 미리 정한 출력은 잡힌다
@@ -593,6 +594,24 @@ case_flight_busy_transcript_cwd() { # 기록 cwd 가 그 이슈의 worktree 면 
   expect_rc 0; expect_out_has '#5 BUSY'; expect_out_has "세션 peer-b 이 worktree $PWT 에서 일한다"
   peers_teardown
 }
+case_flight_maybe_then_busy() { # 앞선 근거가 MAYBE 여도 뒤의 BUSY 근거가 판정이 된다: Refs 만 있는 PR + 그 worktree 의 세션, Closes 가 있는 PR
+  peers_setup; live_pid
+  fake_session "$LIVE" peer-m sm "$PWT"
+  echo '[{"number":9,"title":"t","headRefName":"b9","body":"Refs #5\nRefs #6"},{"number":10,"title":"t","headRefName":"b10","body":"Closes #6"}]' > "$STUB_DATA/pr_list"
+  run_flight_at "$PREPO" --repo o/r 5 6
+  expect_rc 0; expect_out_has '#5 BUSY'; expect_out_has "세션 peer-m 이 worktree $PWT 에서 일한다"; expect_out_has '#6 BUSY'
+  rm -f "$STUB_DATA/pr_list"; peers_teardown
+}
+case_flight_held_then_maybe() { # HELD 뒤의 MAYBE 근거는 판정을 올리고, MAYBE 뒤의 HELD 근거는 내리지 않는다
+  peers_setup; live_pid
+  git -C "$PREPO" worktree add -q -b feat/6 "$TMP/wt-6"
+  fake_session "$LIVE" peer-q sq "$TMP/repo"; fake_ask sq "$TMP/repo" 'work on #5 now'
+  echo '[{"number":9,"title":"t","headRefName":"b9","body":"Refs #6"}]' > "$STUB_DATA/pr_list"
+  run_flight_at "$PREPO" --repo o/r 5 6
+  expect_rc 0; expect_out_has '#5 MAYBE'; expect_out_has "worktree $PWT [feat/5]"; expect_out_has '세션 peer-q 의 사람 지시에 #5 이 나온다'
+  expect_out_has '#6 MAYBE'; expect_out_has "worktree $TMP/wt-6 [feat/6]"
+  rm -f "$STUB_DATA/pr_list"; peers_teardown; git -C "$PREPO" worktree remove --force "$TMP/wt-6"
+}
 case_flight_busy_session_cwd() { # 세션 파일 cwd 가 그 이슈의 worktree 면 BUSY
   peers_setup; live_pid
   fake_session "$LIVE" peer-s ss2 "$PWT"
@@ -721,7 +740,7 @@ case_flight_claim_dir_slot() { # 표시 자리가 디렉터리면 --claim 은 �
 
 # public monitor CLI에 대한 OMP 유닛/통합 fixture: mock 프로세스, header, lease, JSONL만 사용한다.
 case_omp_monitor_protocol() {
-  /usr/bin/python3 -B "$SCRIPTS/test-omp-monitor.py" MonitorTests || bad "내부 OMP unittest 실패(exit $?)"
+  python3 -B "$(dirname "$FLIGHT")/test-omp-monitor.py" MonitorTests || bad "내부 OMP unittest 실패(exit $?)"
 }
 
 # ---- in-flight --agent: 서브에이전트의 정체 판정(흔적: 기록, 기록에 나온 task 출력, --path 아래 파일) ----
@@ -897,6 +916,58 @@ run_agent_sleep_stub() {
   printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$TMP/slept" > "$TMP/sleepstub/sleep"; chmod +x "$TMP/sleepstub/sleep"
   RC=0
   OUT=$(cd "$TMP/nogit" && PATH="$TMP/sleepstub:$PATH" CLAUDE_CONFIG_DIR=$PCFG timeout 20 bash "$FLIGHT" --agent a65 "$@" 2>"$TMP/se") || RC=$?
+}
+# run_agent_clock <잠의 상한> [인자...] -- 기록의 mtime 에서 시작해 가짜 sleep 만 앞으로 돌리는 시계로 돈다.
+# 받은 초를 $TMP/slept 에 적고, 상한 번째 잠에서 exit 1 한다(감시는 거기서 끝난다)
+run_agent_clock() {
+  local most=$1; shift
+  mkdir -p "$TMP/clock"; rm -f "$TMP/slept"
+  perl -e 'print((stat $ARGV[0])[9])' "$AGENT_LOG" > "$TMP/clock/now"
+  printf '#!/bin/sh\nif [ "$1" = +%%s ]; then cat "%s"; else exec %s "$@"; fi\n' "$TMP/clock/now" "$(command -v date)" > "$TMP/clock/date"
+  printf '#!/bin/sh\necho "$1" >> "%s"\n[ "$(wc -l < "%s")" -lt %s ] || exit 1\nn=$(cat "%s"); echo $((n + $1)) > "%s"\n' \
+    "$TMP/slept" "$TMP/slept" "$most" "$TMP/clock/now" "$TMP/clock/now" > "$TMP/clock/sleep"
+  chmod +x "$TMP/clock/date" "$TMP/clock/sleep"
+  RC=0
+  OUT=$(cd "$TMP/nogit" && PATH="$TMP/clock:$PATH" CLAUDE_CONFIG_DIR=$PCFG timeout 20 bash "$FLIGHT" --agent a65 "$@" 2>"$TMP/se") || RC=$?
+  ERR=$(cat "$TMP/se") SLEPT=$(cat "$TMP/slept" 2>/dev/null | tr '\n' ' ')
+}
+case_agent_check_min() { # --check-min 분이 지나면 WORKING 이어도 판정 블록과 근거 줄을 내고 exit 0. 안 주면 끝나지 않는다
+  agent_setup; fake_agent_log
+  run_agent_clock 9 --idle-min 999 --wait --interval 50 --check-min 2
+  expect_rc 0; expect_err_empty
+  [ "$(first_line)" = "WORKING a65 2 $AGENT_LOG" ] || bad "첫 줄이 'WORKING a65 2 $AGENT_LOG' 가 아니다: '$OUT'"
+  [ "$(printf '%s\n' "$OUT" | tail -n 1)" = '    보고 확인 2분 경과' ] || bad "끝 줄이 '보고 확인 2분 경과' 가 아니다: '$OUT'"
+  [ "$SLEPT" = '50 50 20 ' ] || bad "50, 50 초를 자고 남은 20 초만 자야 하는데 '$SLEPT'"
+  run_agent_clock 9 --idle-min 999 --wait --interval 999999 --check-min 60
+  expect_rc 0; expect_out_has '보고 확인 60분 경과'
+  [ "$SLEPT" = '3600 ' ] || bad "간격이 더 길면 남은 3600 초만 자야 하는데 '$SLEPT'"
+  run_agent_clock 5 --idle-min 999 --wait --interval 3600
+  expect_out_empty
+  [ "$SLEPT" = '3600 3600 3600 3600 3600 ' ] || bad "--check-min 이 없으면 간격마다 계속 봐야 하는데 '$SLEPT'"
+}
+case_agent_check_min_stalled_first() { # 그 분이 되기 전에 정체하면 정체 판정만 내고 끝난다
+  agent_setup; fake_agent_log
+  run_agent_clock 99 --idle-min 15 --wait --interval 300 --check-min 60
+  expect_rc 0
+  [ "$(first_line)" = "STALLED a65 15 $AGENT_LOG" ] || bad "첫 줄이 'STALLED a65 15 $AGENT_LOG' 가 아니다: '$OUT'"
+  case $OUT in *'보고 확인'*) bad "먼저 정체했는데 보고 확인 줄이 있다: '$OUT'" ;; esac
+}
+case_agent_check_min_bad_args() { # 값은 6자리 안의 양의 정수, --wait 와만, --agent 와만
+  agent_setup; fake_agent_log
+  local a
+  for a in 0 x -3 1.5 1000000 153722867280912931 ''; do
+    run_agent a65 --wait --check-min "$a"
+    [ "$RC" = 2 ] || bad "--check-min '$a' 는 exit 2 여야 하는데 $RC: '$OUT'"
+    case $ERR in *"--check-min 은 6자리 안의 양의 정수다: '$a'"*) ;; *) bad "--check-min '$a' 의 이유가 없다: '$ERR'" ;; esac
+  done
+  run_agent a65 --check-min 60
+  expect_rc 2; expect_out_empty
+  case $ERR in *'--check-min 은 --wait 와 함께 쓴다'*) ;; *) bad "--wait 없는 --check-min 의 이유가 없다: '$ERR'" ;; esac
+  run_agent a65 --wait --check-min
+  expect_rc 2
+  run_flight_at "$TMP/nogit" --peers --check-min 5
+  expect_rc 2
+  case $ERR in *'--check-min 는 --agent 와 함께 쓴다'*) ;; *) bad "--agent 없는 --check-min 의 이유가 없다: '$ERR'" ;; esac
 }
 case_agent_wait_default_interval() { # --wait 는 WORKING 이면 --interval 초(기본 60) 잔 뒤 다시 본다
   agent_setup; fake_agent_log
@@ -1244,7 +1315,7 @@ case_agent_prose_static() {
     case $w in *"$f"*) bad "in-flight.sh 의 --agent 절이 이식되지 않는 '$f' 를 쓴다" ;; esac
   done
   run_script native "$FLIGHT" -h
-  for f in 'in-flight.sh --agent <id> [--path <p>]... [--idle-min N] [--after T] [--wait [--interval S]]' '기준 시각' '미래 시각 흔적' '허용 오차는 300초' '깨움 뒤 응답 없음' '12자리' '6자리 안의 양의 정수가 아닌 --idle-min, --interval' '깨움 뒤 응답 판정 불가(<이유>)' '경로 속 줄바꿈은 근거 줄에서' '<숫자><공백><글자>' '이름 속 빈 줄과 끝 줄바꿈은 근거 줄에서 사라진다' '이름으로 흔적을 위조할 수 있다' '우연한 이름을 위한 처리이고 악의적 이름은 막지 않는다.' '위조는 정체를 늦게 알릴 뿐 WORKING 을 STALLED 로 바꾸지 않는다' '`subagents/` 바로 아래 기록만 본다' 'WORKING' 'STALLED' 'UNKNOWN' 'Output is being written to:'; do
+  for f in 'in-flight.sh --agent <id> [--path <p>]... [--idle-min N] [--after T] [--wait [--interval S] [--check-min N]]' '보고 확인 <분>분 경과' '기준 시각' '미래 시각 흔적' '허용 오차는 300초' '깨움 뒤 응답 없음' '12자리' '6자리 안의 양의 정수가 아닌 --idle-min, --interval' '깨움 뒤 응답 판정 불가(<이유>)' '경로 속 줄바꿈은 근거 줄에서' '<숫자><공백><글자>' '이름 속 빈 줄과 끝 줄바꿈은 근거 줄에서 사라진다' '이름으로 흔적을 위조할 수 있다' '우연한 이름을 위한 처리이고 악의적 이름은 막지 않는다.' '위조는 정체를 늦게 알릴 뿐 WORKING 을 STALLED 로 바꾸지 않는다' '`subagents/` 바로 아래 기록만 본다' 'WORKING' 'STALLED' 'UNKNOWN' 'Output is being written to:'; do
     expect_out_has "$f"
   done
 }
@@ -3074,13 +3145,26 @@ case_static_detects() { # 검사 자체의 시험: 실제 검사(find_unguarded)
 REAL_BASH_GUARD='[ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0" "$@"'
 first_code_line() { grep -v -m 1 -E '^[[:space:]]*(#|$)' "$1"; }  # <스크립트>
 all_scripts() { local f m; for f in "$SCRIPTS"/*.sh; do m=$(dirname "$FLIGHT")/${f##*/}; if [ -f "$m" ]; then echo "$m"; else echo "$f"; fi; done; }
+has_real_bash_guard() { [ "$(first_code_line "$1")" = "$REAL_BASH_GUARD" ]; }  # <스크립트>
 case_static_real_bash() {
-  local f line n=0
+  local f n=0
   while IFS= read -r f; do
-    n=$((n + 1)); line=$(first_code_line "$f")
-    [ "$line" = "$REAL_BASH_GUARD" ] || bad "${f##*/}: 첫 실행 줄이 진짜 bash 가드가 아니다: '$line'"
+    n=$((n + 1))
+    has_real_bash_guard "$f" || bad "${f##*/}: 첫 실행 줄이 진짜 bash 가드가 아니다: '$(first_code_line "$f")'"
   done <<<"$(all_scripts)"
   [ "$n" -ge 9 ] || bad "scripts/*.sh 를 $n 개만 보았다"
+}
+case_static_real_bash_detects() { # 검사 자체의 시험: 비슷하지만 틀린 줄과 자리를 잡고, 옳은 줄은 놓아준다
+  local t=$TMP/guard-probe.sh g
+  printf '%s\n' '#!/usr/bin/env bash' '# 머리말' '' "$REAL_BASH_GUARD" 'set -u' > "$t"
+  has_real_bash_guard "$t" || bad "옳은 가드를 놓아줘야 한다"
+  for g in '[ "$$" -lt 1073741823 ] || exec /usr/bin/env bash "$0" "$@"' '[ "$$" -gt 1073741824 ] || exec /usr/bin/env bash "$0" "$@"' \
+    '[ "$$" -lt 1073741824 ] && exec /usr/bin/env bash "$0" "$@"' '[ "$$" -lt 1073741824 ] || exec bash "$0" "$@"' \
+    '[ "$$" -lt 1073741824 ] || /usr/bin/env bash "$0" "$@"' '[ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0" $@' \
+    '[ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0"' "# $REAL_BASH_GUARD" "set -u"$'\n'"$REAL_BASH_GUARD" ''; do
+    printf '%s\n' '#!/usr/bin/env bash' '# 머리말' "$g" 'echo x' > "$t"
+    ! has_real_bash_guard "$t" || bad "틀린 첫 줄을 잡지 못했다: '$g'"
+  done
 }
 
 # 가상 pid 는 흉내 낼 수 없으니 가드의 문턱을 바꾼 사본으로 재실행을 본다: 문턱은 처음 볼 때 0(어느 pid 든 다시 실행), 그 뒤로는 원래 값이다.
@@ -3098,10 +3182,6 @@ case_guard_keeps_call() { # via -- 빈 인자, 공백, 글롭 글자, stdin, exi
   run_script "$1" "$TMP/probe-call.sh"
   expect_rc 7; expect_err_empty; expect_out $'[4][][a  b][*][-x]\nin 1\nin 2'
   expect_reran_once
-}
-case_guard_keeps_call_32() { # CASES_32 는 gh 응답을 대조하는 경우만 받으므로(case_precomputed_vs_jq) 여기서 docker 로 돌린다
-  if docker image inspect bash:3.2 >/dev/null 2>&1; then case_guard_keeps_call docker
-  else SKIP=$((SKIP + 1)); echo "SKIP $CASE (이미지 없음)"; fi
 }
 case_guard_keeps_help() { # -h 는 가드가 없는 사본(수정 전)과 바이트까지 같고, 재실행해도 같다
   local f n=0 plain=$TMP/plain.sh
@@ -3414,6 +3494,8 @@ CASES=(
   'in-flight 7: 이 저장소 세션의 #75 -> FREE:case_flight_ask_same_repo_longer_number'
   'in-flight 7: repo 의 . 은 이스케이프:case_flight_ask_dot_in_repo'
   'in-flight 5: 세션 파일 cwd 가 worktree -> BUSY:case_flight_busy_session_cwd'
+  'in-flight 5 6: MAYBE 근거 뒤의 BUSY 근거 -> BUSY:case_flight_maybe_then_busy'
+  'in-flight 5 6: HELD 근거와 MAYBE 근거 -> 순서와 상관없이 MAYBE:case_flight_held_then_maybe'
   'in-flight --release 5 -> 표시를 지운다:case_flight_release'
   'in-flight 5: name 이 빈 세션도 기록 cwd 로 BUSY:case_flight_empty_name_busy'
   'in-flight --peers: name 이 빈 세션은 이름 -, 기록 cwd:case_peers_empty_name_transcript'
@@ -3452,6 +3534,9 @@ CASES=(
   'in-flight --agent: 기록 끝의 API 오류 -> 근거 줄:case_agent_api_error'
   'in-flight --agent: 인자 오류 -> exit 2:case_agent_bad_args'
   'in-flight --agent: --idle-min, --interval 은 6자리까지:case_agent_digit_bounds'
+  'in-flight --agent --check-min: 정한 분에 WORKING 이어도 끝난다, 없으면 안 끝난다:case_agent_check_min'
+  'in-flight --agent --check-min: 정체가 먼저면 정체 판정:case_agent_check_min_stalled_first'
+  'in-flight --agent --check-min: 인자 오류는 exit 2:case_agent_check_min_bad_args'
   'in-flight --agent: 감시, 기다림 규칙 정적 검사:case_agent_prose_static'
   'in-flight --where: installPath 안이면 PLUGIN:case_where_plugin'
   'in-flight --where: 다른 SKILL.md 의 사본은 STALE:case_where_stale'
@@ -3549,8 +3634,8 @@ CASES=(
   '정적 검사: 빈 배열 펼침 없음:case_static_empty_array'
   '정적 검사: 검사기 자체:case_static_detects'
   '정적 검사: 스크립트마다 첫 실행 줄이 진짜 bash 가드:case_static_real_bash'
+  '정적 검사: 진짜 bash 가드 검사기 자체:case_static_real_bash_detects'
   '진짜 bash 가드가 다시 실행해도 인자, stdin, exit code 가 그대로:case_guard_keeps_call native'
-  '진짜 bash 가드가 bash 3.2 에서도 다시 실행한다:case_guard_keeps_call_32'
   '진짜 bash 가드가 있어도 -h 출력이 그대로:case_guard_keeps_help'
   '정적 검사: land.sh 의 BLOCKED 줄마다 착륙 결과 표 행:case_land_blocked_rows'
   '정적 검사: BLOCKED 조각 고르기:case_land_blocked_key'
@@ -3578,6 +3663,7 @@ CASES_32=(
   'wait-prs --other 5 -> MERGED 5:case_wait_other_merged'
   'wait-prs 7 -> CONFLICTING 7:case_wait_mine_conflicting'
   'wait-prs 피드백: --since 와 --other 를 함께:case_fb_since_32'
+  '진짜 bash 가드가 다시 실행해도 인자, stdin, exit code 가 그대로:case_guard_keeps_call'
 )
 
 # ONLY=<ERE> -- 라벨(PASS/FAIL 줄에 찍히는 글)이 맞는 경우만 돈다. 배열은 그대로 두고 루프에서 거른다.

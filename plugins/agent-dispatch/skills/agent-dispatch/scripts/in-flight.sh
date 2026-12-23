@@ -8,7 +8,7 @@
 #   in-flight.sh --release [--repo owner/repo] <N>... 표시를 거둔다
 #   in-flight.sh --peers [--repo owner/repo]         같은 저장소에서 일하는 살아 있는 다른 세션
 #   in-flight.sh --where                             이 스크립트가 플러그인에서 도는지, 낡은 사본에서 도는지(0단계)
-#   in-flight.sh --agent <id> [--path <p>]... [--idle-min N] [--after T] [--wait [--interval S]]
+#   in-flight.sh --agent <id> [--path <p>]... [--idle-min N] [--after T] [--wait [--interval S] [--check-min N]]
 #                                                    그 서브에이전트가 일하는가, 정체했는가
 #
 # 판정(이슈마다 한 줄, 근거는 그 아래 들여 쓴 줄):
@@ -57,22 +57,35 @@
 #     읽지 못한 assistant 기록(없음 포함)이 있거나 기록을 읽지 못하면 판정 불가다. 하네스는 SendMessage 도 기록에
 #     type user 줄로 남기므로 기록 mtime 으로는 반응을 가리지 못한다)
 #   --wait 는 --interval 초(기본 60)마다 다시 판정해 STALLED 나 UNKNOWN 이 되면 그 판정을 내고 끝난다. WORKING 동안은 내지 않는다.
+#   --check-min 분을 주면 감시를 건 때부터 그 분이 지났을 때 WORKING 이어도 판정과 근거 줄 "보고 확인 <분>분 경과" 를 내고 끝난다.
 #   --after 가 지금과 지금+300 사이면 지금으로 깎는다.
-#   인자 오류: 숫자만인 id(이슈 번호 꼴), - 로 시작하는 id, 6자리 안의 양의 정수가 아닌 --idle-min, --interval,
-#     12자리 안의 양의 정수가 아닌 --after, 지금+300 보다 늦은 --after, --wait 없는 --interval,
+#   인자 오류: 숫자만인 id(이슈 번호 꼴), - 로 시작하는 id, 6자리 안의 양의 정수가 아닌 --idle-min, --interval, --check-min,
+#     12자리 안의 양의 정수가 아닌 --after, 지금+300 보다 늦은 --after, --wait 없는 --interval, --check-min,
 #     이슈 번호, --repo, --claim, --release, --peers, --where 와 섞기,
-#     --agent 없는 --path, --idle-min, --after, --wait, --interval
+#     --agent 없는 --path, --idle-min, --after, --wait, --interval, --check-min
 #
 # 근거: ~/.claude/sessions/<pid>.json(살아 있는 세션 -- pid 와 procStart 로 확인), 그 세션 기록
 # ~/.claude/projects/*/<sessionId>.jsonl 의 cwd, 사람 지시, git worktree, 브랜치, gh 의 열린 PR.
 # 세션 파일의 cwd 는 기동 디렉터리라 worktree 로 옮겨 간 세션을 가리지 못한다 -- 그래서 기록의 cwd 를 본다.
 # claim 은 ${AGENT_DISPATCH_STATE_DIR:-$CFG/agent-dispatch}/claims 에 둔다.
 #
-# OMP 는 PI_SESSION_FILE 의 절대경로 부모 header 와 PI_SESSION_ID 를 확인한 뒤 그 옆의 <agent id>.jsonl 을 읽는다.
+# OMP 는 PI_SESSION_FILE 의 절대경로 부모 header 와 PI_SESSION_ID 를 확인한 뒤 ${PI_SESSION_FILE%.jsonl}/<agent id>.jsonl 을 읽는다
+# (없으면 부모 기록 옆의 <agent id>.jsonl). OMP 는 하위 agent 의 첫 응답 때 기록을 만드니, --wait 는 기록이 없거나 header 를 쓰는 중이면
+# 감시를 건 때부터 --idle-min 분까지 기다리고 그래도 없으면 UNKNOWN 으로 끝난다.
 # 값이 비거나 불일치하면 OMP UNKNOWN 이고 다른 하네스로 넘기지 않는다. 자기 claim 은 live PID/procStart 와
 # `omp session lease --json -- <PI_SESSION_ID>` 로 확인하고, 다른 OMP 는 claim 과 lease 확인 가능한 범위만 본다.
-# 셋 이상 이어진 같은 실패군은 NONCONVERGENT id family 를 내고, 두 번째 근거 줄은 PREMISE_REQUIRED family 다.
-# OMP API 오류나 budget notice 가 있으면 --wait 는 판정과 근거를 내고 끝난다. agent 프로세스를 자동으로 죽이지 않는다.
+# 되풀이는 호출별로 센다. 호출은 도구와 인자 전체(의도 i 와 timeout 은 뺀다)이고 그대로 견준다. 같은 실패(종류와 본문)가 세 번 이어지면
+#   판정이 NONCONVERGENT 이고, 두 번이면 근거 줄 PREMISE_REQUIRED 다. 같은 호출의 성공이나 다른 실패, 재개만 횟수를 지운다. 백그라운드 job 의
+#   결과는 띄운 호출에 더한다. OMP 가 돌리지 않은 호출은 세지 않되, 출력 한도로 잘린 호출은 실패로 센다.
+#   본문에서는 실행마다 바뀌는 것(소요 시간, 시각, UUID, (pid N), local:// 류 주소, /tmp 와 /var/tmp 아래 경로의 무작위 이름)만 지우고
+#   견준다. 나머지 경로와 통과/실패 개수는 남긴다.
+#   edit 과 write 는 고치려는 파일마다 함께 센다. 내용과 실패 본문은 견주지 않고, 둘 가운데 하나라도 그 파일을 고치면(일부만
+#   고쳐도) 횟수를 지운다. 한 호출이 여러 파일을 고치면 파일마다 가른다.
+#   edit 의 input 에서 파일 머리줄을 읽지 못하면 인자 전체로 센다.
+# 근거 줄 "요청 <n>, 실패 <도구> <실패>/<호출>, ..." 은 마지막 재개 뒤의 요청 수와, 결과가 난 호출 가운데 실패한 수다. 실패가 없는 도구는 뺀다.
+#   백그라운드 job 의 결과는 띄운 도구에 더한다. 문턱이 없고 이 줄만으로 --wait 를 끝내지 않는다.
+# NONCONVERGENT, API 오류, OMP budget notice(예산 알림), OMP budget stop(예산 강제 중단)이 있으면 --wait 는 판정과 근거를 내고 끝난다.
+#   --after 를 주면 그 앞의 것은 "(--after 앞)" 을 붙인 근거 줄로만 남는다. agent 프로세스를 자동으로 죽이지 않는다.
 # 하네스 판별: $$ 에서 조상으로 올라가며 먼저 나오는 것 -- 세션 파일 $CFG/sessions/<pid>.json 이 있는 pid 면 Claude Code,
 # 실행 파일 이름(comm)이 opencode 인 pid 면 OpenCode 다. 둘 다 없으면 Claude Code 로 돈다(/proc 를 읽고, 없으면 ps).
 # IN_FLIGHT_HARNESS=omp|claude|opencode 는 하네스를 고정한다(조상은 그 하네스의 것만 찾는다; claude 선택은 PI 변수보다 우선한다).
@@ -142,11 +155,11 @@ omp_identity() {
 }
 
 mode=check repo=
-has_agent=0 agent= paths=() idle_min=15 after=0 wait_mode=0 interval=60 interval_given=0 agent_only=
+has_agent=0 agent= paths=() idle_min=15 after=0 wait_mode=0 interval=60 interval_given=0 check_min=60 check_given=0 agent_only=
 while [ $# -gt 0 ]; do
   case $1 in
     --repo) repo=${2:?}; shift 2 ;;
-    --agent|--path|--idle-min|--after|--interval)
+    --agent|--path|--idle-min|--after|--interval|--check-min)
       [ $# -ge 2 ] || die "$1 에 값을 줘라"
       case $1 in
         --agent) has_agent=1 agent=$2 ;;
@@ -154,6 +167,7 @@ while [ $# -gt 0 ]; do
         --idle-min) idle_min=$2 agent_only=$1 ;;
         --after) [[ $2 =~ ^[1-9][0-9]{0,11}$ ]] || die "--after 는 12자리 안의 양의 정수(epoch 초)다: '$2'"; after=$2 agent_only=$1 ;;
         --interval) interval=$2 interval_given=1 agent_only=$1 ;;
+        --check-min) check_min=$2 check_given=1 agent_only=$1 ;;
       esac
       shift 2 ;;
     --wait) wait_mode=1 agent_only=$1; shift ;;
@@ -274,11 +288,12 @@ opencode_record() {
   done <<<"$res"
 }
 
+# omp_record -- 못 읽으면 UNKNOWN 블록을 내고 실패한다. 아직 쓰지 않은 기록(기다리면 생길 수 있다)이면 5, 그 밖은 1 이다
 omp_record() {
   local res rc=0 k v line
   [ -n "${PI_SESSION_FILE:-}" ] || { printf 'UNKNOWN %s - -\n    PI_SESSION_FILE 이 비어 파일 감시를 지원하지 않는다\n' "$agent"; return 1; }
   res=$(omp_helper agent "$PI_SESSION_FILE" "$agent" "$after" "${PI_SESSION_ID:-}" 2>&1) || rc=$?
-  if [ "$rc" != 0 ]; then printf 'UNKNOWN %s - -\n    OMP 기록을 읽지 못했다(%s)\n' "$agent" "${res:-세션 파일 부재 또는 부모/session 불일치}"; return 1; fi
+  if [ "$rc" != 0 ]; then printf 'UNKNOWN %s - -\n    OMP 기록을 읽지 못했다(%s)\n' "$agent" "${res:-세션 파일 부재 또는 부모/session 불일치}"; [ "$rc" = 5 ] || rc=1; return $rc; fi
   rec="$PI_SESSION_FILE#$agent" rec_row="- $rec"
   while IFS= read -r line; do
     IFS=$'\t' read -r k v _ <<< "$line"
@@ -288,10 +303,22 @@ omp_record() {
       reply) IFS=$'\t' read -r _ t n _ <<< "$line"; reply="$t $n" ;;
       api) err=$(printf '%s' "${line#*$'\t'}" | tr '\t' ' ') ;;
       premise) rec_note="PREMISE_REQUIRED ${line#*$'\t'}" ;;
-      nonconvergent) rec_note="NONCONVERGENT ${line#*$'\t'} -- 같은 실패 두 번에 전제 점검, 이 판정에서 사람에게 보고; 중단하지 않음" ;;
+      nonconvergent) rec_note="NONCONVERGENT ${line#*$'\t'}" ;;
       budget) omp_notice=${line#*$'\t'} ;;
+      stop) omp_stop=${line#*$'\t'} ;;
+      load) omp_load=${line#*$'\t'} ;;
+      wake) wake=" $v " ;;
     esac
   done <<< "$res"
+  case $rec_note in NONCONVERGENT*)
+    case $wake in
+      *' nonconvergent '*) rec_note+=" -- 같은 실패 두 번에 전제 점검, 이 판정에서 사람에게 보고; 중단하지 않음" ;;
+      *) rec_note+=$omp_told ;;
+    esac ;;
+  esac
+  case $wake in *' api '*) ;; *) err=${err:+$err$omp_told} ;; esac
+  case $wake in *' budget '*) ;; *) omp_notice=${omp_notice:+$omp_notice$omp_told} ;; esac
+  case $wake in *' stop '*) ;; *) omp_stop=${omp_stop:+$omp_stop$omp_told} ;; esac
 }
 # shell_pid_state <pid> <기록의 메시지 시각 epoch 초|-> [<기록된 명령>] -- 기록의 셸 pid 가 지금 어떤가. 그 시각 뒤에 떴고
 # args 에 기록된 명령의 앞 40자가 그대로 있는 살아 있는 프로세스만 살아 있음이다(pid 는 재사용된다. 셸이 끝난 뒤 그 pid 를 받은
@@ -310,11 +337,14 @@ shell_pid_state() {
   if [ "$m" = 1 ] && [ "$2" != - ] && [ "$s" -ge "$2" ]; then echo 살아 있음; else echo '판정 불가(재사용 가능)'; fi
 }
 
+# judge_agent -- 판정 블록을 낸다. --wait 를 끝낼 OMP 사건(되풀이, 예산, API 오류. --after 를 주면 그 뒤의 것만)이 있으면 10,
+# 하위 OMP 기록을 아직 쓰지 않았으면 11 을 돌려준다
 judge_agent() {
+  local omp_notice= omp_stop= omp_load= wake= omp_told=' (--after 앞)'
   local rec rec_row= rec_note= err= reply= now out_rows rows row t latest base age verdict mins o p n c
   local -a outs=() ev=() shell_pids=()
   now=$(date +%s)
-  case $HARNESS in opencode) opencode_record || return 0 ;; omp) omp_record || return 0 ;; *) claude_record || return 0 ;; esac
+  case $HARNESS in opencode) opencode_record || return 0 ;; omp) omp_record || return $(( $? == 5 ? 11 : 0 )) ;; *) claude_record || return 0 ;; esac
   out_rows=$(stat_rows ${outs[@]+"${outs[@]}"} | clamp_rows "$now")
   rows=$({ printf '%s\n' "$rec_row"; path_rows; } | clamp_rows "$now"; printf '%s\n' "$out_rows")
   row=$(printf '%s\n' "$rows" | usable_rows | latest_row)
@@ -332,6 +362,7 @@ judge_agent() {
   fi
   ev+=("기록 $rec")
   [ -z "$rec_note" ] || ev+=("$rec_note")
+  [ -z "$omp_load" ] || ev+=("$omp_load")
   if [ ${#outs[@]} = 0 ]; then ev+=("출력 파일을 찾지 못했다")
   else
     row=$(printf '%s\n' "$out_rows" | usable_rows | latest_row)
@@ -349,7 +380,8 @@ judge_agent() {
   done
   while IFS= read -r p; do ev+=("$p"); done < <(procs_on_paths)
   [ -z "$err" ] || ev+=("API 오류 $err")
-  [ -z "${omp_notice:-}" ] || ev+=("OMP budget notice $omp_notice")
+  [ -z "$omp_notice" ] || ev+=("OMP budget notice $omp_notice")
+  [ -z "$omp_stop" ] || ev+=("OMP budget stop $omp_stop")
   if [ "$after" != 0 ]; then
     read -r t n <<<"$reply"
     if [ -z "$t" ]; then ev+=("깨움 뒤 응답 판정 불가(기록을 읽지 못했다)")
@@ -358,9 +390,10 @@ judge_agent() {
     else ev+=("깨움 뒤 응답 없음"); fi
   fi
 
-  case $rec_note in NONCONVERGENT*) verdict=NONCONVERGENT ;; esac
+  case $wake in *' nonconvergent '*) verdict=NONCONVERGENT ;; esac
   printf '%s %s %s %s\n' "$verdict" "$agent" "$mins" "$latest"
   printf '    %s\n' ${ev[@]+"${ev[@]}"}
+  [ -z "${wake// /}" ] || return 10
 }
 
 if [ $has_agent = 1 ]; then
@@ -369,18 +402,28 @@ if [ $has_agent = 1 ]; then
   [[ $agent =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]] && ! [[ $agent =~ ^[0-9]+$ ]] \
     || die "--agent 에는 agent id 를 준다(이슈 번호 꼴도, - 로 시작하는 옵션도 아니다): '$agent'"
   for v in "$idle_min" "$interval"; do [[ $v =~ ^[1-9][0-9]{0,5}$ ]] || die "--idle-min, --interval 은 6자리 안의 양의 정수다: '$v'"; done
+  [[ $check_min =~ ^[1-9][0-9]{0,5}$ ]] || die "--check-min 은 6자리 안의 양의 정수다: '$check_min'"
   now=$(date +%s)
   [ "$after" -le $(( now + CLOCK_SKEW )) ] || die "--after 가 지금보다 ${CLOCK_SKEW}초 넘게 늦다: $after"
   [ "$after" -le "$now" ] || after=$now
   [ $interval_given = 0 ] || [ $wait_mode = 1 ] || die "--interval 은 --wait 와 함께 쓴다"
+  [ $check_given = 0 ] || [ $wait_mode = 1 ] || die "--check-min 은 --wait 와 함께 쓴다"
   command -v jq >/dev/null || die "jq 가 필요하다"
+  check_at=$(( now + check_min * 60 ))
+  record_by=$(( now + idle_min * 60 ))
   while :; do
-    block=$(judge_agent)
-    if [ "$HARNESS" = omp ] && [ "$wait_mode" = 1 ] && case $block in *"API 오류 "*|*"OMP budget notice "*) true ;; *) false ;; esac; then
+    woken=0 pause=$interval
+    block=$(judge_agent) || woken=$?
+    if [ $woken = 11 ]; then left=$(( record_by - $(date +%s) )); [ $left -ge "$pause" ] || pause=$left; fi
+    if [ $wait_mode = 0 ] || [ $woken = 10 ] || [ "$pause" -le 0 ] || { [ $woken != 11 ] && [ "${block%% *}" != WORKING ]; }; then
       printf '%s\n' "$block"; exit 0
     fi
-    if [ $wait_mode = 0 ] || [ "${block%% *}" != WORKING ]; then printf '%s\n' "$block"; exit 0; fi
-    sleep "$interval"
+    if [ $check_given = 1 ]; then
+      left=$(( check_at - $(date +%s) ))
+      if [ $left -le 0 ]; then printf '%s\n    보고 확인 %s분 경과\n' "$block" "$check_min"; exit 0; fi
+      [ $left -ge "$pause" ] || pause=$left
+    fi
+    sleep "$pause"
   done
 fi
 [ -z "$agent_only" ] || die "$agent_only 는 --agent 와 함께 쓴다"
@@ -649,7 +692,7 @@ if [ "$mode" = peers ]; then
 fi
 
 verdict=FREE
-up() { case "$verdict:$1" in FREE:*|HELD:*) verdict=$1 ;; esac; }
+up() { case "$verdict:$1" in FREE:*|HELD:MAYBE|HELD:BUSY|MAYBE:BUSY) verdict=$1 ;; esac; }
 
 wt_lines=$(printf '%s\n' "$wt" | awk '/^worktree /{p=substr($0,10)} /^branch /{print p "\t" substr($0,19)} /^detached/{print p "\t-"}')
 
