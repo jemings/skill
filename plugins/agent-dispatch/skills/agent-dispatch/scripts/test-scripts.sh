@@ -1203,12 +1203,12 @@ case_agent_prose_static() {
   sec=$(awk '/^- \*\*서브에이전트의 알림/ { f = 1; print; next } f && /^- \*\*/ { f = 0 } f' "$sk")
   [ -n "$sec" ] || bad "SKILL.md 에 '서브에이전트의 알림' 항목이 없다"
   for f in 'in-flight.sh" --agent' '--wait' '`run_in_background`' '감시 <task id>' 'agent 마다 하나' '`TaskStop`' \
-           '`STALLED`' '`--after` 없이' '참이 될 수 없는' '살아 있는 프로세스' '사용 한도'; do
+           '`STALLED`' '--check-min 60' '참이 될 수 없는' '살아 있는 프로세스' '사용 한도'; do
     case $sec in *"$f"*) ;; *) bad "'서브에이전트의 알림' 항목에 '$f' 가 없다" ;; esac
   done
   # 감시가 끝난 뒤의 처리는 references/waking.md 로 옮겼다(#109): 가리킴 문장은 본문의 그 항목에, 옮긴 글은 본문에 다시 없다
   w=$(printf '%s\n' "$sec" | joined)
-  for f in '감시가 `STALLED` 나 `UNKNOWN` 으로 끝나면 [`references/waking.md`](references/waking.md) 대로 한다.' \
+  for f in '감시가 끝나면 `references/waking.md` 의 "감시가 끝났다" 대로 한다.' \
     '"기다리는 중"이라고 쓰지 않는다. `STALLED` 면 곧바로 `references/waking.md` 의 "깨운다"로 간다).' \
     '- **리포트 뒤의 알림**: 리포트를 받은 agent 의 알림이 오면 [`references/waking.md`](references/waking.md) 의 "리포트 뒤의 알림" 대로 한다.' \
     '- **사용 한도, API 오류**: 판정의 근거 줄에 `API 오류` 가 있거나 사용 한도나 API 오류로 멈추면 [`references/waking.md`](references/waking.md) 의 "사용 한도, API 오류" 대로 한다.'; do
@@ -1223,10 +1223,9 @@ case_agent_prose_static() {
   for f in '`SendMessage` 로 깨운다' '--after <깨움 epoch>' '옛 agent 를 `TaskStop`' '다시 돌리지 않는다' '두 번 이어졌다' '같은 등급' '올림 계기가 아니다'; do
     case $sec in *"$f"*) ;; *) bad "waking.md '깨운다' 절에 '$f' 가 없다" ;; esac
   done
-  case $(ref_sec "$wk" '감시가 끝났다') in *'"깨운다"의 차례대로 다시 건다'*) ;; *) bad "waking.md '감시가 끝났다' 절에 '다시 건다' 가 없다" ;; esac
   case $sec in *'기다린다"는 정상이다'*) bad "'서브에이전트의 알림' 항목에 백그라운드 대기가 정상이라는 문장이 남았다" ;; esac
   w=$(awk '/^  - \*\*감시를 건다\*\*/ { f = 1; print; next } f && /^  - \*\*/ { exit } f' "$sk" | awk '/^ *```/ { c = !c; next } !c' | tr '\n' ' ' | tr -s ' ')
-  case $w in *'알림을 받으면 감시와 함께 같은 명령을 `--wait` 없이 한 번 돌려 그 판정 줄을 보고의 근거로 쓴다'*) ;;
+  case $w in *'알림을 받으면 같은 명령을 `--wait --check-min 60` 없이 한 번 돌려 그 판정 줄을 보고의 근거로 쓴다'*) ;;
     *) bad "감시를 건다: 알림을 받으면 --wait 없이 한 번 판정해 보고의 근거로 쓴다는 문장이 없다" ;; esac
   w=$(ref_sec "$wk" '감시가 끝났다' | tr '\n' ' ' | tr -s ' ')
   case $w in *'흔적이 모두 15분(`--idle-min`) 넘게'*) ;; *) bad "감시를 건다: 기본 판정 기준 15분이 없다" ;; esac
@@ -1277,7 +1276,7 @@ case_agent_prose_static() {
   awk '/^## 9\./ { f = 1; next } f' "$sk" | grep -F '일하는 중' | grep -qF -- '--agent' || bad "9단계에 '일하는 중' 의 --agent 판정 근거가 없다"
   awk '/^## 9\./ { f = 1; next } f' "$sk" | joined | grep -qF '`STALLED` 면 보고 전에 `references/waking.md` 의 "깨운다" 대로 깨운다.' || bad "9단계가 STALLED 면 waking.md 의 깨운다를 가리키지 않는다"
   w=$(awk '/^\*\*상태 블록\*\*/ { f = 1 } f && /^진행 목록:/ { g = 1 } g && /^```$/ { exit } g' "$sk")
-  for f in '#<x> grilling, agent <id>, scratch <경로>, 감시 <task id|없음>[, 깨움 <epoch>]' 'scratch <경로>, 감시 <task id|없음>[, 깨움 <epoch>]'; do
+  for f in '#<x> grilling, agent <id>, scratch <경로>, 감시 <task id|없음>[, 확인 <epoch>[(진전 없음)]][, 깨움 <epoch>]' 'worktree <경로>, scratch <경로>, 감시 <task id|없음>[, 확인 <epoch>[(진전 없음)]][, 깨움 <epoch>]'; do
     case $w in *"$f"*) ;; *) bad "상태 블록 진행 목록에 '$f' 가 없다" ;; esac
   done
   for f in "$dir/references/grill-brief.md" "$ib" "$dir/references/review-brief.md"; do
@@ -2285,7 +2284,7 @@ case_dispatch_prose_static() { # 지시문, 규율 카드: 정책 문장, pstack
   case $ts5 in *'`유발 #N(PR #P)`'*) ;; *) bad "(j) 1단계 5항에 '유발 #N(PR #P)' 표식이 없다" ;; esac
   case $(awk '/^6\. \*\*리뷰 결과를 판정한다\*\*/ { f = 1; print; next } /^7\. / { f = 0 } f' "$sk") in *'이 PR 의 Fix 가 들인 회귀'*'(판정은 `references/regression.md`)'*) ;; *) bad "(j) 7단계 6항에 '이 PR 의 Fix 가 들인 회귀' 구절이 없다" ;; esac
   th=$(awk '/^\*\*걸림\*\*/ { f = 1 } f && /^$/ { exit } f' "$sk")
-  case $th in *'다음 Fix 는 한 칸 올려 다시 보낸다(`references/regression.md` 의 올림 한 번 규칙대로)'*) ;; *) bad "(j) 7단계 걸림 문단에 '다음 Fix 는 한 칸 올려 다시 보낸다' 가 없다" ;; esac
+  case $th in *'Fix 결과가 새 결함을 들였다고 판정되면 다음 Fix 는 `references/regression.md` 대로 보낸다.'*) ;; *) bad "(j) 7단계 걸림 문단에 새 결함 뒤의 Fix 를 regression.md 로 보내는 문장이 없다" ;; esac
   for f in '#<z> 수정, ' '#<w> 구현 대기'; do
     line=$(grep -F -- "$f" "$sk" | tail -n 1)
     case $line in *'[, 유발 #<n>(PR #<p>)]'*) ;; *) bad "(j) 상태 블록 '$f' 줄에 '[, 유발 #<n>(PR #<p>)]' 가 없다" ;; esac
@@ -2581,7 +2580,7 @@ case_orch_delegation_static() {
     '3단계의 "사람에게 묻는다" 질문 가운데 사내망, 실기기, 환경, 정책, 권한(hook, CI, 배포, 계정)이 있어야 끝나는 것 말고는 기록된 결정을 바꾸거나 기각된 안을 되살리는 것이라도 네가 정한다.' \
     '읽기 전용 실행으로 가를 수 있으면 그 결과로, 아니면 권고(첫 선택지)를 고른다.' \
     '정한 것은 계약서의 `오케스트레이터 결정(<날짜>)` 절에 결정, 근거, 버린 안으로 적는다.' \
-    '0단계 위치 질문, 8단계 권한 요청, 병렬 허락은 위임과 무관하게 사람에게 묻는다.' \
+    '0단계 위치 질문, 0단계의 없는 라벨 질문, 8단계 권한 요청, 병렬 허락은 위임과 무관하게 사람에게 묻는다.' \
     '사람에게 남는 질문이 걸린 이슈는 진행 목록에 `사람 답(모아 둠), Q<k>` 로 적고 기다린다(아직 묻지 않았다).' \
     '진행 중인 일은 서브에이전트가 일하는 진행 목록 줄(grilling, 구현, 검수, 수정, 따라잡기)과 지켜볼 PR 이고, `사람 답(모아 둠)` 줄과 그 줄을 기다리는 줄은 세지 않는다.' \
     '고를 frontier 도, 이 줄 말고 진행 중인 일도, 지켜볼 PR 도 없으면 모아 둔 질문을 한 라운드로 묻고 그 줄을 `사람 답, Q<k>` 로 바꾼다.'; do
@@ -2777,7 +2776,7 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
     '- <커밋 보존(rebase, merge)이면> Fix/따라잡기: put the PR back to draft (`gh pr ready --undo`) if it is ready; rebase onto `origin/<base>` (never merge), resolving each conflict so both sides survive; fix each item with a test where one can show it; fold fixes into the commit that introduced the problem; run the checks as the Fix/따라잡기 checks bullet says; `git push --force-with-lease`; update the PR body; report what changed (for a rebase: each conflicted file, resolved mechanically or by meaning) and the new SHA.'
     '- <합침(squash)이면> Fix/따라잡기: put the PR back to draft (`gh pr ready --undo`) if it is ready. Fix each item with a test where one can show it, as new commits on top. Merge `origin/<base>` only when it conflicts with your branch, the request says branch protection requires the branch to be up to date, or the request says `land.sh` reported `base 를 얹은 뒤 패치가 달라졌다`; otherwise do not catch up. When you merge, use `git merge origin/<base>` (never rebase), resolving each conflict so both sides survive. Then run the checks as the Fix/따라잡기 checks bullet says; push (never force-push); update the PR body; report what changed (for a merge: each conflicted file, resolved mechanically or by meaning, or that you did not catch up and why) and the new SHA.'
     '- Next PR: start from the current `origin/<base>` in the same worktree and implement that PR'\''s part of the contract as above.'
-    '- If you were stopped by a usage limit, or woken because you looked stalled, and told to continue: check whether your background runs finished and reuse their results; stop any wait that can never end (`TaskStop` in Claude Code, in OpenCode kill the PID its start notice gave); rerun only what has none.'
+    '- If you were stopped by a usage limit, or woken because you looked stalled, and told to continue: check whether your background runs finished and reuse their results; stop any wait that can never end (`TaskStop` in Claude Code, in OpenCode kill the PID its start notice gave, in OMP write empty `content` to `proc://<id>/kill`); rerun only what has none.'
   )
   local report_block=(
     '## Report'
@@ -2813,7 +2812,8 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
   )
   local review_wait=(
     '그 지시에는 기다림 규칙을 넣는다(implement-brief 의 `**Waiting**` 줄을 그대로 옮긴다): 긴 실행은 그 실행 자체를'
-    '`run_in_background` 로 띄우고 `&`, `nohup`, `setsid`, `( ... & )` 로 떼어 띄우지 않는다. 로그나 다른 task 출력을'
+    '`run_in_background` 로(OMP 는 bash 도구 명령 끝의 `&` 로) 띄우고, `nohup`, `setsid`, `( ... & )` 나 OMP 밖의 `&` 로 떼어'
+    '띄우지 않는다. 로그나 다른 task 출력을'
     '폴링하는 루프를 쓰지 않는다(꼭 써야 하면 `timeout` 으로 묶고 기다리는 실행이 끝나면 루프도 끝나게 한다). 마지막이'
     '아닌 턴을 끝내며 기다릴 때는 무엇을 기다리고 언제 끝날지 그 실행의 로그 경로와 함께 한 줄로 쓴다. 리포트 전에는 띄운'
     '백그라운드 실행이 끝나기를 기다리거나 `TaskStop` 하고, 멈춘 것을 리포트에 적어 아무것도 남기지 않는다.'
@@ -2895,7 +2895,7 @@ case_harnesses_static() {
   sk=$dir/SKILL.md hn=$dir/references/harnesses.md wk=$dir/references/waking.md dc=$dir/references/disciplines.md
   # (a) SKILL.md: 머리의 가리킴 문장, 원칙 절의 두 가리킴, 등급 절의 하한 문장. 옮긴 글은 본문에 다시 없다
   sent_in 'SKILL.md 머리' "$(pre_of "$sk")" \
-    'Claude Code 밖의 하네스(스크립트 경로에 `CLAUDE_SKILL_DIR` 변수가 그대로 보이면)는 그 변수를 "Base directory for this skill" 줄의 경로로 바꾸고 `references/harnesses.md` 대로 읽는다.'
+    'Claude Code 밖의 하네스(스크립트 경로에 `CLAUDE_SKILL_DIR` 변수가 그대로 보이면)는 그 변수를 "Base directory for this skill" 줄(OMP 는 `[Skill directory: <경로>]` 줄)의 경로로 바꾸고 `references/harnesses.md` 대로 읽는다.'
   sent_in "SKILL.md '실행 전반의 원칙' 절" "$(ref_sec "$sk" '실행 전반의 원칙' | joined)" \
     '- **lifecycle 은 이 스킬이 가진다**: 다른 오케스트레이션 모드, 스킬, 모델 규칙이 같은 세션에 있으면 `references/disciplines.md` 의 "lifecycle" 대로 한다.' \
     '- 사람이 쉬게 하라면 `references/waking.md` 의 "쉬게 하라면" 대로 한다.'
@@ -2913,7 +2913,7 @@ case_harnesses_static() {
     'setup-pstack 이 쓰는 pstack 모델 rules 파일(`pstack-models.md`)은 pstack 역할(feature, bug-fix, arena runners 등)의 설정이라 등급 표에 쓰지 않는다.'
   # (c) waking.md: 머리, 깨운다의 OpenCode 가리킴, OpenCode 갈래(결정 7 차례), 쉬게 하라면
   sent_in 'waking.md 머리' "$(pre_of "$wk")" \
-    'SKILL.md "실행 전반의 원칙" 의 "서브에이전트의 알림과 감시" 에서 감시가 끝나거나, 리포트 뒤에 알림이 오거나, 사용 한도나 API 오류로 멈췄거나, 사람이 쉬게 하라고 할 때 읽는다.'
+    'SKILL.md "실행 전반의 원칙" 의 "서브에이전트의 알림과 감시" 에서 이어 하기를 보내거나, 감시가 끝나거나, 1시간 이상 보고가 없거나, 리포트 뒤에 알림이 오거나, 사용 한도나 API 오류로 멈췄거나, 사람이 쉬게 하라고 할 때 읽는다.'
   got=$(ref_sec "$wk" '깨운다' | awk '/^ *```/ { c = !c; next } !c' \
       | awk '/^[0-9]+\. |^   - / { if (s != "") print s; s = $0; next } s != "" { sub(/^ +/, " "); s = s $0 } END { if (s != "") print s }' \
       | grep -F -- '- `깨움 뒤 응답 없음` 이면' || true)
@@ -2921,8 +2921,8 @@ case_harnesses_static() {
     '하네스가 OpenCode 면 `TaskStop` 과 새로 띄우기 대신 아래 "OpenCode 에서 옛 agent 를 바꾼다" 의 차례대로 한다.'
   # OpenCode 갈래: 1 interrupt, 2 셸 PID 살아 있음 줄만 kill_tree, 3 프로세스를 기다리지 않고 relocate, 4 셸 PID 가 모두 끝남이고 프로세스 줄이 없을 때만 remove
   local wk1='1. `opencode api POST /api/session/<id>/interrupt` 로 그 세션만 멈춘다. interrupt 는 그 세션이 띄운 셸을 죽이지 않는다.'
-  local wk2='2. 감시 명령을 `--wait` 없이 한 번 돌려 나온 `셸 PID <pid> (<shell id>) 살아 있음` 줄마다 `kill_tree <pid>` 로 그 pid 의 자손을 깊은 것부터 멈추고 그 pid 를 멈춘다.'
-  local wk3='3. 2 바로 뒤에 기다리지 않고 `temp-tree.sh relocate <옛 worktree>` 를 돌려, 그것이 만든 새 worktree(마지막 줄 `RELOCATED <새 경로> <브랜치> <sha>`)에서 **같은 등급**으로 이어 하기 줄을 채워 새로 띄운다. relocate 뒤의 옛 worktree 는 detached 라 브랜치를 잡지 않으니 옛 agent 와 worktree 를 나눠 쓰지 않는다. worktree 가 없는 agent(grilling, 리뷰어, 재실행)는 relocate 없이 새로 띄운다. 진행 목록 그 줄의 agent id 와 worktree 를 바꾸고 `감시 없음` 으로 적는다.'
+  local wk2='2. 감시 명령을 `--wait --check-min 60` 없이 한 번 돌려 나온 `셸 PID <pid> (<shell id>) 살아 있음` 줄마다 `kill_tree <pid>` 로 그 pid 의 자손을 깊은 것부터 멈추고 그 pid 를 멈춘다.'
+  local wk3='3. 2 바로 뒤에 기다리지 않고 `temp-tree.sh relocate <옛 worktree>` 를 돌려, 그것이 만든 새 worktree(마지막 줄 `RELOCATED <새 경로> <브랜치> <sha>`)에서 **같은 등급**으로 이어 하기 줄을 채워 새로 띄운다. relocate 뒤의 옛 worktree 는 detached 라 브랜치를 잡지 않으니 옛 agent 와 worktree 를 나눠 쓰지 않는다. worktree 가 없는 agent(grilling, 리뷰어, 재실행)는 relocate 없이 새로 띄운다. 진행 목록 그 줄의 agent id 와 worktree 를 바꾸고 새 감시를 건다.'
   local wk4rm='옛 worktree 는 `--agent <옛 agent id> --path <옛 worktree>` 판정을 `--wait` 없이 새로 돌려 `셸 PID` 줄이 모두 `끝남` 이고 `프로세스 <pid>` 줄이 없을 때만 `temp-tree.sh remove <옛 worktree>` 로 치운다.'
   local wk4="4. $wk4rm"' 아니면(`판정 불가` 줄이 있어도) 그대로 두고 리포트의 "주인 없이 남은 worktree" 에 적는다.'
   local wknk='`판정 불가` 로 나온 pid 는 죽이지 않는다.'
@@ -2930,6 +2930,7 @@ case_harnesses_static() {
   got=$(ref_sec "$wk" 'OpenCode 에서 옛 agent 를 바꾼다' | joined)
   sent_in "waking.md 'OpenCode 에서 옛 agent 를 바꾼다' 절" "$got" \
     '하네스가 OpenCode 면 "깨운다" 4의 `깨움 뒤 응답 없음` 에서 옛 agent 를 `TaskStop` 하고 새로 띄우는 대신 이 차례로 한다.' \
+    '"1시간 확인" 3 에서 멈출 때도 이 차례이고, 그때 3의 등급은 SKILL.md 등급 절의 "한 칸 올려 다시 보낸다" 가 정한다.' \
     'Claude Code 의 `TaskStop` 과 worktree 규칙은 그대로다.' \
     "$wk2" '되는 만큼만 하고, 멈췄는지 기다리지 않는다.' \
     '`opencode` 서비스 pid(comm 이 `opencode` 인 프로세스)는 죽이지 않는다.' "$wknk" \
@@ -2948,14 +2949,13 @@ case_harnesses_static() {
   [ "$(printf '%s\n' "$got" | grep '^4\. ')" = "$wk4" ] || bad "waking.md OpenCode 갈래 4 가 판정이 깨끗할 때만 치우는 문장 통째가 아니다: '$(printf '%s\n' "$got" | grep '^4\. ')'"
   ref_sec "$wk" 'OpenCode 에서 옛 agent 를 바꾼다' | sed 's/^ *//' | grep -qxF -- "$wkfn" \
     || bad "waking.md OpenCode 갈래에 kill_tree 함수 줄이 통째로 없다"
-  # 늦게 온 감시의 알림(#139): '감시가 끝났다' 절은 네 문장을 차례로 이은 글로 시작한다(다른 자리로 옮기면 FAIL)
+  # 늦게 온 감시의 알림(#139): '감시가 끝났다' 절은 세 문장을 차례로 이은 글로 시작한다(다른 자리로 옮기면 FAIL)
   local late1='먼저 판정 줄의 agent id 를 본다.'
   local late2='그 agent 의 리포트를 이미 받았고 그 뒤에 일을 더 시키는 메시지(Fix, 계약의 빈틈을 메운 재전송 등)를 보내지 않았거나, 그 agent 를 새 agent 로 바꿔 띄웠으면, 판정이 무엇이든 정보로만 읽고 깨우지도 다시 걸지도 않는다.'
-  local late3='아니면 끝난 감시의 명령에서 `--wait` 만 빼고 한 번 더 판정해 그 판정으로 아래대로 한다(이어 하기 전에 건 옛 감시의 알림일 수 있다).'
-  local late4='그 판정이 `WORKING` 이면 깨우지 않고, 그 agent 의 다른 감시가 돌고 있지 않을 때만 끝난 감시의 명령 그대로 다시 건다.'
+  local late3='아니면 끝난 감시의 명령에서 `--wait --check-min 60` 만 빼고 한 번 더 판정해 그 판정으로 아래 표에서 맨 먼저 맞는 줄대로 한다(이어 하기 전에 건 옛 감시의 알림일 수 있다).'
   got=$(ref_sec "$wk" '감시가 끝났다' | joined)
-  case ${got#"${got%%[! ]*}"} in "$late1 $late2 $late3 $late4 "*) ;;
-    *) bad "waking.md '감시가 끝났다' 절이 늦게 온 알림의 네 문장을 차례로 이은 글로 시작하지 않는다" ;; esac
+  case ${got#"${got%%[! ]*}"} in "$late1 $late2 $late3 "*) ;;
+    *) bad "waking.md '감시가 끝났다' 절이 늦게 온 알림의 세 문장을 차례로 이은 글로 시작하지 않는다" ;; esac
   sent_in "waking.md '쉬게 하라면' 절" "$(ref_sec "$wk" '쉬게 하라면' | joined)" \
     '사람이 쉬게 하라면 서브에이전트와 그 감시를 `TaskStop` 한다.' \
     '커밋은 worktree 에 남으니 나중에 `SendMessage` 로 이어 하게 한다.'
@@ -2963,20 +2963,20 @@ case_harnesses_static() {
   [ -f "$hn" ] || { bad "references/harnesses.md 가 없다"; return 0; }
   sent_in 'harnesses.md 머리' "$(pre_of "$hn")" \
     'SKILL.md 머리의 가리킴 문장대로, 스크립트 경로에 `CLAUDE_SKILL_DIR` 변수가 그대로 보이는 하네스에서 읽는다.' \
-    '지금 대응을 적은 하네스는 OpenCode 다.' \
-    '스킬 본문과 references 는 Claude Code 의 이름을 그대로 쓰니, 그 이름을 만나면 "대응 표" 의 OpenCode 칸대로 바꿔 읽는다.' \
-    '서브에이전트에게 그대로 넘기는 지시문 줄(세 지시문의 `**Waiting**` 줄, implement-brief 의 사용 한도 뒤 이어 하기 줄)은 두 하네스를 함께 적었으니 고치지 않고 넘긴다.'
+    '지금 대응을 적은 하네스는 OpenCode 와 OMP 다.' \
+    '스킬 본문과 references 는 Claude Code 의 이름을 그대로 쓰니, 그 이름을 만나면 "대응 표" 의 그 하네스 칸대로 바꿔 읽는다.' \
+    '서브에이전트에게 그대로 넘기는 지시문 줄(세 지시문의 `**Waiting**` 줄과 `**OMP only**` 줄, implement-brief 의 사용 한도 뒤 이어 하기 줄)은 세 하네스를 함께 적었으니 고치지 않고 넘긴다.'
   sent_in "harnesses.md '대응 표' 절" "$(ref_sec "$hn" '대응 표' | joined)" \
-    '| 무엇 | Claude Code(본문의 이름) | OpenCode |' \
-    '| 질문 도구 | `AskUserQuestion` | `question` 도구 |' \
-    '| 서브에이전트 | Agent 도구로 띄운 agent 와 그 agent id | `subagent` 도구로 띄운 자식 세션. agent id(`in-flight.sh --agent`, 진행 목록)는 그 세션 id(`ses_...`)다 |' \
-    '| 메시지 | `SendMessage` | `opencode api POST /api/session/<id>/prompt`("다른 세션에 보내는 메시지") |' \
-    '| task 멈춤 | `TaskStop <task id>` | 셸 도구가 그 명령을 띄울 때 알린 `PID` 만 `kill` 한다. 진행 목록의 `감시 <task id>` 에는 셸 id(`sh_...`)와 그 `PID` 를 함께 적는다 |' \
-    '| agent 멈춤 | `TaskStop <agent id>` | `opencode api POST /api/session/<id>/interrupt`(그 세션만 멈춘다). 정체한 agent 는 `references/waking.md` 의 "OpenCode 에서 옛 agent 를 바꾼다" 대로 바꾼다 |' \
-    '| 백그라운드 명령 | Bash 도구의 `run_in_background` | `shell` 도구의 `background: true` |' \
-    '| 스킬 디렉터리 | `${CLAUDE_SKILL_DIR}` | 스킬 본문의 "Base directory for this skill: <경로>" 줄의 경로 |' \
-    '| 알림 본문 | `references/waking.md` 의 본문 글 | "알림" 절 |' \
-    '| 모델 | 등급 표의 `model`/`effort` | "모델" 절 |'
+    '| 무엇 | Claude Code(본문의 이름) | OpenCode | OMP |' \
+    '| 질문 도구 | `AskUserQuestion` | `question` 도구 | `ask` 도구. `No answer before the timeout` 으로 시작하는 결과는 미리 고른 값이 제출된 것이지 사람의 답이 아니다 |' \
+    '| 서브에이전트 | Agent 도구로 띄운 agent 와 그 agent id | `subagent` 도구로 띄운 자식 세션. agent id(`in-flight.sh --agent`, 진행 목록)는 그 세션 id(`ses_...`)다 | `task` 도구로 띄운 agent. agent id 는 `Spawned agent` 줄이 알린 이름(`Implement122`)이다 |' \
+    '| 메시지 | `SendMessage` | `opencode api POST /api/session/<id>/prompt`("다른 세션에 보내는 메시지") | `write` 도구로 `agent://<id>` 에 쓴다. 일하는 중이거나, 끝났거나, 멈춘 agent 모두 받는다 |' \
+    '| task 멈춤 | `TaskStop <task id>` | 셸 도구가 그 명령을 띄울 때 알린 `PID` 만 `kill` 한다. 진행 목록의 `감시 <task id>` 에는 셸 id(`sh_...`)와 그 `PID` 를 함께 적는다 | `write` 도구로 `proc://<job id>/kill` 에 빈 `content` 를 쓴다 |' \
+    '| agent 멈춤 | `TaskStop <agent id>` | `opencode api POST /api/session/<id>/interrupt`(그 세션만 멈춘다). 정체한 agent 는 `references/waking.md` 의 "OpenCode 에서 옛 agent 를 바꾼다" 대로 바꾼다 | `write` 도구로 `proc://<agent id>/kill` 에 빈 `content` 를 쓴다 |' \
+    '| 백그라운드 명령 | Bash 도구의 `run_in_background` | `shell` 도구의 `background: true` | bash 도구 명령 끝의 `&`. 턴 안에서 그 끝을 기다릴 때는 `wait` 도구를 쓴다. 끝나면 너를 깨워야 하는 명령(감시, 지켜보기)은 `{ sleep 2; <명령>; } &` 로 건다(1초 안에 성공으로 끝난 job 은 알림이 오지 않는다) |' \
+    '| 스킬 디렉터리 | `${CLAUDE_SKILL_DIR}` | 스킬 본문의 "Base directory for this skill: <경로>" 줄의 경로 | 본문 끝의 `[Skill directory: <경로>]` 줄의 경로. `read` 도구로 `skill://<이름>` 을 읽었으면 첫 줄 `[Skill file: <경로>/SKILL.md]` 의 디렉터리 |' \
+    '| 알림 본문 | `references/waking.md` 의 본문 글 | "알림" 절 | "OMP 의 알림" 절 |' \
+    '| 모델 | 등급 표의 `model`/`effort` | "모델" 절 | "모델" 절 |'
   sent_in "harnesses.md '다른 세션에 보내는 메시지' 절" "$(ref_sec "$hn" '다른 세션에 보내는 메시지' | joined)" \
     '본문이 `SendMessage` 로 보내라는 것(MAYBE 질문, 도구 공용화 알림, 깨우기, 끝난 자식 세션에 보내는 이어 하기)은 `opencode api POST /api/session/<id>/prompt` 로 보낸다.' \
     'OpenCode 세션의 이름(판정과 `--peers` 의 근거)은 세션 id 이고, 마지막 idle 이 있으면 뒤에 `(마지막 idle ...)` 이 붙으니 `(` 앞의 세션 id 로 보낸다.' \
@@ -3030,9 +3030,103 @@ case_harnesses_static() {
   # (e) 세 지시문의 Waiting 줄: 두 하네스의 백그라운드 실행과 멈추기(그 줄 안에서)
   for f in "$dir/references/grill-brief.md" "$dir/references/implement-brief.md" "$dir/references/review-brief.md"; do
     sent_in "$(basename "$f") 의 Waiting 줄" "$(grep -F -- '- **Waiting**:' "$f" || true)" \
-      'run a long command as a background run of your shell tool (in Claude Code the Bash tool'\''s `run_in_background` on the command itself, in OpenCode the shell tool'\''s `background: true` on the command itself).' \
+      'run a long command as a background run of your shell tool (in Claude Code the Bash tool'\''s `run_in_background` on the command itself, in OpenCode the shell tool'\''s `background: true` on the command itself, in OMP a trailing `&` on the command in the bash tool, which OMP tracks as a `proc://<id>` job).' \
       'In OpenCode you stop a background run by killing the PID its start notice gave, never the `opencode` process.'
   done
+}
+# 감시, 1시간 확인, 모델이 같을 때, 라벨 질문, OMP 갈래(#145): 문장은 통째로, 그 절 안에서만 본다(줄바꿈은 한 칸으로 잇는다)
+case_watch_check_static() {
+  local dir=$DOCS sk wk hn f got line
+  sk=$dir/SKILL.md wk=$dir/references/waking.md hn=$dir/references/harnesses.md
+  # (a) SKILL.md: 띄우자마자 거는 감시, 1시간 확인, 모델이 같을 때, 라벨
+  got=$(awk '/^  - \*\*감시를 건다\*\*/ { f = 1; print; next } f && /^  - \*\*/ { exit } f' "$sk")
+  sent_in "(a) SKILL.md '감시를 건다'" "$(printf '%s\n' "$got" | awk '/^ *```/ { c = !c; next } !c' | joined)" \
+    '- **감시를 건다**: 서브에이전트를 띄우거나 이어 하기를 보내면 알림을 기다리지 않고 바로 아래를 `run_in_background` 로 걸고 진행 목록 그 줄에 `감시 <task id>, 확인 <지금 epoch>` 을 적는다.' \
+    '이어 하기면 `references/waking.md` 의 "이어 하기의 감시" 대로 `--after` 를 붙인다. 감시는 agent 마다 하나다.'
+  printf '%s\n' "$got" | grep -qF -- '... --wait --check-min 60' || bad "(a) 감시를 건다의 명령이 '--wait --check-min 60' 으로 끝나지 않는다"
+  case $(joined < "$sk") in *'백그라운드 대기 알림을 받았는데'*|*'처음 걸 때는'*) bad "(a) 알림을 받은 뒤에야 감시를 거는 옛 문장이 남았다" ;; esac
+  sent_in "(a) SKILL.md '서브에이전트의 알림과 감시'" "$(ref_sec "$sk" '실행 전반의 원칙' | joined)" \
+    '- **1시간 확인**: 1시간 이상 보고가 없거나 판정이 `NONCONVERGENT` 면 서브에이전트의 상황을 `references/waking.md` 의 "1시간 확인" 대로 확인하고, 판단과 근거를 보고에 적는다. 멈출지는 네가 정한다.'
+  sent_in "(a) SKILL.md '한 칸 올려 다시 보낸다'" "$(awk '/^- \*\*한 칸 올려 다시 보낸다\*\*/ { f = 1; print; next } f && /^- / { exit } f' "$sk" | joined)" \
+    '- 상태 블록의 `모델` 줄에서 다음 등급의 모델이 지금과 같으면, 이 스킬 어디서든 올리는 대신 `references/harnesses.md` 의 "모델이 같을 때" 대로 계약을 더 좁은 조각으로 나눠 새 agent 에 보낸다.'
+  sent_in '(a) SKILL.md 0단계 라벨' "$(item_in "$sk" '^## 0[.] ' '^- [*][*]라벨[*][*]:' | joined)" \
+    '`references/setup.md` 의 "라벨과 범위 질의 준비" 대로 확인하고, 없는 라벨은 쓰기 전에 묻는다.'
+  # (b) waking.md: 이어 하기의 감시, 끝난 감시의 표(줄 통째로, 차례대로), 1시간 확인, OMP
+  sent_in '(b) waking.md 머리' "$(pre_of "$wk")" \
+    '진행 목록의 `확인 <epoch>` 은 그 agent 를 띄웠거나, 이어 하기를 보냈거나, 마지막으로 1시간 확인을 한 시각이다.'
+  sent_in "(b) waking.md '이어 하기의 감시' 절" "$(ref_sec "$wk" '이어 하기의 감시' | joined)" \
+    '1. 그 agent 의 감시가 아직 돌면 `TaskStop` 한다. 2. 보내기 **직전에** `date +%s` 로 시각을 재어 진행 목록 그 줄의 `확인` 에 적는다. 3. 보내고 바로 감시를 `--after <그 epoch>` 을 붙여 건다.' \
+    '새로 띄운 agent 의 감시는 `--after` 없이 건다.'
+  exact_block "(b) waking.md '감시가 끝났다' 의 표" "$(ref_sec "$wk" '감시가 끝났다' | grep '^|')" \
+    '| 다시 한 판정 | 처리 |' \
+    '|---|---|' \
+    '| 근거 줄에 `API 오류` 가 있다 | 아래 "사용 한도, API 오류" |' \
+    '| 근거 줄에 `OMP budget stop` 이 있다 | 아래 "OMP 의 예산과 파일 감시 불가" |' \
+    '| `UNKNOWN` | 표 아래의 이유별 처리 |' \
+    '| `STALLED` | 아래 "깨운다". 끝난 감시의 `--after` 가 진행 목록의 `깨움` 과 같으면 4부터 |' \
+    '| `NONCONVERGENT` 이거나, 근거 줄에 `OMP budget notice` 가 있거나, 끝난 감시의 출력에 `보고 확인 60분 경과` 가 있거나, `확인` 에서 3600초가 지났다 | 아래 "1시간 확인" |' \
+    '| 그 밖의 `WORKING` | 깨우지 않고, 그 agent 의 다른 감시가 돌고 있지 않을 때만 끝난 감시의 명령 그대로 다시 건다 |'
+  sent_in "(b) waking.md '감시가 끝났다' 절" "$(ref_sec "$wk" '감시가 끝났다' | joined)" \
+    '끝에 `(--after 앞)` 이 붙은 근거 줄은 이미 처리한 사건이니 없는 것으로 본다.'
+  sent_in "(b) waking.md '1시간 확인' 절" "$(ref_sec "$wk" '1시간 확인' | joined)" \
+    '1시간 이상 보고가 없거나 판정이 `NONCONVERGENT` 면 서브에이전트의 상황을 확인한다.' \
+    '1. 진행 목록의 `확인 <epoch>` 뒤에 생긴 것을 모은다. - 판정 줄과 근거 줄.' \
+    '- 새 커밋: `git -C <worktree> log --oneline --since=<확인 epoch> origin/<base>..HEAD` 가 낸 줄.' \
+    '- 새로 초록이 된 시험: 그 agent 의 scratch 로그에서 `확인` 앞에는 실패했고 뒤에는 통과한 시험.' \
+    '2. 새 커밋, 새로 초록이 된 시험, 새 결과 가운데 하나라도 있으면 **진전이 있다**. `확인` 을 지금으로 고치고(`(진전 없음)` 은 지운다) 감시를 `--after <지금>` 으로 다시 건다.' \
+    '- `확인` 에 `(진전 없음)` 이 없으면 막힌 실패(명령과 로그 경로)와 그 실패에 대해 기댄 전제를 메시지로 묻는다. "깨운다" 1~3 의 차례로 보내고, `확인 <깨움 epoch>(진전 없음)` 으로 적는다.' \
+    '- 이미 `(진전 없음)` 이면(다음 확인에서도 진전이 없다) 그 agent 를 멈추고, 답과 근거에서 찾은 실패한 전제를 적어 SKILL.md 등급 절의 "한 칸 올려 다시 보낸다" 대로 다시 보낸다.' \
+    '4. 판단과 근거를 보고에 적는다: 판정 줄, 새 커밋, 새로 초록이 된 시험, 고른 처리.' \
+    '감시도 스크립트도 agent 를 멈추지 않는다. 멈춤은 이 확인을 한 네가 정하고, 사람의 허락을 기다리지 않는다.' \
+    '**OMP 의 요청 줄**: 근거 줄 `요청 <n>, 실패 <도구> <실패>/<호출>, ...` 을 예산 알림(200)과 견준다.' \
+    '끝낸 할 일 하나에 든 요청 수에 남은 할 일 수를 곱한 값이 `200 - <n>` 보다 크면 남은 요청으로 끝나지 않을 일이다(끝낸 할 일이 없으면 견주지 않고 진전만 본다).'
+  sent_in "(b) waking.md '깨운다' 절" "$(ref_sec "$wk" '깨운다' | joined)" \
+    '`깨움 뒤 응답 없음` 이 아니고 `확인` 에서 3600초가 지났으면 다시 깨우기 전에 "1시간 확인" 을 한다.' \
+    '그 줄의 agent id 를 바꾸고 새 감시를 건다.'
+  ref_sec "$wk" '깨운다' | grep -qF -- '--after <깨움 epoch> --wait --check-min 60' || bad "(b) 깨운다 3 의 명령에 --check-min 60 이 없다"
+  sent_in "(b) waking.md 'OMP 의 예산과 파일 감시 불가' 절" "$(ref_sec "$wk" 'OMP 의 예산과 파일 감시 불가' | joined)" \
+    '그 리포트는 `completed` 로 와도 **부분 보고**이니 검수로 넘기지 않는다.' \
+    '"1시간 확인" 1의 진전이 있으면 그 agent 에 남은 것을 이어 하게 하고, 없으면 남은 것을 더 좁은 조각으로 나눠 새 agent 에 보낸다(나누는 법은 `references/harnesses.md` 의 "모델이 같을 때").'
+  # 사람의 허락이 있어야 멈춘다던 옛 문장, 되풀이를 묶던 옛 말은 어디에도 없다
+  got=$(cat "$sk" "$dir"/references/*.md | joined)
+  for f in '중단을 허락했을 때만' '이 판정에서 사람에게' 'same-family' '<family>' 'temporary directories and UUIDs are incidental'; do
+    case $got in *"$f"*) bad "(b) 옛 글 '$f' 가 남았다" ;; esac
+  done
+  # (c) harnesses.md: OMP 의 알림, 모델이 같을 때, 세션 파일 절의 멈춤과 깨울 사건
+  sent_in "(c) harnesses.md 'OMP 의 알림' 절" "$(ref_sec "$hn" 'OMP 의 알림' | joined)" \
+    '**이어 하기 뒤의 리포트**에는 그 표식이 없고, job id 가 `<agent id>-<k>` 이며 끝에 `Agent: agent://<agent id>` 줄이 있다.' \
+    '- 리포트가 오면(`status="completed"`, 또는 이어 하기 뒤의 리포트) 감시와 같은 `--path` 로 `in-flight.sh --agent <agent id>` 를 `--wait` 없이 한 번 돌린다.' \
+    '근거 줄에 `OMP budget stop` 이 있으면 리포트가 아니라 부분 보고이니 `references/waking.md` 의 "OMP 의 예산과 파일 감시 불가" 대로 한다.'
+  sent_in "(c) harnesses.md '모델' 절" "$(ref_sec "$hn" '모델' | joined)" \
+    'OMP 의 `task` 도구에는 `model` 인자가 보일 때만 준다. 보이지 않으면 고를 모델이 하나뿐이니 `모델` 줄의 모든 칸에 같은 값을 적는다.'
+  sent_in "(c) harnesses.md '모델이 같을 때' 절" "$(ref_sec "$hn" '모델이 같을 때' | joined)" \
+    '스킬 본문과 references 가 한 칸 올리라고 하는 자리마다 올리는 대신 **계약을 더 좁은 조각으로 나눠** 새 agent 에 보낸다.' \
+    '1. 남은 할 일을 완료 기준 하나나 시험 하나로 끝을 가를 수 있는 조각으로 나눈다.' \
+    '2. 조각 하나를 새 agent 에 보낸다.' \
+    '나눠 보낸 것은 `올림` 한 번으로 센다.'
+  sent_in "(c) harnesses.md 'OMP 의 세션 파일, claim, 비 영구 세션' 절" "$(ref_sec "$hn" 'OMP 의 세션 파일, claim, 비 영구 세션' | joined)" \
+    '`in-flight.sh` 는 어떤 판정에서도 agent 를 멈추지 않는다. 멈출지는 `references/waking.md` 의 "1시간 확인" 을 한 네가 정한다.' \
+    '감시 대신 `sleep 3600 &` 을 걸어 그 끝을 1시간 확인의 깨울 사건으로 쓴다.'
+  # (d) setup.md 의 라벨 질문, reporting.md 의 판단과 근거
+  sent_in "(d) setup.md '라벨과 범위 질의 준비' 절" "$(ref_sec "$dir/references/setup.md" '라벨과 범위 질의 준비' | joined)" \
+    '- `저장소에 없는 label: <이름>, ...` 이 나오면 어떤 쓰기도 하기 전에 `AskUserQuestion` 으로 그 이름을 들어 묻는다: 만든다 / 이미 있는 다른 라벨을 쓴다 / 멈춘다. `판단 위임` 중에도 묻는다. 사람의 답 없이 라벨을 만들지 않는다.'
+  sent_in "(d) reporting.md '보고 항목' 절" "$(ref_sec "$dir/references/reporting.md" '보고 항목' | joined)" \
+    '1시간 확인을 한 서브에이전트마다 판단과 근거(판정 줄, 새 커밋, 새로 초록이 된 시험, 고른 처리)'
+  # (e) 세 지시문: Waiting 줄의 OMP 갈래, Output 줄 다음의 OMP only 줄(바이트가 같다). implement-brief 의 되풀이, 예산 알림
+  line='- **OMP only**: run a shell test as `/bin/bash <script>`; plain `bash <script>` runs inside OMP'\''s embedded shell. When `edit` fails twice in a row on the same file, read that file again before the third try and change the method: a smaller edit, or `write` with the whole file.'
+  for f in grill-brief.md implement-brief.md review-brief.md; do
+    sent_in "(e) $f 의 Waiting 줄" "$(grep -F -- '- **Waiting**:' "$dir/references/$f" || true)" \
+      'Do not detach it with `nohup`, `setsid`, `( ... & )` or, outside OMP, `&`: the harness cannot tell when a detached run ends.' \
+      'In OMP, call the `wait` tool until none of your jobs is running before you report, and stop a job by writing empty `content` to `proc://<id>/kill`.' \
+      'In OMP, if you have no Skill tool, read `skill://<name>` wherever this brief says to call the Skill tool, follow what it says, and stop and report only if that read fails.' \
+      'In OMP, if you have no `task` tool, a Helpers line in this brief does not apply to you.'
+    [ "$(awk '/^- \*\*Output\*\*: / { getline; print; exit }' "$dir/references/$f")" = "$line" ] || bad "(e) $f 의 Output 줄 다음이 OMP only 줄 통째가 아니다"
+  done
+  sent_in '(e) implement-brief 의 Attack the premise 줄' "$(grep -F -- '- **Attack the premise**:' "$dir/references/implement-brief.md" || true)" \
+    'Count failures per call. A call is the tool and all its arguments except the intent `i` and `timeout`; for `edit` and `write` it is the file they change, whatever the content and the failure text.' \
+    'Only a success or a different failure of that same call restarts its count; results of other calls do not.'
+  grep -qxF -- '- **Budget notice (OMP)**: when a message starts with `[budget notice]`, start no new slice. Commit what is green, then report what is done and what is left.' "$dir/references/implement-brief.md" \
+    || bad "(e) implement-brief 에 예산 알림 줄이 통째로 없다"
 }
 # 계약서의 자리, 인계, 멈춤(#128): 규칙 문장은 문장 전체를 그 절 안에서만 본다(줄바꿈은 한 칸으로 잇는다).
 skill_step() { awk -v h="^## $2\\\\. " '/^## / { f = ($0 ~ h); n = 0; next } f && (n || NF) { n = 1; print }' "$1" | joined; }  # <SKILL.md> <단계 번호> -- 그 단계 본문(앞 빈 줄 없이)
@@ -3104,7 +3198,7 @@ case_contract_handoff_static() {
     '다음 꼴은 쓰지 않는다: 덧붙인 글의 `PR #12` 같은 번호(선행으로 읽힌다), `docs/a.md#5` 같은 경로 조각(저장소 참조로 읽혀 조회가 실패한다), `[해소] 선행:` 이나 `- [x] 선행:` 처럼 글자가 든 접두(선행 줄로 보지 않아 번호가 통째로 빠진다), `선행(해소):`, 체크박스, 선행 줄 앞이나 사이에 넣은 새 줄(뒤 선행 줄이 5줄 창 밖으로 밀린다).'
   # (g) setup.md 머리와 '멈춤' 값
   sent_in '(g) setup.md 머리' "$(pre_of "$dir/references/setup.md")" \
-    'SKILL.md 0단계에서 모양 규칙, 사본 준비, 멈춤 값을 정할 때 읽는다. 정한 값은 상태 블록의 `모양`, `사본` 칸과 `멈춤` 줄에 적는다.'
+    'SKILL.md 0단계에서 라벨을 확인하고 모양 규칙, 사본 준비, 멈춤 값을 정할 때 읽는다. 정한 값은 상태 블록의 `모양`, `사본` 칸과 `멈춤` 줄에 적는다.'
   sent_in "(g) setup.md '멈춤' 절" "$(ref_sec "$dir/references/setup.md" '멈춤' | joined)" \
     '사람이 이번 실행을 계약까지만 하라고 하면 `계약`, 아니면 `없음` 이다. `계약` 이면 1단계와 5단계가 `references/contract.md` 의 "인계" 대로 한다.'
   # (h) 두 지시문: 계약서 줄 안에서 본문 우선
@@ -3594,6 +3688,7 @@ CASES=(
   'CI 전용 시험의 증명 정적 검사:case_ci_proof_static'
   '시험 범위 정적 검사(내부 고리 좁게, 최종 전체 한 번):case_test_scope_static'
   '하네스 대응 정적 검사(harnesses.md, waking.md 의 OpenCode 갈래, 옮긴 lifecycle):case_harnesses_static'
+  '감시, 1시간 확인, 라벨 질문, OMP 갈래 정적 검사:case_watch_check_static'
   '계약서 인계 정적 검사(계약서의 자리, 초안, 인계, 리허설, 끝난 것, 선행 줄, 멈춤):case_contract_handoff_static'
   'in-flight 7 6 -> 0바이트 claim 이 판정을 막지 않는다:case_flight_empty_claim_file'
   'in-flight 7 6 -> 깨진 claim 이 판정을 막지 않는다:case_flight_broken_claim_file'
