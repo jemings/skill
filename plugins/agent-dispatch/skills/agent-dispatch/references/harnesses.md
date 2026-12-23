@@ -41,7 +41,7 @@ Claude Code 는 `references/waking.md` 의 알림 본문 글(`has not reported y
 보고처럼 보여도 `state` 와 블록으로는 중간 보고와 가를 수 없으니 본문은 정보로만 읽고, 리포트는 그 agent 의 다음
 `completed` 알림으로 받는다.
 
-`completed` 알림을 받고 `--wait` 없이 한 번 한 판정에 `셸 PID <pid> (<shell id>) 살아 있음` 줄이 있으면, 그것이 Claude Code 의
+`completed` 알림을 받고 한 "한 번 판정"(`references/waking.md`)에 `셸 PID <pid> (<shell id>) 살아 있음` 줄이 있으면, 그것이 Claude Code 의
 `report was delivered` 와 `still running` 이니 그 줄마다 `references/waking.md` 의 "OpenCode 에서 옛 agent 를 바꾼다" 2 대로(같은
 `kill_tree`, 같은 제외) 리포트마다 한 번 멈춘다. 그 리포트 뒤에 이어 하기 없이 오는 그 agent 의 알림은 `state` 와 상관없이
 정보로만 읽는다(판정하지도 깨우지도 않는다). 리포트 뒤에 그 agent 에 일을 더 시키려고 보낸 메시지는 모두 이어 하기다(Fix,
@@ -51,7 +51,7 @@ Claude Code 는 `references/waking.md` 의 알림 본문 글(`has not reported y
 `state="cancelled"` 는 interrupt 로 멈춘 agent 의 알림이라 정보로만 읽는다. 이 값들의 출처는 OpenCode v2.3.2 관측(#130)이고,
 `cancelled` 는 #122 관측이다.
 
-리포트 전의 `running` 알림과 리포트인 `completed` 알림이 오면 그 agent 를 감시와 같은 `--path` 로 `--wait` 없이 한 번 판정해
+리포트 전의 `running` 알림과 리포트인 `completed` 알림이 오면 `references/waking.md` 의 "한 번 판정" 을 해
 그 판정 줄을 보고의 근거로 쓴다. `running` 알림의 판정이 `STALLED` 면 `references/waking.md` 의 "깨운다" 대로 한다.
 `completed` 알림의 판정은 `셸 PID ... 살아 있음` 줄을 보려는 것이라 `STALLED` 여도 깨우지 않고, SKILL.md 대로 그 agent 의
 감시 task 를 멈춘다. `<shell id state="completed">` 알림이 감시 셸의 것이면 그 출력의 판정 줄로
@@ -63,11 +63,14 @@ OMP 는 job 이 끝나면 `Background job <job id> has completed` 로 시작하�
 
 - **첫 리포트**: `<task-result id="<agent id>" status="..." ...>` 이 들어 있다. **이어 하기 뒤의 리포트**에는 그 표식이 없고, job id 가
   `<agent id>-<k>` 이며 끝에 `Agent: agent://<agent id>` 줄이 있다.
-- 리포트가 오면(`status="completed"`, 또는 이어 하기 뒤의 리포트) 감시와 같은 `--path` 로 `in-flight.sh --agent <agent id>` 를 `--wait` 없이 한 번
-  돌린다. 근거 줄에 `OMP budget stop` 이 있으면 리포트가 아니라 부분 보고이니 `references/waking.md` 의 "OMP 의 예산과 파일 감시 불가" 대로 한다.
-  강제 중단도 `completed` 로 오므로 알림만으로는 가를 수 없다. 어느 쪽이든 그 agent 의 감시 job 은 멈춘다.
-- `status="cancelled"` 가 네가 멈춘 agent 의 것이면 정보로만 읽는다. 네가 멈추지 않은 `cancelled` 와 `failed (exit <n>)` 는 리포트가 아니니, 같은
-  판정을 한 번 돌려 `references/waking.md` 의 "감시가 끝났다" 표대로 한다.
+- 리포트가 오면(`status="completed"`, 또는 이어 하기 뒤의 리포트) `references/waking.md` 의 "한 번 판정" 을 한다. 강제 중단도 `completed` 로 오므로
+  알림만으로는 가를 수 없다. 어느 쪽이든 그 agent 의 감시 job 은 멈춘다.
+  - 근거 줄에 `OMP budget stop` 이 있으면 리포트가 아니라 부분 보고이니 `references/waking.md` 의 "OMP 의 예산과 파일 감시 불가" 대로 한다.
+  - 그 줄이 `(--after 앞)` 으로 끝나면 이어 하기 전에 이미 처리한 중단이니 온전한 리포트다.
+  - 판정이 `UNKNOWN` 이면 그 줄이 나올 수 없으니 아래 "OMP 의 세션 파일, claim, 비 영구 세션" 대로 `history://<agent id>` 를 읽어 가른다.
+- `status="cancelled"` 가 네가 멈춘 agent 의 것이면 정보로만 읽는다. 네가 멈추지 않은 `cancelled` 와 `failed (exit <n>)` 는 리포트가 아니니, "한 번
+  판정" 을 해 `references/waking.md` 의 "감시가 끝났다" 표대로 한다. 단 알림 본문에 `Soft request budget exceeded` 가 있으면 예산의 강제 중단이니
+  `OMP budget stop` 줄이 있을 때와 같게 한다.
 - `<handed-off-jobs>` 의 job 은 이제 네 것이다. 리포트의 근거가 될 실행이면 `wait` 로 끝을 받고, 아니면 `proc://<job id>/kill` 로 멈춘다.
 - 알림의 job 이 감시면 그 본문이 감시의 출력이다. `references/waking.md` 의 "감시가 끝났다" 대로 한다.
 
@@ -112,7 +115,9 @@ sessionFile 과 lease를 읽는다. held 가 확인되면 BUSY, 확인할 수 �
 원격 registry를 추정하지 않는다. 0단계와 9단계에서 claim/파일 감시를 하지 못하는 이유를 적고, orchestrator 의 `proc://<task id>` 상태와 완료
 알림, `history://<task id>` 리포트를 대체 근거로 직접 읽는다. 이들은 orchestrator 내장 도구이지 별도 OMP registry는 아니다. 독립 셸이
 `omp read` 로 registry에 접근한다고 가정하지 말고 확장/RPC 서버를 띄우거나 설치하지 않는다. 세션 파일이 다시 나타나기 전 `--wait` 를
-영구 반복하지 않는다. 감시 대신 `sleep 3600 &` 을 걸어 그 끝을 1시간 확인의 깨울 사건으로 쓴다.
+영구 반복하지 않는다. `completed` 를 온전한 리포트로 받기 전에 `history://<agent id>` 에서 `Request budget crossed` 를 찾는다. 마지막 `[irc]` 줄(네가
+보낸 메시지) 뒤에 있거나, `[irc]` 줄 없이 있으면 강제 중단이니 부분 보고로 다룬다(`references/waking.md` 의 "OMP 의 예산과 파일 감시 불가").
+감시 대신 `sleep 3600 &` 을 걸어 그 끝을 1시간 확인의 깨울 사건으로 쓴다.
 
 ## OpenCode 에서 in-flight.sh 판정을 읽는다
 

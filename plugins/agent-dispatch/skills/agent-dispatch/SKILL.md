@@ -56,19 +56,19 @@ Claude Code 밖의 하네스(스크립트 경로에 `CLAUDE_SKILL_DIR` 변수가
   증거가 아니다(참이 될 수 없는 폴링 루프일 수 있다). 판정은 흔적(그 agent 의 기록, 기록에 나온 task 출력, worktree 와
   scratch 아래 파일)으로 한다.
   - **감시를 건다**: 서브에이전트를 띄우거나 이어 하기를 보내면 알림을 기다리지 않고 바로 아래를 `run_in_background` 로 걸고
-    진행 목록 그 줄에 `감시 <task id>, 확인 <지금 epoch>` 을 적는다. 이어 하기면 `references/waking.md` 의 "이어 하기의 감시"
+    진행 목록 그 줄에 `감시 <task id>, 확인 <걸기 직전 epoch>` 을 적는다. 이어 하기면 `references/waking.md` 의 "이어 하기의 감시"
     대로 `--after` 를 붙인다. 감시는 agent 마다 하나다.
     `--path` 에는 그 agent 가 쓰는 곳만 준다: 구현자는 그 이슈의 worktree 와 scratch, grilling, 리뷰어, 재실행 서브에이전트는
     자기 scratch 만 준다. 같은 때 도는 agent 는 scratch 를 나눈다(`<N>`, `<N>-rv`, `<N>-run`).
     ```sh
     bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --agent <id> --path <그 agent 가 쓰는 곳>... --wait --check-min 60
     ```
-    알림을 받으면 같은 명령을 `--wait --check-min 60` 없이 한 번 돌려 그 판정 줄을 보고의 근거로 쓴다(알림만 보고
-    "기다리는 중"이라고 쓰지 않는다. `STALLED` 면 곧바로 `references/waking.md` 의 "깨운다"로 간다).
+    알림을 받으면 `references/waking.md` 의 "한 번 판정" 을 해 그 판정 줄을 보고의 근거로 쓴다(알림만 보고
+    "기다리는 중"이라고 쓰지 않는다. `STALLED` 면 곧바로 같은 파일의 "깨운다"로 간다).
     감시가 끝나면 `references/waking.md` 의 "감시가 끝났다" 대로 한다.
     서브에이전트의 리포트가 오면 그 agent 의 감시 task 를 `TaskStop` 하고 `감시 없음` 으로 적는다. 멈춘 task 의 알림은 무시한다.
-  - **1시간 확인**: 1시간 이상 보고가 없거나 판정이 `NONCONVERGENT` 면 서브에이전트의 상황을 `references/waking.md` 의
-    "1시간 확인" 대로 확인하고, 판단과 근거를 보고에 적는다. 멈출지는 네가 정한다.
+  - **1시간 확인**: 1시간 이상 보고가 없거나, 판정이 `NONCONVERGENT` 거나, `(진전 없음)` 인 agent 의 답이 오면
+    `references/waking.md` 의 "1시간 확인" 대로 확인하고, 판단과 근거를 보고에 적는다. 멈출지는 네가 정한다.
   - **리포트 뒤의 알림**: 리포트를 받은 agent 의 알림이 오면 [`references/waking.md`](references/waking.md) 의 "리포트 뒤의 알림" 대로 한다.
   - **사용 한도, API 오류**: 판정의 근거 줄에 `API 오류` 가 있거나 사용 한도나 API 오류로 멈추면 [`references/waking.md`](references/waking.md) 의 "사용 한도, API 오류"
     대로 한다. 너도 시험, diff, 서브에이전트 로그는 파일로 받아 판정 줄과 요약만 읽는다(7단계 3항 (a) 와 같다).
@@ -310,8 +310,8 @@ Fix 나 따라잡기가 돌아오면 [`references/inspection.md`](references/ins
 이슈를 넣을 때마다, 그리고 사람이 알아야 할 일이 생길 때마다 짧게 보고한다. 싣는 것과 범위 안에서 열려 있는 이슈를 적는
 꼴은 [`references/reporting.md`](references/reporting.md) 대로다. 보고 직전에 `frontier.sh` 를 다시 돌려 그 꼴에 들지 않는 이슈가 있으면 1단계 갈래를 나눈다.
 
-서브에이전트가 **일하는 중**이라고 쓰려면 그 직전에 `in-flight.sh --agent <id>` 를 그 agent 의 감시와 같은 `--path` 로
-`--wait` 없이 한 번 돌려 그 판정 줄(`WORKING ...`)을 근거로 싣는다. 커밋, 로그 mtime, PR, 프로세스는 그
+서브에이전트가 **일하는 중**이라고 쓰려면 그 직전에 `references/waking.md` 의 "한 번 판정"(`in-flight.sh --agent <id>`)을 해
+그 판정 줄(`WORKING ...`)을 근거로 싣는다. 커밋, 로그 mtime, PR, 프로세스는 그
 근거가 아니다. `STALLED` 면 보고 전에 `references/waking.md` 의 "깨운다" 대로 깨운다.
 
 **지켜보기**는 사람이 넣어야 하는 PR(`NEEDS_HUMAN`)과, 범위 안의 이슈를 막는 남의 PR 이 있을 때만 건다. 방법과 일마다의
@@ -337,10 +337,10 @@ Fix 나 따라잡기가 돌아오면 [`references/inspection.md`](references/ins
 범위에서 뺀 이슈: #<x>[(인계)] | 없음
 지켜보기: task <id> -- #<PR> ... | 없음
 진행 목록:
-  #<x> grilling, agent <id>, scratch <경로>, 감시 <task id|없음>[, 확인 <epoch>[(진전 없음)]][, 깨움 <epoch>]
+  #<x> grilling, agent <id>, scratch <경로>, 감시 <task id|없음>[, 확인 <epoch>[(진전 없음[, 재실패 <epoch>])]][, 깨움 <epoch>]
   #<y> 사람 답, Q<k>
   #<y> 사람 답(모아 둠), Q<k>
-  #<z> 수정, agent <id>, <등급>(올림 0|1), 리뷰한 SHA <sha|없음>, 검수한 SHA <sha|없음>, 리뷰어 <id|없음>[, 리뷰어 scratch <경로>][, 재실행 scratch <경로>], worktree <경로>, scratch <경로>, 감시 <task id|없음>[, 확인 <epoch>[(진전 없음)]][, 깨움 <epoch>], PR #<d>[, 범위 밖 버그][, 유발 #<n>(PR #<p>)]
+  #<z> 수정, agent <id>, <등급>(올림 0|1), 리뷰한 SHA <sha|없음>, 검수한 SHA <sha|없음>, 리뷰어 <id|없음>[, 리뷰어 scratch <경로>][, 재실행 scratch <경로>], worktree <경로>, scratch <경로>, 감시 <task id|없음>[, 확인 <epoch>[(진전 없음[, 재실패 <epoch>])]][, 깨움 <epoch>], PR #<d>[, 범위 밖 버그][, 유발 #<n>(PR #<p>)]
   #<w> 구현 대기[, #<K> 를 기다림][, 범위 밖 버그][, 유발 #<n>(PR #<p>)]
 물어 둔 세션: #<n> -> <이름> | 없음
 ```
