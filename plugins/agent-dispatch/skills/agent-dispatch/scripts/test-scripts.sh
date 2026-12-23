@@ -9,7 +9,8 @@
 #   MUTATE='in-flight.sh:s/exit 2/exit 1/' ONLY='git 밖' bash .../test-scripts.sh
 #                                                        $TMP 의 사본에 perl 변이를 걸고 돈다(원본은 그대로). FAIL 이 있으면
 #                                                        MUTANT KILLED(exit 0), 없으면 MUTANT SURVIVED(exit 1), 변이 오류, 무변경, 돈 경우 없음은 exit 2
-#                                                        대상은 wait-prs.sh, in-flight.sh, opencode-state.py, omp-state.py, preflight.sh 다
+#                                                        대상은 wait-prs.sh, in-flight.sh, opencode-state.py, omp-state.py, preflight.sh 와 정적 검사가 읽는 문서
+#                                                        (SKILL.md, references/<이름>.md)다. 식은 줄마다 걸린다
 #
 # 경우를 더하는 법:
 #   1. case_<이름>() 함수를 쓴다. 안에서 run_script 로 스크립트를 돌리고 OUT/ERR/RC 를 expect_* 로 대조한다.
@@ -25,6 +26,7 @@ set -uo pipefail
 SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 WAIT=$SCRIPTS/wait-prs.sh
 FLIGHT=$SCRIPTS/in-flight.sh
+DOCS=$SCRIPTS/..
 
 # in-flight.sh 는 조상 프로세스로 하네스를 가린다. 이 하네스를 OpenCode 안에서 돌려도 기존 경우가 Claude Code 경로를 타도록
 # 기본값 claude 를 내보낸다(IN_FLIGHT_HARNESS= 로 비워 돌리면 판별에 맡긴다). 판별을 보는 경우는 경우 안에서 따로 정한다.
@@ -36,20 +38,26 @@ STUB_BIN=$TMP/bin
 STUB_DATA=$TMP/data
 mkdir -p "$STUB_BIN" "$STUB_DATA"
 
-# MUTATE='<스크립트 이름>:<perl 식>' -- 두 스크립트를 $TMP 로 복사하고 대상 사본에만 perl 식을 건다. 원본은 건드리지 않는다.
+# MUTATE='<스크립트 이름>:<perl 식>' -- 스크립트와 문서를 $TMP 로 복사하고 대상 사본에만 perl 식을 건다. 원본은 건드리지 않는다.
 # 정적 검사와 docker 경로도 WAIT/FLIGHT 를 거치므로 사본을 본다($TMP 는 컨테이너에 마운트된다).
 if [ -n "${MUTATE:-}" ]; then
   case $MUTATE in
     *:*) m_target=${MUTATE%%:*}; m_expr=${MUTATE#*:} ;;
     *) echo "MUTATE 는 '<스크립트 이름>:<perl 식>' 꼴이어야 한다: '$MUTATE'" >&2; exit 2 ;;
   esac
-  case $m_target in wait-prs.sh|in-flight.sh|opencode-state.py|omp-state.py|preflight.sh) ;; *) echo "MUTATE 의 대상은 알려진 하네스 스크립트여야 한다" >&2; exit 2 ;; esac
+  case $m_target in
+    wait-prs.sh|in-flight.sh|opencode-state.py|omp-state.py|preflight.sh) m_orig=$SCRIPTS/$m_target ;;
+    SKILL.md|references/[a-z]*.md) m_orig=$SCRIPTS/../$m_target ;;
+    *) echo "MUTATE 의 대상은 알려진 하네스 스크립트, SKILL.md, references/<이름>.md 여야 한다" >&2; exit 2 ;;
+  esac
   mkdir -p "$TMP/mutant"
-  cp "$WAIT" "$FLIGHT" "$SCRIPTS/opencode-state.py" "$SCRIPTS/omp-state.py" "$SCRIPTS/preflight.sh" "$SCRIPTS/frontier.sh" "$SCRIPTS/test-omp-state.py" "$SCRIPTS/test-omp-monitor.py" "$TMP/mutant/"
+  cp "$WAIT" "$FLIGHT" "$SCRIPTS/opencode-state.py" "$SCRIPTS/omp-state.py" "$SCRIPTS/preflight.sh" "$SCRIPTS/frontier.sh" "$SCRIPTS/test-omp-state.py" "$SCRIPTS/test-omp-monitor.py" "$SCRIPTS/../SKILL.md" "$TMP/mutant/"
+  cp -R "$SCRIPTS/../references" "$TMP/mutant/references"
   timeout 30 perl -pi -e "$m_expr" "$TMP/mutant/$m_target" || { echo "MUTATE 의 perl 식이 실패했거나 30초를 넘겼다: '$m_expr'" >&2; exit 2; }
-  if cmp -s "$SCRIPTS/$m_target" "$TMP/mutant/$m_target"; then echo "변이가 아무것도 바꾸지 않았다: '$MUTATE'" >&2; exit 2; fi
+  if cmp -s "$m_orig" "$TMP/mutant/$m_target"; then echo "변이가 아무것도 바꾸지 않았다: '$MUTATE'" >&2; exit 2; fi
   WAIT=$TMP/mutant/wait-prs.sh
   FLIGHT=$TMP/mutant/in-flight.sh
+  DOCS=$TMP/mutant
 fi
 
 # gh 스텁: 함수가 아니라 실행 파일이다(컨테이너의 busybox timeout 도 실행 파일만 부른다).
@@ -1190,7 +1198,7 @@ case_agent_wake_reply_unreadable() { # timestamp 는 줄마다 해석해 못 읽
 # 정체 감시와 기다림 규칙(#65): SKILL.md 의 감시, 깨우기, scratch, 상태 블록, 세 지시문의 기다림 규칙, watching.md, -h
 ref_sec() { awk -v h="## $2" '$0 == h { f = 1; next } /^## / { f = 0 } f' "$1"; }  # <references 파일> <절 제목> -- 그 절 본문
 case_agent_prose_static() {
-  local dir=$SCRIPTS/.. sk ib wk f sec w
+  local dir=$DOCS sk ib wk f sec w
   sk=$dir/SKILL.md ib=$dir/references/implement-brief.md wk=$dir/references/waking.md
   sec=$(awk '/^- \*\*서브에이전트의 알림/ { f = 1; print; next } f && /^- \*\*/ { f = 0 } f' "$sk")
   [ -n "$sec" ] || bad "SKILL.md 에 '서브에이전트의 알림' 항목이 없다"
@@ -1800,7 +1808,7 @@ case_oc_agent_shell_pid_command() { # 기록 시각 뒤에 뜨고 args 에 기�
 case_waking_kill_tree() { # waking.md 의 kill_tree 가 셸 pid 의 자손을 손자까지 멈춘다(pkill -P 와 kill 은 손자를 남긴다)
   command -v pgrep >/dev/null || { echo "SKIP pgrep 없음: $CASE"; SKIP=$((SKIP + 1)); return 0; }
   local fn p c g i left
-  fn=$(ref_sec "$SCRIPTS/../references/waking.md" 'OpenCode 에서 옛 agent 를 바꾼다' | sed 's/^ *//' | grep '^kill_tree() {' || true)
+  fn=$(ref_sec "$DOCS/references/waking.md" 'OpenCode 에서 옛 agent 를 바꾼다' | sed 's/^ *//' | grep '^kill_tree() {' || true)
   [ -n "$fn" ] || { bad "waking.md 의 OpenCode 절에 kill_tree 함수 줄이 없다"; return 0; }
   bash -c 'bash -c "sleep 60; :" & wait' >/dev/null 2>&1 & p=$!
   for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -2123,7 +2131,7 @@ case_oc_where_none() { # 스킬 루트에 symlink 가 없으면 NONE(Claude Code
 }
 
 case_where_skill_static() { # SKILL.md: CLAUDE_PLUGIN_ROOT 0건, 호출은 CLAUDE_SKILL_DIR, 0단계에 --where 와 쓰기 금지
-  local sk=$SCRIPTS/../SKILL.md bad_calls n_calls step0
+  local sk=$DOCS/SKILL.md bad_calls n_calls step0
   [ -f "$sk" ] || { bad "SKILL.md 가 없다: $sk"; return; }
   ! grep -q 'CLAUDE_PLUGIN_ROOT' "$sk" || bad "SKILL.md 에 CLAUDE_PLUGIN_ROOT 가 남았다"
   bad_calls=$(grep -nE '(in-flight|wait-prs)\.sh' "$sk" | grep -E 'bash "' | grep -v 'bash "\${CLAUDE_SKILL_DIR}/scripts/' || true)
@@ -2136,7 +2144,7 @@ case_where_skill_static() { # SKILL.md: CLAUDE_PLUGIN_ROOT 0건, 호출은 CLAUD
   case $step0 in *'AskUserQuestion'*) ;; *) bad "0단계에 AskUserQuestion 이 없다" ;; esac
 }
 case_dispatch_prose_static() { # 지시문, 규율 카드: 정책 문장, pstack 이름, 경로 없음, 카드 칸, 접두어 규칙, 조회 예시
-  local dir=$SCRIPTS/.. plug=$SCRIPTS/../../.. sk ib dc f id card field lines hit
+  local dir=$DOCS plug=$SCRIPTS/../../.. sk ib dc f id card field lines hit
   sk=$dir/SKILL.md ib=$dir/references/implement-brief.md dc=$dir/references/disciplines.md
   local briefs=("$dir/references/grill-brief.md" "$ib" "$dir/references/review-brief.md")
   # (a) 구현 지시문의 정책: draft, ready 금지, 병합 금지, PR 댓글 금지, 불러온 스킬의 기본값보다 앞선다
@@ -2305,7 +2313,7 @@ item_in() { # <파일> <절 머리 ERE> <항목 첫 줄 ERE> -- 그 절 안의 �
   awk -v s="$2" -v i="$3" '/^## / { in_s = ($0 ~ s); f = 0 } in_s && !f && $0 ~ i { f = 1; print; next } f && /^- \*\*/ { f = 0 } f' "$1"
 }
 case_merge_method_static() { # 병합 방식: 0단계 우선순위, 상태 블록, 7단계 --closes-body, 재리뷰와 예외 (iii), 8단계 --method, BLOCKED 행, 두 지시문, 용어
-  local dir=$SCRIPTS/.. sk ib rb wt dc lr f sec all
+  local dir=$DOCS sk ib rb wt dc lr f sec all
   sk=$dir/SKILL.md ib=$dir/references/implement-brief.md rb=$dir/references/review-brief.md
   wt=$dir/references/watching.md dc=$dir/references/disciplines.md lr=$dir/references/landing-results.md
   local land_item=(
@@ -2449,7 +2457,7 @@ case_merge_method_static() { # 병합 방식: 0단계 우선순위, 상태 블�
 
 # 리뷰 라운드, 되돌림에 숫자 상한이 없고 오케스트레이터가 다음 처리를 판단한다(#87). 구절은 절마다 가둬 찾는다.
 case_judgment_static() { # 상한 문구 부재, 판단 문단의 규칙 문장, 등급 절 계기와 올림, 깨끗하다 예외, 착륙 기록
-  local dir=$SCRIPTS/.. sk f sec all
+  local dir=$DOCS sk f sec all
   sk=$dir/SKILL.md
   # (a) 어디에도 숫자 상한이 없다
   all=$(cat "$sk" "$dir"/references/*.md | joined)
@@ -2495,7 +2503,7 @@ case_judgment_static() { # 상한 문구 부재, 판단 문단의 규칙 문장,
 
 # 오케스트레이터 파일 자리와 agent 마다의 감시 경로, 판단 위임, 사람에게 넘기는 조건, 쓰이지 않는 셈의 부재(#109). 문장은 통째로, 그 절 안에서만 찾는다.
 case_orch_delegation_static() {
-  local dir=$SCRIPTS/.. sk f sec blk
+  local dir=$DOCS sk f sec blk
   sk=$dir/SKILL.md
   # (a) 등급 절 '사람에게 넘긴다' 항목: 회귀 계기와 풀리지 않는 지적은 판단 문단이 고를 때만 넘긴다
   sec=$(item_in "$sk" '^## 서브에이전트의 크기' '^- [*][*]사람에게 넘긴다[*][*]:' | joined)
@@ -2606,10 +2614,10 @@ body_chars() { perl -CSD -0777 -ne 's/\A---\n.*?\n---\n//s; print length' "$1"; 
 case_body_size_static() {
   local n f
   # references/*.md 안의 링크는 그 디렉터리 기준이다: 대상이 references/ 로 시작하면 references/references/ 로 풀린다(#109)
-  for f in "$SCRIPTS"/../references/*.md; do
+  for f in "$DOCS"/references/*.md; do
     grep -qE '\]\(references/' "$f" && bad "$(basename "$f") 에 references/ 로 시작하는 링크 대상이 있다"
   done
-  n=$(body_chars "$SCRIPTS/../SKILL.md")
+  n=$(body_chars "$DOCS/SKILL.md")
   [ -n "$n" ] && [ "$n" -le "$SKILL_BODY_MAX" ] || bad "SKILL.md 본문이 $n 글자로 상한 $SKILL_BODY_MAX 를 넘는다(상세는 references 로 옮긴다)"
 }
 
@@ -2622,7 +2630,7 @@ exact_block() { # <이름> <실제 글> <기대하는 줄>... -- 같지 않으�
 }
 # 사본 venv(#108): 0단계 사본 준비 항목은 통째로, 두 지시문의 <사본 옵션> 정의는 문장 전체가 머리(첫 --- 앞)에 있다. 줄바꿈은 한 칸으로 잇는다.
 case_copy_prep_static() { # 0단계 사본 준비 항목, 두 지시문 머리의 <사본 옵션> 정의, 도구 표 temp-tree 행, 상태 블록 사본 칸
-  local dir=$SCRIPTS/.. sk ib f got
+  local dir=$DOCS sk ib f got
   sk=$dir/SKILL.md ib=$dir/references/implement-brief.md
   local prep='- **사본 준비**: 시험을 돌리려면 사본에 걸어야 하는 설치물(`node_modules` 등)을 `temp-tree.sh --link` 목록으로, 저장소 밖에서 가져와야 하는 것을 `--copy` 로, uv 프로젝트(`uv.lock` 이 있는 디렉터리)마다 사본 venv 를 `--venv <그 디렉터리>` 로 정한다. Python venv 는 `--link` 하지 않는다(링크한 venv 는 사본이 아니라 주 체크아웃의 코드를 돌린다).'
   local def='`<사본 옵션>` 은 0단계에서 정한 `temp-tree.sh` 의 `--link`/`--copy`/`--venv` 목록이다.'
@@ -2646,7 +2654,7 @@ case_copy_prep_static() { # 0단계 사본 준비 항목, 두 지시문 머리�
 # pr-check 의 CI, 이력, 필수 trailer(#107): 새 문장은 문장 전체를 그 절 안에서만 본다. 7단계 3항, 4항, 7항의 상세는
 # references/inspection.md 로 옮겼다(본문 크기 상한): 그 자리에는 가리킴만 있고, 옮긴 절은 통째로 같아야 한다.
 case_pr_check_ci_static() {
-  local dir=$SCRIPTS/.. sk sp ins f got sec s7
+  local dir=$DOCS sk sp ins f got sec s7
   sk=$dir/SKILL.md sp=$dir/references/setup.md ins=$dir/references/inspection.md
   local row='| `pr-check.sh` | PR 모양: 열림, draft(`--draft`), 대상, HEAD 일치, 깨끗한 트리, 충돌, `Closes #N`, 금지, 필수 trailer, 금지 경로. 증거 판정: 판정 줄(`--verdict`), 이어 받기(`--carry`/`--may-touch`), CI(HEAD), 이력 -> EVIDENCE OK/FAIL, RERUN, WAIT | 7 |'
   local ptr='[`references/inspection.md`](references/inspection.md)'
@@ -2703,7 +2711,7 @@ case_pr_check_ci_static() {
 # CI 전용 시험의 증명과 ci 줄의 RERUN, WAIT(#107 PR 2): 새 문장은 문장 전체를 그 절 안에서만 본다. 증명 절차와
 # 증거 (d) 의 상세는 references/inspection.md 에만 있고 SKILL.md 3항, 5항에는 가리킴만 있다.
 case_ci_proof_static() {
-  local dir=$SCRIPTS/.. sk ins ib rb f got s7
+  local dir=$DOCS sk ins ib rb f got s7
   sk=$dir/SKILL.md ins=$dir/references/inspection.md ib=$dir/references/implement-brief.md rb=$dir/references/review-brief.md
   s7=$(awk '/^## 7\. /{ f = 1; next } /^## /{ f = 0 } f' "$sk")
   got=$(printf '%s\n' "$s7" | awk '/^3\. / { f = 1 } /^4\. / { f = 0 } f' | joined)
@@ -2752,7 +2760,7 @@ case_ci_proof_static() {
     || bad "review-brief 변이 축에 CI 전용 코드의 unproven 문장이 없다"
 }
 case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록, review-brief 변이 문단, SKILL.md 7단계 3(a), 5항, 5단계 시험 항목, sequence 카드
-  local dir=$SCRIPTS/.. sk ib rb dc all rest f
+  local dir=$DOCS sk ib rb dc all rest f
   sk=$dir/SKILL.md ib=$dir/references/implement-brief.md rb=$dir/references/review-brief.md dc=$dir/references/disciplines.md
   local then_block=(
     '2. <커밋 보존(rebase, merge)이면> Tidy the history: fold a fix of your own earlier commit into it (`git commit --fixup=<c>`, then `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash $(git merge-base origin/<base> HEAD)`). Never merge. If the contract or repo rules name a cheap per-commit check (seconds: import, compile, collect, lint), run only that check on each commit with `git rebase -x`.'
@@ -2883,7 +2891,7 @@ sent_in() { # <이름> <글> <문장>... -- 문장마다 그 글 안에 통째�
   done
 }
 case_harnesses_static() {
-  local dir=$SCRIPTS/.. sk hn wk dc f got
+  local dir=$DOCS sk hn wk dc f got
   sk=$dir/SKILL.md hn=$dir/references/harnesses.md wk=$dir/references/waking.md dc=$dir/references/disciplines.md
   # (a) SKILL.md: 머리의 가리킴 문장, 원칙 절의 두 가리킴, 등급 절의 하한 문장. 옮긴 글은 본문에 다시 없다
   sent_in 'SKILL.md 머리' "$(pre_of "$sk")" \
@@ -3029,7 +3037,7 @@ case_harnesses_static() {
 # 계약서의 자리, 인계, 멈춤(#128): 규칙 문장은 문장 전체를 그 절 안에서만 본다(줄바꿈은 한 칸으로 잇는다).
 skill_step() { awk -v h="^## $2\\\\. " '/^## / { f = ($0 ~ h); n = 0; next } f && (n || NF) { n = 1; print }' "$1" | joined; }  # <SKILL.md> <단계 번호> -- 그 단계 본문(앞 빈 줄 없이)
 case_contract_handoff_static() {
-  local dir=$SCRIPTS/.. sk ct blk got
+  local dir=$DOCS sk ct blk got
   local items=(
     '- **선행, 상위**: 막는 이슈, 지도, 설계 문서, ADR, 경계를 맞대는 이슈. 원 본문 맨 앞의 `선행:` 줄은 지우지 않고 유지한다(가능하면 blocked_by 링크도 건다). 풀린 선행은 아래 "선행 줄" 대로 적는다.'
     '- **사실**: 제목 줄을 `## 사실 (<base> <sha> 기준)` 으로 쓴다(위 "계약서가 있다" 가 이 줄을 본다). 바로잡은 경로, 줄 번호, 이름. SHA 가 있어야 어긋남을 알아본다.'
@@ -3215,7 +3223,7 @@ row_has_all() { # <결과 칸> <조각들>
   while IFS= read -r k; do case $1 in *"$k"*) ;; *) return 1 ;; esac; done <<<"$2"
 }
 case_land_blocked_rows() {
-  local sk=$SCRIPTS/../SKILL.md lr=$SCRIPTS/../references/landing-results.md rows row reason keys found n=0
+  local sk=$DOCS/SKILL.md lr=$DOCS/references/landing-results.md rows row reason keys found n=0
   # 결과 표는 한 곳에만: SKILL.md 8단계는 레퍼런스를 가리키고 BLOCKED, NEEDS_HUMAN 행을 갖지 않는다
   awk '/^## / { s = ($0 ~ /^## 8\./) } s' "$sk" | grep -qF '(references/landing-results.md)' || bad "SKILL.md 8단계가 references/landing-results.md 를 가리키지 않는다"
   [ -z "$(result_cells "$sk")" ] || bad "SKILL.md 에 BLOCKED, NEEDS_HUMAN 행이 남아 있다(결과 표는 references/landing-results.md 한 곳)"
@@ -3403,6 +3411,19 @@ case_mutate_static_sees_copy() { # 정적 검사도 변이한 사본을 읽는�
   [ "$(orig_sum)" = "$before" ] || bad "원본 스크립트가 바뀌었다"
 }
 
+case_mutate_docs() { # 문서 대상: 정적 검사가 변이한 SKILL.md, references 사본을 읽고 원본은 그대로다
+  local before pat='^SKILL.md 본문 크기 상한 정적 검사$' m
+  before=$(cksum "$SCRIPTS/../SKILL.md" "$SCRIPTS"/../references/*.md)
+  for m in 'SKILL.md:s/$/x x x x x x x x x x/' 'references/waking.md:s/$/ [x](references\/x.md)/ if $. == 1'; do
+    run_self "$pat" "$m"
+    expect_rc 0; expect_out_has 'MUTANT KILLED'
+  done
+  run_self "$pat" 'references/waking.md:s/^# /# x /'
+  expect_rc 1; expect_out_has 'MUTANT SURVIVED'
+  run_self "$pat" 'references/../SKILL.md:s/^# /# x /'
+  expect_rc 2
+  [ "$(cksum "$SCRIPTS/../SKILL.md" "$SCRIPTS"/../references/*.md)" = "$before" ] || bad "원본 문서가 바뀌었다"
+}
 case_mutate_meta_inherit() { # 하네스 자신의 안쪽 실행은 바깥 MUTATE 를 물려받지 않는다: 무해한 변이는 SURVIVED, exit 1
   run_self '^case 함수가 없으면 FAIL$' 'in-flight.sh:s/^# in-flight.sh -- /# in-flight.sh - /'
   expect_rc 1; expect_out_has 'MUTANT SURVIVED'
@@ -3652,6 +3673,7 @@ CASES=(
   'MUTATE 가 아무것도 안 바꾸면 exit 2:case_mutate_noop'
   'MUTATE 의 대상, 형식, perl 식이 틀리면 exit 2:case_mutate_bad_input'
   'MUTATE 의 변이를 정적 검사도 본다:case_mutate_static_sees_copy'
+  'MUTATE 가 SKILL.md, references 사본을 바꾸면 정적 검사가 그 사본을 본다:case_mutate_docs'
   'MUTATE 가 wait-prs.sh 사본의 네이티브 경우를 죽인다:case_mutate_wait_native'
   'MUTATE 가 docker 경로의 사본도 돌고, 못 돌면 exit 2:case_mutate_wait_docker'
   'MUTATE 일 때 ONLY 에 맞는 것이 없으면 exit 2:case_mutate_no_match'
