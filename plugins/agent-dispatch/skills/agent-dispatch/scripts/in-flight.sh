@@ -298,6 +298,7 @@ omp_record() {
       nonconvergent) rec_note="NONCONVERGENT ${line#*$'\t'}" ;;
       budget) omp_notice=${line#*$'\t'} ;;
       stop) omp_stop=${line#*$'\t'} ;;
+      load) omp_load=${line#*$'\t'} ;;
       wake) wake=" $v " ;;
     esac
   done <<< "$res"
@@ -331,7 +332,7 @@ shell_pid_state() {
 # judge_agent -- 판정 블록을 낸다. --wait 를 끝낼 OMP 사건(되풀이, 예산, API 오류. --after 를 주면 그 뒤의 것만)이 있으면 10,
 # 하위 OMP 기록을 아직 쓰지 않았으면 11 을 돌려준다
 judge_agent() {
-  local omp_notice= omp_stop= wake= omp_told=' (--after 앞)'
+  local omp_notice= omp_stop= omp_load= wake= omp_told=' (--after 앞)'
   local rec rec_row= rec_note= err= reply= now out_rows rows row t latest base age verdict mins o p n c
   local -a outs=() ev=() shell_pids=()
   now=$(date +%s)
@@ -353,6 +354,7 @@ judge_agent() {
   fi
   ev+=("기록 $rec")
   [ -z "$rec_note" ] || ev+=("$rec_note")
+  [ -z "$omp_load" ] || ev+=("$omp_load")
   if [ ${#outs[@]} = 0 ]; then ev+=("출력 파일을 찾지 못했다")
   else
     row=$(printf '%s\n' "$out_rows" | usable_rows | latest_row)

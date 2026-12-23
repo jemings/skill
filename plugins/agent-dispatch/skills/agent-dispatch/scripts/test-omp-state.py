@@ -473,6 +473,31 @@ class OmpStateTests(unittest.TestCase):
         records = launched("bg", "j-1") + [message("user", "continue")] + async_result(1, ("j-1", "failed", "FAIL a"))
         self.assertEqual(self.judged(records + launched("bg2", "j-1") + async_result(2, ("j-1", "failed", "FAIL a"))), (True, False))
 
+    def load(self, records):
+        self.child()
+        self.append(records)
+        return self.read()["load"]
+
+    def test_load_counts_requests_and_failed_calls_since_the_last_resume(self):
+        self.assertEqual(self.load([]), "요청 0")
+        self.assertEqual(self.load(tool_pair(1, error=False) + [message("assistant", "done")]), "요청 2")
+        work = tool_pair("t1") + self.edits("a.sh", "b.sh", ("c.sh", "edit", False), "a.sh", ("d.sh", "read", False)) + tool_pair("t2", error=False)
+        self.assertEqual(self.load(work), "요청 7, 실패 edit 3/4, bash 1/2")
+        steering = message("user", "[Wait interrupted by message]", steering=True)
+        self.assertEqual(self.load(work + [steering] + tool_pair("t3")), "요청 8, 실패 edit 3/4, bash 2/3")
+        incoming = {"type": "custom_message", "customType": "irc:incoming", "content": "<irc>\ncontinue\n</irc>", "timestamp": iso()}
+        for resumed in (message("user", "continue"), incoming):
+            self.assertEqual(self.load(work + [resumed]), "요청 0")
+            self.assertEqual(self.load(work + [resumed] + tool_pair("t3")), "요청 1, 실패 bash 1/1")
+
+    def test_load_counts_a_background_outcome_for_the_launching_tool(self):
+        failed = launched(1, "j-1") + waited(1, ("j-1", "failed", "exit 3"))
+        self.assertEqual(self.load(failed), "요청 2, 실패 bash 1/1")
+        self.assertEqual(self.load(failed + launched(2, "j-2", moved=True)), "요청 3, 실패 bash 1/1")
+        self.assertEqual(self.load(failed + launched(2, "j-2") + async_result(2, ("j-2", "completed", "ok")) * 2), "요청 3, 실패 bash 1/2")
+        never_ran = tool_result(9, True, "Tool was not executed because the run was aborted: Request was aborted.")
+        self.assertEqual(self.load(failed + [never_ran]), "요청 2, 실패 bash 1/1")
+
     def test_calls_that_never_ran_are_not_failures(self):
         aborted = "Tool was not executed because the run was aborted: Request was aborted."
         self.assertEqual(self.judged([tool_result(n, True, aborted) for n in range(3)]), (False, False))

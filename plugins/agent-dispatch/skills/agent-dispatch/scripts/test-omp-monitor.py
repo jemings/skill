@@ -264,6 +264,18 @@ esac
         self.assertTrue(result.stdout.startswith("WORKING Implement122 60 "), result.stdout)
         self.assertTrue(result.stdout.endswith("\n    보고 확인 60분 경과\n"), result.stdout)
 
+    def test_load_is_evidence_that_never_ends_a_wait(self):
+        self.child()
+        self.append(self.edits(*(f"{n}.sh" for n in range(300))) + [self.fresh_message()])
+        self.fake_clock()
+        result = self.flight("--agent", "Implement122", "--wait", "--interval", "600", "--check-min", "10")
+        self.assertEqual(self.sleeps(), ["600"])
+        self.assertTrue(result.stdout.startswith("WORKING Implement122 10 "), result.stdout)
+        self.assertIn("\n    요청 301, 실패 edit 300/300\n", result.stdout)
+        self.child()
+        result = self.flight("--agent", "Implement122")
+        self.assertIn("\n    요청 0\n", result.stdout)
+
     def test_successful_assistant_clears_previous_api_error(self):
         self.child()
         self.append([fixtures.api_error(), self.fresh_message()])

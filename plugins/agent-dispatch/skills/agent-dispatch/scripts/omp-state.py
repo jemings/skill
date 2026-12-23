@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+from collections import Counter
 from datetime import datetime
 from typing import NamedTuple
 
@@ -265,15 +266,24 @@ class Streak(NamedTuple):
     shown: str
 
 
-class Streaks:
-    """호출마다 같은 실패가 이어진 횟수와 마지막 시각. 가장 나중에 실패한 호출이 끝에 있다."""
+class Work:
+    """마지막 재개 뒤에 한 일: 요청 수, 도구별 결과 수, 호출마다 이어진 실패(가장 나중에 실패한 호출이 끝에 있다)."""
 
     def __init__(self):
-        self.failing = {}
         self.jobs = {}
+        self.resume()
+
+    def resume(self):
+        self.requests = 0
+        self.outcomes = Counter()
+        self.failures = Counter()
+        self.failing = {}
 
     def settle(self, call, failure, at):
         """호출 하나의 결과를 더한다. 성공이면 failure 가 None 이다."""
+        self.outcomes[call.tool] += 1
+        if failure is not None:
+            self.failures[call.tool] += 1
         # 파일을 고치지 못한 본문은 고치려던 내용을 되비추어 번마다 다르다
         compared = None if call.tool in FILE_TOOLS else failure
         for counted in call.counted:
@@ -282,9 +292,6 @@ class Streaks:
                 count = last.count + 1 if last and last.compared == compared else 1
                 shown = "%s | %s | %s | %s" % (call.tool, " ".join(call.target.split())[:500], failure.kind, failure.body[:500])
                 self.failing[counted] = Streak(compared, count, at, shown)
-
-    def resume(self):
-        self.failing = {}
 
     def launch(self, call, ids):
         for job in ids:
@@ -308,6 +315,10 @@ class Streaks:
     def latest(self, least):
         """least 번 이상 이어진 실패 가운데 가장 나중 것이다."""
         return next((streak for streak in reversed(list(self.failing.values())) if streak.count >= least), None)
+
+    def load(self):
+        failed = ["%s %d/%d" % (tool, count, self.outcomes[tool]) for tool, count in self.failures.most_common()]
+        return "요청 %d" % self.requests + (", 실패 " + ", ".join(failed) if failed else "")
 
 
 _result = {}
@@ -338,7 +349,7 @@ def agent(path, agent_id, after, expected):
     stop = None
     api = None
     calls = {}
-    streaks = Streaks()
+    work = Work()
     cwd = text(child.get("cwd"))
     with open(rec, "rb") as stream:
         for line in stream:
@@ -352,12 +363,12 @@ def agent(path, agent_id, after, expected):
                 raise ValueError("OMP 기록의 줄이 JSON object 가 아니다")
             stamp = epoch(entry.get("timestamp"))
             if entry.get("type") == "custom_message" and entry.get("customType") == "irc:incoming":
-                streaks.resume()
+                work.resume()
             elif entry.get("type") == "custom_message" and entry.get("customType") == "async-result":
                 jobs = dicts(fields(entry, "details").get("jobs"))
                 ids = [str(job.get("jobId")) for job in jobs]
                 for job in jobs:
-                    streaks.settle_job(job, str(job.get("jobId")), delivered_body(text(entry.get("content")), job, ids), stamp)
+                    work.settle_job(job, str(job.get("jobId")), delivered_body(text(entry.get("content")), job, ids), stamp)
             if entry.get("type") != "message":
                 continue
             msg = entry.get("message", {})
@@ -367,6 +378,7 @@ def agent(path, agent_id, after, expected):
                 latest = stamp
             role = msg.get("role")
             if role == "assistant":
+                work.requests += 1
                 if stamp is None:
                     missing_timestamp += 1
                 elif after > 0 and stamp >= after:
@@ -383,7 +395,7 @@ def agent(path, agent_id, after, expected):
                             calls[str(call.get("id", call.get("toolCallId", "")))] = call
             elif role == "user":
                 if msg.get("steering") is not True:
-                    streaks.resume()
+                    work.resume()
                 body = text(msg.get("content", ""))
                 if re.search(r"soft budget:\s*\d+", body) and "Wrap up now" in body:
                     notice = ((body,), stamp)
@@ -401,23 +413,24 @@ def agent(path, agent_id, after, expected):
                 details = fields(msg, "details")
                 launched = job_ids(details)
                 if msg.get("isError") is True:  # 호출의 결과가 이미 났으니 함께 띄운 job 의 끝은 세지 않는다
-                    streaks.settle(call, failure_of(body), stamp)
-                    streaks.forget(launched)
+                    work.settle(call, failure_of(body), stamp)
+                    work.forget(launched)
                 elif launched:
-                    streaks.launch(call, launched)
+                    work.launch(call, launched)
                 else:
-                    streaks.settle(call, None, stamp)
+                    work.settle(call, None, stamp)
                 jobs = dicts(details.get("jobs"))
                 ids = [str(job.get("id")) for job in jobs]
                 for job in jobs:
-                    streaks.settle_job(job, str(job.get("id")), waited_body(body, job, ids), stamp)
+                    work.settle_job(job, str(job.get("id")), waited_body(body, job, ids), stamp)
     emit("rec", rec)
     emit("last", latest if latest is not None else "-")
     emit("reply", reply if reply is not None else "-", missing_timestamp)
-    premise = streaks.latest(2)
+    emit("load", work.load())
+    premise = work.latest(2)
     if premise:
         emit("premise", premise.shown)
-    repeated = streaks.latest(3)
+    repeated = work.latest(3)
     events = {"api": api, "budget": notice, "stop": stop, "nonconvergent": repeated and ((repeated.shown,), repeated.at)}
     wake = []
     for key, event in events.items():
