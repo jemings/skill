@@ -19,13 +19,14 @@ set -uo pipefail
 
 die() { echo "mutate: $*" >&2; exit 2; }
 usage() { awk 'NR >= 2 { if ($0 !~ /^#/) exit; print }' "$0" | sed 's/^# \{0,1\}//'; }
+need_arg() { [ $# -ge 2 ] || die "$1 에 값을 줘라"; }
 
 file='' from='' to='' have_from=0 have_to=0 baseline=1
 while [ $# -gt 0 ]; do
   case $1 in
-    --file) file=${2:-}; shift 2 ;;
-    --from) from=${2-}; have_from=1; shift 2 ;;
-    --to) to=${2-}; have_to=1; shift 2 ;;
+    --file) need_arg "$@"; file=$2; shift 2 ;;
+    --from) need_arg "$@"; from=$2; have_from=1; shift 2 ;;
+    --to) need_arg "$@"; to=$2; have_to=1; shift 2 ;;
     --from-file) [ -f "${2:-}" ] || die "--from-file 이 없다"; from=$(cat "$2"; printf x); from=${from%x}; have_from=1; shift 2 ;;
     --to-file) [ -f "${2:-}" ] || die "--to-file 이 없다"; to=$(cat "$2"; printf x); to=${to%x}; have_to=1; shift 2 ;;
     --no-baseline) baseline=0; shift ;;

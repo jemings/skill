@@ -331,6 +331,13 @@ Closes #5"
   run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --closes-body
   expect_rc 2; expect_err "--closes-body"; expect_not "SHAPE"
 }
+t_check_closes_long_body() { # 긴 PR 본문의 앞쪽에 Closes 가 있어도 찾는다(pipefail 아래에서 앞 명령이 SIGPIPE 로 죽지 않는다)
+  setup_repo; git -C "$T/wt" fetch -q origin
+  { echo 'Closes #5'; head -c 200000 /dev/zero | tr '\0' a; } > "$T/body"
+  jq --rawfile v "$T/body" '.body=$v' "$ST/pr_7.json" > "$T/pr.json" && mv "$T/pr.json" "$ST/pr_7.json"
+  run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --closes 5 --closes-body
+  expect_rc 0; expect_last "SHAPE OK"; expect_has "OK Closes #5"
+}
 t_check_unknown() {
   setup_repo; git -C "$T/wt" fetch -q origin; pr 7 mergeable=UNKNOWN; printf 'UNKNOWN\nMERGEABLE\n' > "$ST/mseq_7"
   run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt"; expect_rc 0; expect_has "OK 충돌 없음"
@@ -771,6 +778,14 @@ t_tree_refuses() {
   run temp-tree.sh add "$T/wt" main; expect_rc 2
   run temp-tree.sh add "$T/tmp2" main --link nope; expect_rc 2; expect_gone "$T/tmp2"
   mkdir "$T/plain"; run temp-tree.sh remove "$T/plain"; expect_rc 2
+}
+t_tree_many_worktrees() { # worktree 목록이 파이프 버퍼보다 길어도 주 체크아웃을 찾는다(git 이 SIGPIPE 로 죽어 exit 141 이 되지 않는다)
+  setup_repo; mkdir "$T/stub"
+  awk 'BEGIN { for (i = 0; i < 5000; i++) printf "worktree /fake/%d\nHEAD 0000000000000000000000000000000000000000\nbranch refs/heads/f%d\n\n", i, i }' > "$T/stub/more"
+  printf '%s\n' '#!/bin/sh' "'$(command -v git)' \"\$@\" || exit" "[ \"\$*\" != 'worktree list --porcelain' ] || exec cat '$T/stub/more'" > "$T/stub/git"
+  chmod +x "$T/stub/git"
+  PATH="$T/stub:$PATH" run temp-tree.sh add "$T/tmp1" main
+  expect_rc 0; expect_last "$(cd "$T" && pwd -P)/tmp1"
 }
 # uv 스텁(UVBIN 을 PATH 앞에 둔 경우에만 보인다). 호출마다 $ST/uv_calls 에 인자, cwd, UV_PROJECT_ENVIRONMENT, uv.lock 내용을 남기고
 # .venv/pyvenv.cfg 를 만든다. $ST/uv_fail 이 있으면 exit 1. stdout 에도 한 줄 낸다(마지막 줄 계약을 지키는지 본다).
@@ -1308,7 +1323,7 @@ t_land_loop_conflict() { # rebase 가 충돌하면 되돌리고 충돌 파일을
   loop_setup; base_commit b other; mkdir "$T/tmp"
   TMPDIR=$T/tmp run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA" --check true
   expect_rc 1; expect_last "BLOCKED #7 base 와 충돌한다 -- 따라잡기가 필요하다"; expect_not_called "pr merge"
-  printf '%s\n' "$ERR" | grep -qx b || bad "stderr 에 충돌 파일 b 가 한 줄로 없다: $ERR"
+  printf '%s\n' "$ERR" | grep -x b >/dev/null || bad "stderr 에 충돌 파일 b 가 한 줄로 없다: $ERR"
   expect_no_temp; expect_pr_branch "$HEAD_SHA"
 }
 t_land_loop_rebase_fails() { # 충돌 없이 rebase 가 지면(prepare-commit-msg 훅이 거절) 충돌이 아닌 이유로 BLOCKED, 임시 worktree 를 남기지 않는다. error: 앞의 훅 줄은 건너뛴다
@@ -1589,7 +1604,7 @@ t_land_loop_squash_conflict() { # squash 갈래도 base 와 충돌하면 merge �
   squash_setup; base_commit b other; mkdir "$T/tmp"
   TMPDIR=$T/tmp run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA" --method squash --check true
   expect_rc 1; expect_last "BLOCKED #7 base 와 충돌한다 -- 따라잡기가 필요하다"; expect_not_called "pr merge"
-  printf '%s\n' "$ERR" | grep -qx b || bad "stderr 에 충돌 파일 b 가 한 줄로 없다: $ERR"
+  printf '%s\n' "$ERR" | grep -x b >/dev/null || bad "stderr 에 충돌 파일 b 가 한 줄로 없다: $ERR"
   expect_no_temp; expect_pr_branch "$HEAD_SHA"
 }
 t_land_loop_squash_retry() { # 병합 때 base 가 움직이면 round 2 는 검수한 SHA 에서 base 를 새로 합친 tip 을 만들어 round 1 에 올린 tip 을 lease 로 대체한다
@@ -1648,6 +1663,34 @@ t_missing_case_fn() {
   expect_rc 1; expect_has 'FAIL no such case: t_no_such_case 함수가 없다'; expect_not 'PASS no such case'; expect_has 'pass 0 fail 1'
 }
 
+# ---- 옵션 값
+# <스크립트> [앞 인자...] 뒤에 값을 받는 옵션을 마지막 인자로 준다. 새 옵션을 더하면 여기에도 더한다.
+expect_value_required() { # <옵션들> <스크립트> [앞 인자...]
+  local opts=$1 opt s; shift; s=$1; shift
+  for opt in $opts; do
+    ( cd "$T/repo" && timeout 5 bash "$SCRIPTS/$s" "$@" "$opt" ) >"$T/so" 2>"$T/se"; RC=$?; OUT=$(cat "$T/so"); ERR=$(cat "$T/se")
+    [ "$RC" = 2 ] || bad "$s $opt: exit 2 이어야 하는데 $RC (err: $ERR)"
+    case $ERR in *"$opt"*) ;; *) bad "$s $opt: stderr 에 옵션 이름이 없다: $ERR" ;; esac
+  done
+}
+t_value_missing() { # 값을 받는 옵션에 값이 없으면 그 이름을 든 오류로 exit 2 다(끝나지 않는 일이 없다)
+  setup_repo
+  expect_value_required '--repo --map --query --me' frontier.sh
+  expect_value_required '--map' frontier.sh --repo a/b
+  expect_value_required '--repo --map --query --labels' preflight.sh
+  expect_value_required '--file --from --to --from-file --to-file' mutate.sh
+  expect_value_required '--repo --agent --path --idle-min --after --interval --check-min' in-flight.sh
+  expect_value_required '--repo --interval --timeout --other --since' wait-prs.sh
+  expect_value_required '--repo --pr --sha --issue --evidence --base --via --method --close-stack --check --pre-merge --push-env' land.sh
+  expect_value_required '--repo --pr --worktree --base --sha --closes --forbid-trailer --require-trailer --forbid-path --ci-expect --ci-red --revert-pair --verdict --carry --no-rewrite --may-touch' pr-check.sh
+  expect_value_required '--link --copy --file --venv' temp-tree.sh add "$T/copy" HEAD
+}
+
+t_value_empty() { # 명시한 빈 값은 값이다: mutate --to '' 는 지우는 변이, frontier --map '' / --me '' 는 안 준 것과 같다
+  mut_setup; RUN_DIR=$T run mutate.sh --file "$T/f" --from 'limit=3' --to '' -- sh "$T/t.sh"
+  RUN_DIR=''; expect_rc 0; expect_last "KILLED rc=1"
+  setup_repo; run frontier.sh --repo o/r --map '' --query '' --me ''; expect_rc 2; expect_err "--map 과 --query"
+}
 CASES='land_gh land_head_moved land_conflict land_unknown_then_ok land_needs_human land_needs_human_base_policy land_not_mergeable_conflict land_merge_fail land_gh_transient land_gh_transient_limit land_gh_retry_mergeable land_gh_rounds_arg land_gh_head_modified land_loop_head_modified land_method_squash land_method_explicit land_method_disallowed land_method_merge land_method_unreadable
 land_via land_via_fails land_via_not_merged land_stack land_keep land_cleanup land_args
 land_loop_retry land_loop_transient land_loop_check_fails land_loop_conflict land_loop_rebase_fails land_loop_base_fail_hook_error land_loop_base_fail_first_error land_loop_base_fail_no_cause land_loop_patch land_loop_rounds land_loop_push_env land_loop_needs_human land_loop_args land_loop_lease land_loop_merged_keeps_tip land_loop_transient_counts land_loop_delete_no_env land_loop_merge_commit land_loop_premerge_bad land_loop_rounds_arg land_loop_env land_loop_conflicting land_loop_term_on_push land_loop_term_on_poll land_loop_term_in_merge
@@ -1655,7 +1698,7 @@ land_loop_undo_round2 land_loop_undo_round1_noise land_loop_restore_lease land_l
 land_loop_base land_loop_unknown land_loop_base_rewound land_loop_patch_count land_loop_hn_nopush
 land_loop_squash_catchup land_loop_squash_ancestor land_loop_squash_absorbed land_loop_squash_conflict land_loop_squash_retry
 land_loop_squash_no_verify land_loop_squash_signatures land_loop_squash_merge_fails land_loop_squash_context
-check_ok check_fails check_forbid_rename check_closes_body check_unknown check_args check_draft_ok check_draft_ready check_draft_unreadable
+check_ok check_fails check_forbid_rename check_closes_body check_closes_long_body check_unknown check_args check_draft_ok check_draft_ready check_draft_unreadable
 check_verdict_ok check_verdict_short_sha check_verdict_old_sha check_verdict_no_placeholder check_verdict_newline check_verdict_labels
 check_carry_same_tree check_carry_allowed check_carry_outside check_carry_rebased check_carry_bad_sha
 check_carry_ref check_carry_wide_ere check_carry_bad_ere check_carry_rename check_carry_nonascii check_carry_two
@@ -1663,16 +1706,16 @@ check_ci_off check_ci_pass check_ci_skipped check_ci_fail check_ci_running check
 check_ci_empty check_ci_priority check_ci_expect check_ci_args check_ci_wait check_ci_wait_head_moved check_ci_wait_head_unreadable check_ci_query
 check_ci_red_ok check_ci_red_pass check_ci_red_unusable check_ci_red_ancestor check_ci_red_not_first check_ci_red_base_tip check_ci_red_colon check_ci_red_args check_ci_red_wait
 check_revert_pair_ok check_revert_pair_differs check_revert_pair_unusable
-check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses
+check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses tree_many_worktrees
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_label_read_failure preflight_unreadable_repo preflight_named_labels preflight_query_boundaries preflight_map_fails_before_pipeline
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
-frontier_body_others_skip frontier_body_resolved frontier_body_fail missing_case_fn'
+frontier_body_others_skip frontier_body_resolved frontier_body_fail value_missing value_empty missing_case_fn'
 ran=0
 for c in $CASES; do
   label=${c//_/ }
-  if [ -n "${ONLY:-}" ] && ! printf '%s\n' "$label" | grep -qE -- "$ONLY"; then continue; fi
+  if [ -n "${ONLY:-}" ] && ! printf '%s\n' "$label" | grep -E -- "$ONLY" >/dev/null; then continue; fi
   CASE=$label BAD=0 ran=$((ran + 1))
   if declare -F "t_$c" >/dev/null; then "t_$c"; else bad "t_$c 함수가 없다"; fi
   if [ $BAD = 0 ]; then PASS=$((PASS + 1)); echo "PASS $label"; else FAIL=$((FAIL + 1)); fi

@@ -153,7 +153,7 @@ fails=0
 ok() { echo "OK $1"; }
 fail() { echo "FAIL $1: $2"; fails=$((fails + 1)); }
 check_closes() { # <찾은 곳> <글>
-  printf '%s\n' "$2" | grep -qiE "(close[sd]?|fix(e[sd])?|resolve[sd]?) +#$closes\b" \
+  printf '%s\n' "$2" | grep -iE "(close[sd]?|fix(e[sd])?|resolve[sd]?) +#$closes\b" >/dev/null \
     && ok "Closes #$closes" || fail "Closes" "$1에 'Closes #$closes' 가 없다"
 }
 
@@ -388,7 +388,7 @@ ci_lines() { # --ci 와 --ci-red 의 판정 줄을 모두 낸다
 ci_stop=''
 if [ "$ci" = 1 ] || [ ${#reds[@]} -gt 0 ]; then
   lines=$(ci_lines)
-  while [ "$ci_wait" = 1 ] && [ -z "$ci_stop" ] && printf '%s\n' "$lines" | grep -q '^WAIT '; do
+  while [ "$ci_wait" = 1 ] && [ -z "$ci_stop" ] && printf '%s\n' "$lines" | grep '^WAIT ' >/dev/null; do
     sleep "$POLL"
     if ! now=$(view headRefOid .headRefOid); then ci_stop='PR HEAD 를 읽지 못했다'
     elif [ "$now" != "$head" ]; then ci_stop="HEAD 가 바뀌었다(${now:0:12})"; fi
