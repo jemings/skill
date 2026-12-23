@@ -3043,7 +3043,7 @@ case_watch_check_static() {
   sent_in "(a) SKILL.md '감시를 건다'" "$(printf '%s\n' "$got" | awk '/^ *```/ { c = !c; next } !c' | joined)" \
     '- **감시를 건다**: 서브에이전트를 띄우거나 이어 하기를 보내면 알림을 기다리지 않고 바로 아래를 `run_in_background` 로 걸고 진행 목록 그 줄에 `감시 <task id>, 확인 <지금 epoch>` 을 적는다.' \
     '이어 하기면 `references/waking.md` 의 "이어 하기의 감시" 대로 `--after` 를 붙인다. 감시는 agent 마다 하나다.'
-  printf '%s\n' "$got" | grep -qF -- '... --wait --check-min 60' || bad "(a) 감시를 건다의 명령이 '--wait --check-min 60' 으로 끝나지 않는다"
+  sent_in "(a) SKILL.md '감시를 건다' 의 명령" "$(printf '%s\n' "$got" | joined)" '--agent <id> --path <그 agent 가 쓰는 곳>... --wait --check-min 60 ```'
   case $(joined < "$sk") in *'백그라운드 대기 알림을 받았는데'*|*'처음 걸 때는'*) bad "(a) 알림을 받은 뒤에야 감시를 거는 옛 문장이 남았다" ;; esac
   sent_in "(a) SKILL.md '서브에이전트의 알림과 감시'" "$(ref_sec "$sk" '실행 전반의 원칙' | joined)" \
     '- **1시간 확인**: 1시간 이상 보고가 없거나 판정이 `NONCONVERGENT` 면 서브에이전트의 상황을 `references/waking.md` 의 "1시간 확인" 대로 확인하고, 판단과 근거를 보고에 적는다. 멈출지는 네가 정한다.'
@@ -3082,8 +3082,8 @@ case_watch_check_static() {
     '끝낸 할 일 하나에 든 요청 수에 남은 할 일 수를 곱한 값이 `200 - <n>` 보다 크면 남은 요청으로 끝나지 않을 일이다(끝낸 할 일이 없으면 견주지 않고 진전만 본다).'
   sent_in "(b) waking.md '깨운다' 절" "$(ref_sec "$wk" '깨운다' | joined)" \
     '`깨움 뒤 응답 없음` 이 아니고 `확인` 에서 3600초가 지났으면 다시 깨우기 전에 "1시간 확인" 을 한다.' \
-    '그 줄의 agent id 를 바꾸고 새 감시를 건다.'
-  ref_sec "$wk" '깨운다' | grep -qF -- '--after <깨움 epoch> --wait --check-min 60' || bad "(b) 깨운다 3 의 명령에 --check-min 60 이 없다"
+    '그 줄의 agent id 를 바꾸고 새 감시를 건다.' \
+    '--agent <id> --path <그 agent 가 쓰는 곳>... --after <깨움 epoch> --wait --check-min 60 ```'
   sent_in "(b) waking.md 'OMP 의 예산과 파일 감시 불가' 절" "$(ref_sec "$wk" 'OMP 의 예산과 파일 감시 불가' | joined)" \
     '그 리포트는 `completed` 로 와도 **부분 보고**이니 검수로 넘기지 않는다.' \
     '"1시간 확인" 1의 진전이 있으면 그 agent 에 남은 것을 이어 하게 하고, 없으면 남은 것을 더 좁은 조각으로 나눠 새 agent 에 보낸다(나누는 법은 `references/harnesses.md` 의 "모델이 같을 때").'
