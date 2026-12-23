@@ -3117,7 +3117,7 @@ case_watch_check_static() {
   for f in grill-brief.md implement-brief.md review-brief.md; do
     sent_in "(e) $f 의 Waiting 줄" "$(grep -F -- '- **Waiting**:' "$dir/references/$f" || true)" \
       'Do not detach it with `nohup`, `setsid`, `( ... & )` or, outside OMP, `&`: the harness cannot tell when a detached run ends.' \
-      'In OMP, call the `wait` tool until none of your jobs is running before you report, and stop a job by writing empty `content` to `proc://<id>/kill`.' \
+      'In OMP a turn you end is your report: stay in the turn and call the `wait` tool until none of your jobs is running, and stop a job by writing empty `content` to `proc://<id>/kill`.' \
       'In OMP, if you have no Skill tool, read `skill://<name>` wherever this brief says to call the Skill tool, follow what it says, and stop and report only if that read fails.' \
       'In OMP, if you have no `task` tool, a Helpers line in this brief does not apply to you.'
     [ "$(awk '/^- \*\*Output\*\*: / { getline; print; exit }' "$dir/references/$f")" = "$line" ] || bad "(e) $f 의 Output 줄 다음이 OMP only 줄 통째가 아니다"
