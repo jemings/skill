@@ -237,6 +237,21 @@ class OmpStateTests(unittest.TestCase):
             self.assertEqual(self.judged(fail_then_edit(values)), (False, False), values)
         self.assertEqual(self.judged(fail_then_edit(["a.sh:12:34: bad", "a.sh:13:34: bad", "a.sh:14:34: bad"])), (False, False))
 
+    def test_only_the_random_part_of_a_path_is_not_part_of_a_failure(self):
+        for values in (["/tmp/tmp.aB3dE6gH1j/a.sh: bad", "/tmp/tmp.Zk29fQwErT/a.sh: bad", "/tmp/tmp.X1y2Z3/a.sh: bad"],
+                       ["/tmp/tmpab12cd34/a.py", "/tmp/tmp_x9kq0zz/a.py", "/tmp/tmpqwertyui/a.py"],
+                       ["/tmp/pytest-of-me/pytest-7/test_a0", "/tmp/pytest-of-me/pytest-8/test_a0", "/tmp/pytest-of-me/pytest-12/test_a0"],
+                       ["id 0f8fad5b-d9cb-469f-a165-70867728950e bad", "id 7c9e6679-7425-40de-944b-e07fc1f90ae7 bad", "id 16FD2706-8BAF-433B-82EB-8C7FADA847DA bad"],
+                       ["see local://0.log", "see local://1.log", "see local://2.log"]):
+            self.assertEqual(self.judged(fail_then_edit(values)), (True, True), values)
+        for values in (["/tmp/wt/a.sh: bad", "/tmp/wt/b.sh: bad", "/tmp/wt/c.sh: bad"],
+                       ["/tmp/tmp.aB3dE6gH1j/a.sh: bad", "/tmp/tmp.aB3dE6gH1j/b.sh: bad", "/tmp/tmp.aB3dE6gH1j/c.sh: bad"],
+                       ["/tmp/tmpab12cd34/a.py", "/tmp/tmpab12cd34/b.py", "/tmp/tmpab12cd34/c.py"],
+                       ["/tmp/pytest-of-me/pytest-7/test_a", "/tmp/pytest-of-me/pytest-7/test_b", "/tmp/pytest-of-me/pytest-7/test_c"],
+                       ["tmp.config bad", "tmp.output bad", "tmp.result bad"], ["tmp_file bad", "tmp_dirs bad", "tmp_logs bad"],
+                       ["id 0f8fad5b bad", "id 7c9e6679 bad", "id 16fd2706 bad"]):
+            self.assertEqual(self.judged(fail_then_edit(values)), (False, False), values)
+
     def test_target_is_compared_exactly(self):
         def attempts(tool, *arguments, error=True):
             return [entry for n, args in enumerate(arguments) for entry in
