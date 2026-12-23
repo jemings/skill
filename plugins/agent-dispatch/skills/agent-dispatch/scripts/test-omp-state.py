@@ -564,6 +564,26 @@ class OmpStateTests(unittest.TestCase):
         aborted = "Tool was not executed because the run was aborted: Request was aborted."
         self.assertEqual(self.judged([tool_result(n, True, aborted) for n in range(3)]), (False, False))
 
+    def dropped(self, n, source, tool="edit"):
+        """응답이 끊기거나 건너뛰어 돌지 않은 호출. OMP 가 짝이 되는 오류 결과를 만들어 넣는다."""
+        call, result = call_pair(n, tool, {"path": "a.sh", "content": f"try {n}"}, value="Tool call was not executed")
+        result["message"]["details"] = {"__synthetic": True, "source": source, "executed": False}
+        return [call, result]
+
+    def test_calls_omp_answered_without_running_are_neither_success_nor_failure(self):
+        for source in ("assistant_stop_error", "assistant_stop_aborted", "assistant_stop_skipped", "interrupt_skipped"):
+            for tool in ("edit", "bash"):
+                records = [entry for n in range(3) for entry in self.dropped(n, source, tool)]
+                self.assertEqual(self.judged(records), (False, False), (source, tool))
+                self.assertEqual(self.load(records), "요청 3", (source, tool))
+            between = self.edits("a.sh", "a.sh") + self.dropped(3, source) + self.edits("a.sh")
+            self.assertEqual(self.judged(between), (True, True), source)
+
+    def test_a_call_cut_at_the_output_limit_is_a_failure(self):
+        records = [entry for n in range(3) for entry in self.dropped(n, "assistant_stop_length", "write")]
+        self.assertEqual(self.judged(records), (True, True))
+        self.assertEqual(self.load(records), "요청 3, 실패 write 3/3")
+
     def test_numeric_tool_id_matches_string_result_id(self):
         self.child()
         records = tool_pair(1, "a.sh", value="No such file", tool="edit")

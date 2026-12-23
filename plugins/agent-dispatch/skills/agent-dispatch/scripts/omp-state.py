@@ -181,6 +181,11 @@ def edited_files(args):
     return patched_paths(source) if isinstance(source, str) else []
 
 
+def never_ran(details):
+    """OMP 가 돌리지 않은 호출에 지어 넣은 결과인가. 출력 한도로 잘린 호출은 모델이 되풀이할 수 있는 실패라 뺀다."""
+    return details.get("executed") is False and details.get("source") != "assistant_stop_length"
+
+
 def file_at(path, cwd):
     return ("<file>", os.path.normpath(os.path.join(cwd, path)))
 
@@ -424,11 +429,11 @@ def agent(path, agent_id, after, expected):
             elif role == "toolResult":
                 call_id = str(msg.get("toolCallId", ""))
                 call = calls.pop(call_id, None)
-                if call is None:  # 강제 중단이 돌리지 않은 호출도 짝 없는 오류 결과로 남는다
+                details = fields(msg, "details")
+                if call is None or never_ran(details):  # 강제 중단이 돌리지 않은 호출은 짝 없는 오류 결과로 남는다
                     continue
                 call = called(msg.get("toolName", call.get("name", "-")), call, cwd)
                 body = text(msg.get("content", ""))
-                details = fields(msg, "details")
                 launched = job_ids(details)
                 is_error = msg.get("isError") is True
                 if launched and not is_error:
