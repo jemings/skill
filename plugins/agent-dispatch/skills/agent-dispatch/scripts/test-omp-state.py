@@ -55,6 +55,40 @@ def fail_then_edit(values, at=None):
             for entry in tool_pair(f"t{n}", value=value, at=at) + edit_ok(f"e{n}", at)]
 
 
+def launched(n, *jobs, target="bash test.sh", moved=False, error=False):
+    """명령을 백그라운드로 보낸 bash 호출. moved 면 포그라운드로 돌다 넘어간 것이다."""
+    if moved:
+        return [tool_call(n, target), tool_result(n, False, f"[backgrounded as {jobs[0]} (incoming message)]",
+                                                  **{"async": {"state": "running", "jobId": jobs[0], "type": "bash"}})]
+    body = "FAIL a\n\n[exit code 1]" if error else "(no output, exit code 0)"
+    listed = "".join(f"\n- `proc://{job}` -- run; output: `proc://{job}/streams`" for job in jobs)
+    return [tool_call(n, target), tool_result(n, error, f"{body}\n\nBackground jobs from this command:{listed}",
+                                              backgroundJobs=[{"id": job, "label": f"label {job[0]}"} for job in jobs])]
+
+
+def waited(n, *jobs):
+    """`wait` 의 결과. jobs 는 (id, 상태, 실패 본문)이다."""
+    sections = "\n\n".join(
+        f"### {job} [bash] \u2014 {status}\nLabel: run\nDelivery: delivered by this wait.\n"
+        + (f"Error: {body}\nOutput: local://{n}.log" if body else "```\nok\n```") for job, status, body in jobs)
+    details = [{"id": job, "type": "bash", "status": status, "label": f"label {job[0]}", "durationMs": 1003,
+                **({"errorText": body.split("\n")[0]} if body else {})} for job, status, body in jobs]
+    return [tool_call(f"w{n}", "", "wait"), tool_result(f"w{n}", False, f"## Completed ({len(jobs)})\n\n{sections}", "wait", jobs=details)]
+
+
+def async_result(n, *jobs):
+    """기다리지 않은 job 의 결과. jobs 는 (id, 상태, 본문)이다."""
+    if len(jobs) == 1:
+        body = f"Background job {jobs[0][0]} (run) has completed.\nResume your work using the result below.\n{jobs[0][2]}"
+    else:
+        body = f"{len(jobs)} background jobs have completed. Resume your work using the results below.\n\n" + "\n\n".join(
+            f"\u2500\u2500 Job {job} (run) \u2500\u2500\n{text}" for job, _, text in jobs)
+    return [{"type": "custom_message", "customType": "async-result", "timestamp": iso(),
+             "content": f"<system-notice>\n{body}\nOutput: local://{n}.log\n</system-notice>",
+             "details": {"jobs": [{"jobId": job, "type": "bash", "status": status, "label": f"label {job[0]}", "durationMs": 1007}
+                                  for job, status, _ in jobs]}}]
+
+
 class OmpStateTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -177,6 +211,50 @@ class OmpStateTests(unittest.TestCase):
         self.assertEqual(self.judged(twice + [message("user", "continue")] + once), (False, False))
         self.assertEqual(self.judged(twice + [incoming] + once), (False, False))
         self.assertEqual(self.judged(twice + [message("user", "[Wait interrupted by message]", steering=True)] + once), (True, True))
+
+    def test_background_failures_count_for_the_launching_call(self):
+        by_wait = [entry for n in range(3) for entry in
+                   launched(n, f"sleep-{n}") + waited(n, (f"sleep-{n}", "failed", "exit 3\nboom")) + edit_ok(f"e{n}")]
+        self.assertEqual(self.judged(by_wait), (True, True))
+        self.assertIn("bash | bash test.sh | tool_error | exit 3 boom", self.read()["nonconvergent"])
+        by_async = [entry for n in range(3) for entry in
+                    launched(n, f"sleep-{n}", moved=True) + async_result(n, (f"sleep-{n}", "failed", "exit 3\nboom")) + edit_ok(f"e{n}")]
+        self.assertEqual(self.judged(by_async), (True, True))
+        self.assertEqual(self.judged(by_wait[:12] + by_async[10:]), (True, True))
+        self.assertEqual(self.judged(by_async + launched(4, "z") + async_result(4, ("z", "completed", "ok"))), (False, False))
+
+    def test_launch_itself_is_neither_success_nor_failure(self):
+        self.assertEqual(self.judged(fail_then_edit(["FAIL a"] * 3) + launched("bg", "j-1")), (True, True))
+        self.assertEqual(self.judged(fail_then_edit(["FAIL a"] * 3) + launched("bg", "j-1", moved=True)), (True, True))
+
+    def test_job_outcome_counts_once_for_the_latest_launch(self):
+        failed = ("j-1", "failed", "exit 3\nboom")
+        self.assertEqual(self.judged(launched(1, "j-1") + waited(1, failed) + async_result(1, failed) * 3), (False, False))
+        self.assertEqual(self.judged(async_result(1, failed) * 3), (False, False))
+        self.assertEqual(self.judged(launched(1, "j-1") + waited(1, ("j-1", "running", "")) * 3), (False, False))
+        reused = [entry for n in range(3) for entry in
+                  launched(n, "j-1", target=f"bash {n % 2}.sh") + async_result(n, failed)]
+        self.assertEqual(self.judged(reused), (True, False))
+        self.assertIn("bash | bash 0.sh", self.read()["premise"])
+
+    def test_jobs_of_one_call_are_counted_apart(self):
+        records = [entry for n in range(3) for entry in launched(n, f"a-{n}", f"b-{n}", f"c-{n}")
+                   + waited(n, (f"a-{n}", "completed", ""), (f"b-{n}", "failed", "exit 3\nboom"))
+                   + async_result(n, (f"c-{n}", "failed", "exit 4"))]
+        self.assertEqual(self.judged(records), (True, True))
+        records = [entry for n in range(3) for entry in launched(n, f"a-{n}", f"b-{n}")
+                   + async_result(n, (f"a-{n}", "completed", f"done {n}"), (f"b-{n}", "failed", "exit 3"))]
+        self.assertEqual(self.judged(records), (True, True))
+
+    def test_foreground_failure_with_a_background_job_is_a_failure(self):
+        records = [entry for n in range(3) for entry in
+                   launched(n, f"serve-{n}", target="serve & bash test.sh", error=True)
+                   + async_result(n, (f"serve-{n}", "failed", "exit 143"))]
+        self.assertEqual(self.judged(records), (True, True))
+
+    def test_job_launched_before_a_resume_counts_after_it(self):
+        records = launched("bg", "j-1") + [message("user", "continue")] + async_result(1, ("j-1", "failed", "FAIL a"))
+        self.assertEqual(self.judged(records + launched("bg2", "j-1") + async_result(2, ("j-1", "failed", "FAIL a"))), (True, False))
 
     def test_calls_that_never_ran_are_not_failures(self):
         aborted = "Tool was not executed because the run was aborted: Request was aborted."

@@ -70,6 +70,7 @@ def normalized(value):
     value = re.sub(r"\b\d+(?:\.\d+)? (?:ms|secs?|seconds?|mins?|minutes?|hours?)\b", "<TIME>", value)
     value = re.sub(r"(?:/tmp|/var/tmp)/[^\s'\"]+", "<TMP>", value)
     value = re.sub(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b", "<UUID>", value)
+    value = re.sub(r"\b(?:local|artifact|proc)://[^\s`]+", "<URI>", value)
     return re.sub(r"\s+", " ", value)
 
 
@@ -93,11 +94,8 @@ def tool_target(call):
     return normalized(json.dumps(args, sort_keys=True, ensure_ascii=True))
 
 
-def error_kind(message):
-    body = text(message.get("content", ""))
+def error_kind(body):
     low = body.lower()
-    if message.get("isError") is not True:
-        return None
     if "no such file" in low or "not found" in low:
         return "not_found"
     if "permission denied" in low:
@@ -109,17 +107,69 @@ def error_kind(message):
     return "tool_error"
 
 
+def dicts(value):
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def fields(entry, key):
+    value = entry.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def job_ids(details):
+    """이 호출이 백그라운드로 보낸 job 의 id 들."""
+    ids = [job.get("id") for job in dicts(details.get("backgroundJobs"))] + [fields(details, "async").get("jobId")]
+    return [str(job) for job in ids if job is not None]
+
+
+def waited_body(content, job):
+    """`wait` 가 낸 글에서 그 job 의 실패 본문만. details 의 errorText 는 종료 상태뿐이라 글에서 읽는다."""
+    section = re.search(r"^### %s \[.*?(?=^### |^## |\Z)" % re.escape(str(job.get("id"))), content, re.M | re.S)
+    error = text(job.get("errorText"))
+    at = section.group().find("Error: " + error) if section else -1
+    return error if at < 0 else section.group()[at + len("Error: "):].strip()
+
+
+def delivered_body(content, job):
+    """async-result 가 전한 글에서 그 job 의 결과 본문만."""
+    content = re.sub(r"\A\s*<system-notice>|</system-notice>\s*\Z", "", content)
+    named = re.search(r"^\u2500\u2500 Job %s\b[^\n]*\n(.*?)(?=^\u2500\u2500 Job |\Z)" % re.escape(str(job.get("jobId"))), content, re.M | re.S)
+    return (named.group(1) if named else content.partition("using the result below.\n")[2] or content).strip()
+
+
 class Streaks:
     """호출(도구, 대상)마다 같은 실패가 이어진 횟수. 가장 나중에 실패한 호출이 끝에 있다."""
 
     def __init__(self):
         self.calls = {}
+        self.jobs = {}
 
     def settle(self, call, failure):
         """호출 하나의 결과를 더한다. failure 는 (종류, 정규화한 본문)이고 성공이면 None 이다."""
         last, count = self.calls.pop(call, (None, 0))
         if failure is not None:
             self.calls[call] = (failure, count + 1 if failure == last else 1)
+
+    def resume(self):
+        self.calls = {}
+
+    def launch(self, call, ids):
+        for job in ids:
+            # 한 호출이 띄운 job 이 여럿이면 하나의 성공이 다른 것의 실패를 지우지 않게 이름표로 가른다
+            self.jobs[job] = (call, len(ids) > 1)
+
+    def forget(self, ids):
+        for job in ids:
+            self.jobs.pop(job, None)
+
+    def settle_job(self, job, job_id, body):
+        """끝난 job 의 결과를 그 id 를 가장 최근에 띄운 호출에 한 번만 더한다."""
+        if job.get("status") not in ("failed", "completed") or job_id not in self.jobs:
+            return
+        (tool, target), several = self.jobs.pop(job_id)
+        if several:
+            target = "%s [%s]" % (target, normalized(text(job.get("label"))))
+        self.settle((tool, target), (error_kind(body), normalized(body)) if job["status"] == "failed" else None)
 
     def latest(self, least):
         """least 번 이상 이어진 실패 가운데 가장 나중 것의 이름을 낸다."""
@@ -159,7 +209,10 @@ def agent(path, agent_id, after, expected):
                 raise ValueError("OMP transcript UTF-8 decode 오류") from exc
             stamp = epoch(entry.get("timestamp"))
             if entry.get("type") == "custom_message" and entry.get("customType") == "irc:incoming":
-                streaks = Streaks()
+                streaks.resume()
+            elif entry.get("type") == "custom_message" and entry.get("customType") == "async-result":
+                for job in dicts(fields(entry, "details").get("jobs")):
+                    streaks.settle_job(job, str(job.get("jobId")), delivered_body(text(entry.get("content")), job))
             if entry.get("type") != "message":
                 continue
             msg = entry.get("message", {})
@@ -184,7 +237,7 @@ def agent(path, agent_id, after, expected):
                             calls[str(call.get("id", call.get("toolCallId", "")))] = call
             elif role == "user":
                 if msg.get("steering") is not True:
-                    streaks = Streaks()
+                    streaks.resume()
                 body = text(msg.get("content", ""))
                 if re.search(r"soft budget:\s*\d+", body) and "Wrap up now" in body:
                     notice = body
@@ -194,8 +247,18 @@ def agent(path, agent_id, after, expected):
                 if call is None:  # 강제 중단이 돌리지 않은 호출도 짝 없는 오류 결과로 남는다
                     continue
                 key = (msg.get("toolName", call.get("name", "-")), tool_target(call))
-                kind = error_kind(msg)
-                streaks.settle(key, kind and (kind, normalized(text(msg.get("content", "")))))
+                body = text(msg.get("content", ""))
+                details = fields(msg, "details")
+                launched = job_ids(details)
+                if msg.get("isError") is True:  # 호출의 결과가 이미 났으니 함께 띄운 job 의 끝은 세지 않는다
+                    streaks.settle(key, (error_kind(body), normalized(body)))
+                    streaks.forget(launched)
+                elif launched:
+                    streaks.launch(key, launched)
+                else:
+                    streaks.settle(key, None)
+                for job in dicts(details.get("jobs")):
+                    streaks.settle_job(job, str(job.get("id")), waited_body(body, job))
     emit("rec", rec)
     emit("last", latest if latest is not None else "-")
     emit("reply", reply if reply is not None else "-", missing_timestamp)
