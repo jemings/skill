@@ -593,6 +593,14 @@ case_flight_busy_transcript_cwd() { # 기록 cwd 가 그 이슈의 worktree 면 
   expect_rc 0; expect_out_has '#5 BUSY'; expect_out_has "세션 peer-b 이 worktree $PWT 에서 일한다"
   peers_teardown
 }
+case_flight_maybe_then_busy() { # 앞선 근거가 MAYBE 여도 뒤의 BUSY 근거가 판정이 된다: Refs 만 있는 PR + 그 worktree 의 세션, Closes 가 있는 PR
+  peers_setup; live_pid
+  fake_session "$LIVE" peer-m sm "$PWT"
+  echo '[{"number":9,"title":"t","headRefName":"b9","body":"Refs #5\nRefs #6"},{"number":10,"title":"t","headRefName":"b10","body":"Closes #6"}]' > "$STUB_DATA/pr_list"
+  run_flight_at "$PREPO" --repo o/r 5 6
+  expect_rc 0; expect_out_has '#5 BUSY'; expect_out_has "세션 peer-m 이 worktree $PWT 에서 일한다"; expect_out_has '#6 BUSY'
+  rm -f "$STUB_DATA/pr_list"; peers_teardown
+}
 case_flight_busy_session_cwd() { # 세션 파일 cwd 가 그 이슈의 worktree 면 BUSY
   peers_setup; live_pid
   fake_session "$LIVE" peer-s ss2 "$PWT"
@@ -3414,6 +3422,7 @@ CASES=(
   'in-flight 7: 이 저장소 세션의 #75 -> FREE:case_flight_ask_same_repo_longer_number'
   'in-flight 7: repo 의 . 은 이스케이프:case_flight_ask_dot_in_repo'
   'in-flight 5: 세션 파일 cwd 가 worktree -> BUSY:case_flight_busy_session_cwd'
+  'in-flight 5 6: MAYBE 근거 뒤의 BUSY 근거 -> BUSY:case_flight_maybe_then_busy'
   'in-flight --release 5 -> 표시를 지운다:case_flight_release'
   'in-flight 5: name 이 빈 세션도 기록 cwd 로 BUSY:case_flight_empty_name_busy'
   'in-flight --peers: name 이 빈 세션은 이름 -, 기록 cwd:case_peers_empty_name_transcript'

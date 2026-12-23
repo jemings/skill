@@ -650,7 +650,7 @@ if [ "$mode" = peers ]; then
 fi
 
 verdict=FREE
-up() { case "$verdict:$1" in FREE:*|HELD:*) verdict=$1 ;; esac; }
+up() { case "$verdict:$1" in FREE:*|HELD:MAYBE|HELD:BUSY|MAYBE:BUSY) verdict=$1 ;; esac; }
 
 wt_lines=$(printf '%s\n' "$wt" | awk '/^worktree /{p=substr($0,10)} /^branch /{print p "\t" substr($0,19)} /^detached/{print p "\t-"}')
 
