@@ -8,14 +8,25 @@ import sys
 from datetime import datetime
 
 
+class NotWritten(ValueError):
+    """기다리면 생길 수 있는 기록: 파일이 없거나 header 줄까지 아직 쓰지 않았다."""
+
+
 def header(path, expected=None):
     if not path or not os.path.isabs(path):
         raise ValueError("PI_SESSION_FILE 은 절대경로여야 한다")
-    with open(path, encoding="utf-8") as stream:
+    with open(path, "rb") as stream:
         for line in stream:
             if not line.strip():
                 continue
-            item = json.loads(line)
+            try:
+                item = json.loads(line)
+            except ValueError as exc:
+                if line.endswith(b"\n"):
+                    raise
+                raise NotWritten(str(exc)) from exc
+            if not isinstance(item, dict):
+                raise ValueError("세션 header 가 아니다")
             if item.get("type") == "title":
                 continue
             if item.get("type") != "session" or not isinstance(item.get("id"), str):
@@ -23,7 +34,7 @@ def header(path, expected=None):
             if expected is not None and item["id"] != expected:
                 raise ValueError("session id 가 PI_SESSION_ID 와 다르다")
             return item
-    raise ValueError("세션 header 가 없다")
+    raise NotWritten("세션 header 가 없다")
 
 
 def child_record(parent, agent_id):
@@ -191,9 +202,15 @@ def agent(path, agent_id, after, expected):
     _result.clear()
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", agent_id) or agent_id.isdigit():
         raise ValueError("agent id 는 안전한 단일 path component 여야 합니다")
-    parent_header = header(path, expected)
+    try:
+        parent_header = header(path, expected)
+    except NotWritten as exc:  # 이 세션의 기록이 비었으면 기다려도 낫지 않는다
+        raise ValueError(str(exc)) from exc
     rec = child_record(path, agent_id)
-    child = header(rec)
+    try:
+        child = header(rec)
+    except FileNotFoundError as exc:
+        raise NotWritten(str(exc)) from exc
     parent_link = child.get("parentSession")
     same_session = child["id"] == parent_header["id"]
     linked = isinstance(parent_link, str) and os.path.realpath(parent_link) == os.path.realpath(path)
@@ -321,6 +338,9 @@ def main():
             result = agent(args.parent, args.agent, args.after, args.sid)
             for key, values in result.items():
                 print(f"{key}\t{values}")
+    except NotWritten as exc:
+        print(str(exc), file=sys.stderr)
+        return 5
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
         print(str(exc), file=sys.stderr)
         return 4

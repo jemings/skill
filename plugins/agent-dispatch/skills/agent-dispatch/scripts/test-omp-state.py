@@ -137,7 +137,7 @@ class OmpStateTests(unittest.TestCase):
         for value, ident in [("", "parent"), ("relative.jsonl", "parent"), (str(self.parent), "other")]:
             with self.assertRaises(ValueError):
                 omp.header(value, ident)
-        with self.assertRaises(FileNotFoundError):
+        with self.assertRaises(omp.NotWritten):
             self.read()
         self.child()
         self.assertEqual(self.read()["rec"], str(self.record()))

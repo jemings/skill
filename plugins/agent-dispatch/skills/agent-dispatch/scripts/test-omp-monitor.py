@@ -201,15 +201,63 @@ esac
         self.assertTrue(result.stdout.startswith("WORKING Implement122 "), result.stdout)
         self.assertRegex(result.stdout, r"\n    OMP budget notice \[budget notice\] .* \(--after 앞\)\n")
 
-    def test_check_min_ends_a_working_wait(self):
-        self.child()
-        self.append([self.fresh_message()])
+    def fake_clock(self):
+        """지금에서 시작해 가짜 sleep 만 앞으로 돌리는 시계. $SLEEP_APPEND 가 있으면 세 번째 잠에서 기록에 덧붙인다."""
         clock = self.root / "clock"
         clock.write_text(str(int(time.time())))
-        self.stub_sleep(f'printf "%s\\n" "$1" >> "$SLEEP_LOG"; echo $(( $(cat "{clock}") + $1 )) > "{clock}.new"; mv "{clock}.new" "{clock}"')
+        self.stub_sleep(f'printf "%s\\n" "$1" >> "$SLEEP_LOG"; echo $(( $(cat "{clock}") + $1 )) > "{clock}.new"; mv "{clock}.new" "{clock}"\n'
+                        '[ "$(wc -l < "$SLEEP_LOG")" != 3 ] || [ ! -f "$SLEEP_APPEND" ] || cat "$SLEEP_APPEND" >> "$SLEEP_RECORD"')
         date = self.bin / "date"
         date.write_text(f'#!/usr/bin/env bash\nif [ "$1" = +%s ]; then cat "{clock}"; else exec {shutil.which("date")} "$@"; fi\n')
         date.chmod(0o755)
+
+    def test_wait_holds_until_idle_min_for_a_record_not_written_yet(self):
+        header = fixtures.child_header(self.parent)
+        for started in (None, "", fixtures.TITLE[:20], fixtures.TITLE, header[:-30]):
+            if started is not None:
+                self.record().write_text(started)
+            self.fake_clock()
+            self.sleep_log.unlink(missing_ok=True)
+            result = self.flight("--agent", "Implement122", "--wait", "--interval", "250", "--idle-min", "10")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.sleeps(), ["250", "250", "100"], started)
+            self.assertTrue(result.stdout.startswith("UNKNOWN Implement122 - -\n    OMP 기록을 읽지 못했다("), result.stdout)
+            self.sleep_log.unlink()
+            result = self.flight("--agent", "Implement122")
+            self.assertTrue(result.stdout.startswith("UNKNOWN Implement122 - -\n    OMP 기록을 읽지 못했다("), result.stdout)
+            self.assertEqual(self.sleeps(), [])
+
+    def test_wait_goes_on_when_the_record_appears(self):
+        self.fake_clock()
+        self.sleep_append.write_text(fixtures.child_header(self.parent) + "".join(
+            json.dumps(entry) + "\n" for entry in fail_then_edit(["FAIL a"] * 3)))
+        result = self.flight("--agent", "Implement122", "--wait", "--interval", "60", "--idle-min", "10")
+        self.assertEqual(self.sleeps(), ["60"] * 3)
+        self.assertTrue(result.stdout.startswith("NONCONVERGENT Implement122 "), result.stdout)
+
+    def test_check_min_ends_a_wait_without_a_record(self):
+        self.fake_clock()
+        result = self.flight("--agent", "Implement122", "--wait", "--interval", "60", "--idle-min", "10", "--check-min", "1")
+        self.assertEqual(self.sleeps(), ["60"])
+        self.assertTrue(result.stdout.startswith("UNKNOWN Implement122 - -\n"), result.stdout)
+        self.assertTrue(result.stdout.endswith("\n    보고 확인 1분 경과\n"), result.stdout)
+
+    def test_wait_ends_at_once_for_a_record_that_waiting_cannot_fix(self):
+        self.stub_sleep("exit 1")
+        broken = {"부모가 다르다": fixtures.child_header("/elsewhere.jsonl"), "깨진 header": '{"type":"session","ver\n', "header 가 아니다": '{"type":"message"}\n'}
+        for name, content in broken.items():
+            self.record().write_text(content)
+            result = self.flight("--agent", "Implement122", "--wait", "--interval", "1")
+            self.assertTrue(result.stdout.startswith("UNKNOWN Implement122 - -\n"), (name, result.stdout))
+        self.record().unlink()
+        self.parent.write_text("")
+        result = self.flight("--agent", "Implement122", "--wait", "--interval", "1")
+        self.assertTrue(result.stdout.startswith("UNKNOWN Implement122 - -\n"), result.stdout)
+
+    def test_check_min_ends_a_working_wait(self):
+        self.child()
+        self.append([self.fresh_message()])
+        self.fake_clock()
         result = self.flight("--agent", "Implement122", "--wait", "--interval", "600", "--idle-min", "90", "--check-min", "60")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.sleeps(), ["600"] * 6)

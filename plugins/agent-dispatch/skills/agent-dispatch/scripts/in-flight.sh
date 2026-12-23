@@ -70,7 +70,8 @@
 # claim 은 ${AGENT_DISPATCH_STATE_DIR:-$CFG/agent-dispatch}/claims 에 둔다.
 #
 # OMP 는 PI_SESSION_FILE 의 절대경로 부모 header 와 PI_SESSION_ID 를 확인한 뒤 ${PI_SESSION_FILE%.jsonl}/<agent id>.jsonl 을 읽는다
-# (없으면 부모 기록 옆의 <agent id>.jsonl).
+# (없으면 부모 기록 옆의 <agent id>.jsonl). OMP 는 하위 agent 의 첫 응답 때 기록을 만드니, --wait 는 기록이 없거나 header 를 쓰는 중이면
+# 감시를 건 때부터 --idle-min 분까지 기다리고 그래도 없으면 UNKNOWN 으로 끝난다.
 # 값이 비거나 불일치하면 OMP UNKNOWN 이고 다른 하네스로 넘기지 않는다. 자기 claim 은 live PID/procStart 와
 # `omp session lease --json -- <PI_SESSION_ID>` 로 확인하고, 다른 OMP 는 claim 과 lease 확인 가능한 범위만 본다.
 # 되풀이는 호출(도구, 대상)별로 센다. 같은 실패(종류와 본문. 소요 시간, 시각, 임시 경로는 뺀다)가 세 번 이어지면 판정이 NONCONVERGENT 이고,
@@ -279,11 +280,12 @@ opencode_record() {
   done <<<"$res"
 }
 
+# omp_record -- 못 읽으면 UNKNOWN 블록을 내고 실패한다. 아직 쓰지 않은 기록(기다리면 생길 수 있다)이면 5, 그 밖은 1 이다
 omp_record() {
   local res rc=0 k v line
   [ -n "${PI_SESSION_FILE:-}" ] || { printf 'UNKNOWN %s - -\n    PI_SESSION_FILE 이 비어 파일 감시를 지원하지 않는다\n' "$agent"; return 1; }
   res=$(omp_helper agent "$PI_SESSION_FILE" "$agent" "$after" "${PI_SESSION_ID:-}" 2>&1) || rc=$?
-  if [ "$rc" != 0 ]; then printf 'UNKNOWN %s - -\n    OMP 기록을 읽지 못했다(%s)\n' "$agent" "${res:-세션 파일 부재 또는 부모/session 불일치}"; return 1; fi
+  if [ "$rc" != 0 ]; then printf 'UNKNOWN %s - -\n    OMP 기록을 읽지 못했다(%s)\n' "$agent" "${res:-세션 파일 부재 또는 부모/session 불일치}"; [ "$rc" = 5 ] || rc=1; return $rc; fi
   rec="$PI_SESSION_FILE#$agent" rec_row="- $rec"
   while IFS= read -r line; do
     IFS=$'\t' read -r k v _ <<< "$line"
@@ -326,13 +328,14 @@ shell_pid_state() {
   if [ "$m" = 1 ] && [ "$2" != - ] && [ "$s" -ge "$2" ]; then echo 살아 있음; else echo '판정 불가(재사용 가능)'; fi
 }
 
-# judge_agent -- 판정 블록을 낸다. --wait 를 끝낼 OMP 사건(되풀이, 예산, API 오류. --after 를 주면 그 뒤의 것만)이 있으면 10 을 돌려준다
+# judge_agent -- 판정 블록을 낸다. --wait 를 끝낼 OMP 사건(되풀이, 예산, API 오류. --after 를 주면 그 뒤의 것만)이 있으면 10,
+# 하위 OMP 기록을 아직 쓰지 않았으면 11 을 돌려준다
 judge_agent() {
   local omp_notice= omp_stop= wake= omp_told=' (--after 앞)'
   local rec rec_row= rec_note= err= reply= now out_rows rows row t latest base age verdict mins o p n c
   local -a outs=() ev=() shell_pids=()
   now=$(date +%s)
-  case $HARNESS in opencode) opencode_record || return 0 ;; omp) omp_record || return 0 ;; *) claude_record || return 0 ;; esac
+  case $HARNESS in opencode) opencode_record || return 0 ;; omp) omp_record || return $(( $? == 5 ? 11 : 0 )) ;; *) claude_record || return 0 ;; esac
   out_rows=$(stat_rows ${outs[@]+"${outs[@]}"} | clamp_rows "$now")
   rows=$({ printf '%s\n' "$rec_row"; path_rows; } | clamp_rows "$now"; printf '%s\n' "$out_rows")
   row=$(printf '%s\n' "$rows" | usable_rows | latest_row)
@@ -397,11 +400,14 @@ if [ $has_agent = 1 ]; then
   [ $check_given = 0 ] || [ $wait_mode = 1 ] || die "--check-min 은 --wait 와 함께 쓴다"
   command -v jq >/dev/null || die "jq 가 필요하다"
   check_at=$(( now + check_min * 60 ))
+  record_by=$(( now + idle_min * 60 ))
   while :; do
-    woken=0
+    woken=0 pause=$interval
     block=$(judge_agent) || woken=$?
-    if [ $wait_mode = 0 ] || [ $woken = 10 ] || [ "${block%% *}" != WORKING ]; then printf '%s\n' "$block"; exit 0; fi
-    pause=$interval
+    if [ $woken = 11 ]; then left=$(( record_by - $(date +%s) )); [ $left -ge "$pause" ] || pause=$left; fi
+    if [ $wait_mode = 0 ] || [ $woken = 10 ] || [ "$pause" -le 0 ] || { [ $woken != 11 ] && [ "${block%% *}" != WORKING ]; }; then
+      printf '%s\n' "$block"; exit 0
+    fi
     if [ $check_given = 1 ]; then
       left=$(( check_at - $(date +%s) ))
       if [ $left -le 0 ]; then printf '%s\n    보고 확인 %s분 경과\n' "$block" "$check_min"; exit 0; fi
