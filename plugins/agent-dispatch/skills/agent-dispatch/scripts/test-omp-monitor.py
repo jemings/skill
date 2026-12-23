@@ -306,6 +306,7 @@ esac
         result = self.flight("--agent", "Implement122", "--wait", "--interval", "1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stdout.startswith("NONCONVERGENT Implement122 "), result.stdout)
+        self.assertRegex(result.stdout, r"\n    NONCONVERGENT bash \| bash test\.sh .* -- 같은 실패 두 번에 전제 점검, 이 판정에서 오케스트레이터가 확인; 중단하지 않음\n")
 
     def test_working_and_recovery_after_nonconvergence(self):
         self.child()

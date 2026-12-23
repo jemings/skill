@@ -312,7 +312,7 @@ omp_record() {
   done <<< "$res"
   case $rec_note in NONCONVERGENT*)
     case $wake in
-      *' nonconvergent '*) rec_note+=" -- 같은 실패 두 번에 전제 점검, 이 판정에서 사람에게 보고; 중단하지 않음" ;;
+      *' nonconvergent '*) rec_note+=" -- 같은 실패 두 번에 전제 점검, 이 판정에서 오케스트레이터가 확인; 중단하지 않음" ;;
       *) rec_note+=$omp_told ;;
     esac ;;
   esac
