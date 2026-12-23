@@ -281,6 +281,9 @@ class OmpStateTests(unittest.TestCase):
                    launched(n, f"serve-{n}", target="serve & bash test.sh", error=True)
                    + async_result(n, (f"serve-{n}", "failed", "exit 143"))]
         self.assertEqual(self.judged(records), (True, True))
+        reused = launched("old", "j-1", target="bash old.sh") + launched("new", "j-1", error=True) + async_result(1, ("j-1", "failed", "FAIL a"))
+        again = launched("again", "j-2", target="bash old.sh") + async_result(1, ("j-2", "failed", "FAIL a"))
+        self.assertEqual(self.judged(reused + again), (False, False))
 
     def test_job_launched_before_a_resume_counts_after_it(self):
         records = launched("bg", "j-1") + [message("user", "continue")] + async_result(1, ("j-1", "failed", "FAIL a"))
