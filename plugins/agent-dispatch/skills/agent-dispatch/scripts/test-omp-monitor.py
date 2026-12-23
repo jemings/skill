@@ -14,7 +14,7 @@ fixture_loader = spec_from_file_location("_omp_test_fixtures", Path(__file__).wi
 fixtures = module_from_spec(fixture_loader)
 fixture_loader.loader.exec_module(fixtures)
 OmpStateTests = fixtures.OmpStateTests
-tool_pair = fixtures.tool_pair
+tool_pair, fail_then_edit = fixtures.tool_pair, fixtures.fail_then_edit
 
 SCRIPTS = os.path.dirname(__file__)
 
@@ -173,6 +173,13 @@ esac
         result = self.flight("--agent", "Implement122")
         self.assertNotIn("API 오류", result.stdout)
 
+    def test_wait_ends_at_the_third_failure_with_edits_between(self):
+        self.child()
+        self.append(fail_then_edit(["FAIL a"] * 3))
+        result = self.flight("--agent", "Implement122", "--wait", "--interval", "1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith("NONCONVERGENT Implement122 "), result.stdout)
+
     def test_working_and_recovery_after_nonconvergence(self):
         self.child()
         self.append([self.fresh_message()])
@@ -181,7 +188,7 @@ esac
         self.append(tool_pair(1) + tool_pair(2) + tool_pair(3))
         result = self.flight("--agent", "Implement122")
         self.assertIn("NONCONVERGENT Implement122", result.stdout)
-        self.assertIn("bash | a.sh", result.stdout)
+        self.assertIn("bash | bash test.sh", result.stdout)
         self.append(tool_pair(4, error=False, value="ok"))
         result = self.flight("--agent", "Implement122")
         self.assertNotIn("NONCONVERGENT", result.stdout)
