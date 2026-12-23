@@ -201,12 +201,16 @@ def agent(path, agent_id, after, expected):
     api = None
     calls = {}
     streaks = Streaks()
-    with open(rec, encoding="utf-8") as stream:
+    with open(rec, "rb") as stream:
         for line in stream:
             try:
                 entry = json.loads(line)
-            except UnicodeDecodeError as exc:
-                raise ValueError("OMP transcript UTF-8 decode 오류") from exc
+            except ValueError:
+                if line.endswith(b"\n"):
+                    raise
+                break  # 쓰는 중인 끝 줄
+            if not isinstance(entry, dict):
+                raise ValueError("OMP 기록의 줄이 JSON object 가 아니다")
             stamp = epoch(entry.get("timestamp"))
             if entry.get("type") == "custom_message" and entry.get("customType") == "irc:incoming":
                 streaks.resume()

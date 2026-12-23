@@ -149,6 +149,22 @@ class OmpStateTests(unittest.TestCase):
         with self.assertRaises(json.JSONDecodeError):
             self.read("broken")
 
+    def test_line_being_written_is_skipped_only_at_the_end(self):
+        for partial in (b'{"type":"message","timest', '{"type":"message","text":"\ud55c'.encode()[:-1], b"{"):
+            self.child()
+            self.append([message("assistant", "one", 1767225600)])
+            with self.record().open("ab") as out:
+                out.write(partial)
+            self.assertEqual(self.read()["last"], "1767225600")
+            with self.record().open("ab") as out:
+                out.write(b"\n")
+            with self.assertRaises(ValueError):
+                self.read()
+        self.child()
+        with self.record().open("a") as out:
+            out.write(json.dumps(message("assistant", "no newline yet", 1767225601)))
+        self.assertEqual(self.read()["last"], "1767225601")
+
     def test_two_same_failures_premise_then_three_nonconvergent(self):
         for count, warning in [(1, False), (2, True), (3, True)]:
             name = f"count{count}"
