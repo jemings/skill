@@ -332,6 +332,8 @@ class OmpStateTests(unittest.TestCase):
         for tool, arguments in different.items():
             self.assertEqual(self.judged(attempts(tool, *arguments)), (False, False), tool)
             self.assertEqual(self.judged(attempts(tool, *[arguments[0]] * 3)), (True, True), tool)
+        across = [entry for n, tool in enumerate(("read", "grep", "find")) for entry in call_pair(n, tool, {"path": "src/a"})]
+        self.assertEqual(self.judged(across), (False, False))
         same = [{**lsp, "timeout": 10 * n, "i": f"try {n}"} for n in range(3)]
         self.assertEqual(self.judged(attempts("lsp", *same)), (True, True))
         self.assertEqual(self.judged(attempts("bash", *[{"command": "make", "timeout": n} for n in range(3)])), (True, True))
