@@ -214,13 +214,16 @@ def failed_by_unit(call, is_error, details, cwd):
     일부라도 고친 파일에는 diff 가 있다. 고친 파일이 하나면 details 가 그 파일의 결과다."""
     if call.tool not in FILE_TOOLS:
         return dict.fromkeys(call.counted, is_error)
-    failed = {}
-    for file in dicts(details.get("perFileResults")):
+    results = dicts(details.get("perFileResults"))
+    if not results:
+        return dict.fromkeys(call.counted, is_error and not details.get("diff"))
+    failed = dict.fromkeys(call.counted, False)  # 결과는 ~ 나 local:// 를 푼 경로로 적혀 부른 이름과 다를 수 있다
+    for file in results:
         rejected = not file.get("diff") and bool(file.get("rejected") or file.get("isError"))
         for path in (file.get("sourcePath"), file.get("path")):
             if isinstance(path, str):
                 failed[file_at(path, cwd)] = rejected
-    return failed or dict.fromkeys(call.counted, is_error and not details.get("diff"))
+    return failed
 
 
 class Failure(NamedTuple):

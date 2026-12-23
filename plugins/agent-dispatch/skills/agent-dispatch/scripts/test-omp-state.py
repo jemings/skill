@@ -435,6 +435,13 @@ class OmpStateTests(unittest.TestCase):
         records = self.edits("a.sh", "a.sh") + self.edits("b.sh", "b.sh") + patch_pair(9, ["a.sh", "c.sh"], moved, error=False)
         self.assertEqual(self.judged(records), (False, False))
 
+    def test_a_changed_file_named_otherwise_in_the_result_did_not_fail(self):
+        for name, resolved in (("~/a.sh", "/home/me/a.sh"), ("local://a.md", "/home/me/.omp/local/a.md")):
+            for other in (file_result("/repo/b.sh", True), file_result("/repo/b.sh", False, rejected="Operation 1 did not match")):
+                details = {"diff": "+1|new", "perFileResults": [file_result(resolved, True), other]}
+                changed = patch_pair(3, [name, "b.sh"], details, error="rejected" in other)
+                self.assertEqual(self.judged(self.edits(name, name) + changed + self.edits(name)), (False, False), (name, other))
+
     def test_headers_quoted_in_the_new_text_are_not_edited_files(self):
         quoted = {
             "sloppy": "@@:open %s\n@@:find\nold\n@@:rep\n*** Update File: same.sh\n[same.sh#1A2B]\n# same.sh\n @@:open same.sh\n\\@@:open same.sh",
