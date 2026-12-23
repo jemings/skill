@@ -74,15 +74,34 @@ def identity(path, expected):
     emit("sid", header(path, expected)["id"])
 
 
+TEMP_PATH = re.compile(r"(?<![\w.~}-])/(?:var/)?tmp(?:/[\w.@%+~-]+)+")
+# 사람이 고른 이름: 낱말, 번호, 해시
+CHOSEN = r"(?:[A-Z]?[a-z]{2,}(?:[A-Z][a-z]{2,})*\d*|[A-Z]+\d*|[a-z]?\d+|[0-9a-f]+)(?![A-Za-z0-9])"
+# 임시 이름을 만드는 도구마다, 남길 앞부분 뒤에 실행마다 바뀌는 부분
+RANDOM_NAMES = [re.compile(pattern) for pattern in (
+    r"(/tmp\.)(?!%s)[A-Za-z0-9]{6,}(?!\w)" % CHOSEN,  # mktemp
+    r"([-.])(?!%s)[A-Za-z0-9]{6}(?=/|\.?$)" % CHOSEN,  # mktemp <이름>.XXXXXX, Node mkdtemp
+    r"(/tmp)(?!_[a-z_]*\d*(?!\w))[a-z0-9_]{8}(?!\w)",  # Python tempfile
+    r"(/Test\w*?)\d{1,10}(?=/\d{3}(?!\w))",  # Go T.TempDir
+    r"(/pytest-of-[^/]+/pytest-)\d+(?!\w)",
+)]
+
+
+def without_random_names(path):
+    for name in RANDOM_NAMES:
+        path = name.sub(r"\1<TMP>", path)
+    return path
+
+
 def normalized(value):
     # 줄:칸(12:34)과 가를 수 없어 초 없는 시각은 날짜가 붙은 것만 지운다. 통과/실패 개수는 진전의 흔적이라 남긴다
     value = re.sub(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?", "<TIME>", value)
     value = re.sub(r"(?<![\w:.])\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?(?![\w:])", "<TIME>", value)
     value = re.sub(r"\b(?:\d+(?:\.\d+)?(?:ms|[u\u00b5\u03bc]s|ns|[smh]))+\b", "<TIME>", value)
     value = re.sub(r"\b(?:\d+:)?\d+(?:\.\d+)? (?:ms|[u\u00b5\u03bc]s|ns|s(?!-)|secs?|seconds?|mins?|minutes?|hours?)\b", "<TIME>", value)
-    value = re.sub(r"\b((?:duration|elapsed)(?:_?(?:ms|s|secs?|seconds))?[\"']?\s*[:=]?\s*)\d+(?:\.\d+)?\b", r"\1<TIME>", value)
-    value = re.sub(r"\btmp\.(?=[a-z]*[A-Z0-9])[A-Za-z0-9]{6,}\b|(?<![\w.])tmp[a-z0-9_]{8}(?!\w)", "<TMP>", value)
-    value = re.sub(r"\b(pytest-of-[^/\s]+/pytest)-\d+", r"\1-<N>", value)
+    value = re.sub(r"\b((?:duration|elapsed)(?:_?(?:ms|s|secs?|seconds)[\"']?(?:\s*[:=])?|[\"']?\s*[:=])\s*)\d+(?:\.\d+)?\b", r"\1<TIME>", value, flags=re.I)
+    value = TEMP_PATH.sub(lambda path: without_random_names(path.group()), value)
+    value = re.sub(r"\(pid \d+\)", "(pid <N>)", value)
     value = re.sub(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b", "<UUID>", value)
     value = re.sub(r"\b(?:local|artifact|proc)://[^\s`]+", "<URI>", value)
     return re.sub(r"<TIME>(?: <TIME>)+", "<TIME>", re.sub(r"\s+", " ", value))
@@ -101,7 +120,7 @@ FILE_TOOLS = ("edit", "apply_patch", "write")
 
 def authored_path(raw):
     """머리줄에 적힌 경로. 따옴표로 묶은 것은 JSON 문자열이고, 묶지 않은 것 뒤의 all 은 경로가 아니다."""
-    raw = re.sub(r"\s+all$", "", raw.strip(), flags=re.I)
+    raw = re.sub(r"(?<!\s)\s+all$", "", raw.strip(), flags=re.I)
     if raw.startswith('"'):
         try:
             return json.loads(raw)
@@ -147,7 +166,7 @@ def magic_paths(rows):
 def patched_paths(source):
     """edit 의 input 이 고치려는 파일들. OMP 19.8.9 의 형식은 첫 파일 머리줄로 가른다. 뒤에 나온 다른 형식의 머리줄은 본문이다."""
     rows = [row.rstrip("\r") for row in source.lstrip("\ufeff").split("\n")]
-    first = next((row for row in rows if not re.fullmatch(r"\s*(?:<<['\"]?EOF['\"]?|\*{3}[ \t]+Begin Patch)?\s*", row, re.I)), "")
+    first = next((row for row in rows if not re.fullmatch(r"<<['\"]?EOF['\"]?|\*{3}[ \t]+Begin Patch|", row.strip(), re.I)), "")
     for paths in (sloppy_paths, retired_sloppy_paths, apply_patch_paths, hashline_paths, magic_paths):
         if paths([first]):
             return list(dict.fromkeys(paths(rows)))

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local unit tests for the streaming OMP JSONL adapter."""
 import importlib.util
+import itertools
 import json
 import tempfile
 import time
@@ -231,31 +232,53 @@ class OmpStateTests(unittest.TestCase):
                        ["FAIL a\n[INFO] Total time:  1.234 s", "FAIL a\n[INFO] Total time:  0.998 s", "FAIL a\n[INFO] Total time:  01:02 min"],
                        ["FAIL a\n# duration_ms 1.234", "FAIL a\n# duration_ms 0.998", "FAIL a\n# duration_ms 12"],
                        ['FAIL a "duration": 1.2', 'FAIL a "duration": 33', 'FAIL a "duration": 0.4'],
+                       ['FAIL a "durationMs": 12', 'FAIL a "durationMs": 9', 'FAIL a "durationMs": 130'],
+                       ["FAIL a elapsed=1.2", "FAIL a elapsed=33", "FAIL a elapsed=0.4"],
                        ["FAIL a 12\u00b5s", "FAIL a 1.5\u03bcs", "FAIL a 3 \u00b5s"],
                        ["FAIL a in 58.1s", "FAIL a in 1m 2.5s", "FAIL a in 1 min 3 s"],
                        ["FAIL a in 3 seconds", "FAIL a in 1.5 seconds", "FAIL a in 12 seconds"],
                        ["09:00:01 FAIL a", "09:01:59.123 FAIL a", "10:00:00 FAIL a"],
                        ["2026-12-22T09:00:08.034Z FAIL a", "2026-12-22 09:00:09 FAIL a", "2026-12-23T01:02:03+09:00 FAIL a"]):
-            self.assertEqual(self.judged(fail_then_edit(values)), (True, True), values)
+            with self.subTest(values[0]):
+                self.assertEqual(self.judged(fail_then_edit(values)), (True, True))
         for values in (["9 failed", "8 failed", "7 failed"], ["3 s-expressions bad", "2 s-expressions bad", "1 s-expressions bad"],
-                       ["duration test: 9 failed", "duration test: 8 failed", "duration test: 7 failed"]):
-            self.assertEqual(self.judged(fail_then_edit(values)), (False, False), values)
+                       ["duration test: 9 failed", "duration test: 8 failed", "duration test: 7 failed"],
+                       ["elapsed 9 failed", "elapsed 8 failed", "elapsed 7 failed"]):
+            for pair in itertools.combinations(values, 2):
+                with self.subTest(pair):
+                    self.assertEqual(self.judged(fail_then_edit(pair)), (False, False))
         self.assertEqual(self.judged(fail_then_edit(["a.sh:12:34: bad", "a.sh:13:34: bad", "a.sh:14:34: bad"])), (False, False))
 
     def test_only_the_random_part_of_a_path_is_not_part_of_a_failure(self):
         for values in (["/tmp/tmp.aB3dE6gH1j/a.sh: bad", "/tmp/tmp.Zk29fQwErT/a.sh: bad", "/tmp/tmp.X1y2Z3/a.sh: bad"],
                        ["/tmp/tmpab12cd34/a.py", "/tmp/tmp_x9kq0zz/a.py", "/tmp/tmpqwertyui/a.py"],
                        ["/tmp/pytest-of-me/pytest-7/test_a0", "/tmp/pytest-of-me/pytest-8/test_a0", "/tmp/pytest-of-me/pytest-12/test_a0"],
+                       ["/tmp/app-jqUJho/x: bad", "/tmp/app-RWuG80/x: bad", "/tmp/app-b3KdPz/x: bad"],
+                       ["in '/var/tmp/foo.aB3dE6'", "in '/var/tmp/foo.Zk29fQ'", "in '/var/tmp/foo.X1y2Z3'"],
+                       ["cwd=/tmp/wt/my.app-jqUJho.", "cwd=/tmp/wt/my.app-RWuG80.", "cwd=/tmp/wt/my.app-b3KdPz."],
+                       ["/tmp/TestA1234567/001/x", "/tmp/TestA998456/001/x", "/tmp/TestA4294967295/001/x"],
+                       ["server (pid 174000) gone", "server (pid 98) gone", "server (pid 1740021) gone"],
                        ["id 0f8fad5b-d9cb-469f-a165-70867728950e bad", "id 7c9e6679-7425-40de-944b-e07fc1f90ae7 bad", "id 16FD2706-8BAF-433B-82EB-8C7FADA847DA bad"],
                        ["see local://0.log", "see local://1.log", "see local://2.log"]):
-            self.assertEqual(self.judged(fail_then_edit(values)), (True, True), values)
+            with self.subTest(values[0]):
+                self.assertEqual(self.judged(fail_then_edit(values)), (True, True))
         for values in (["/tmp/wt/a.sh: bad", "/tmp/wt/b.sh: bad", "/tmp/wt/c.sh: bad"],
                        ["/tmp/tmp.aB3dE6gH1j/a.sh: bad", "/tmp/tmp.aB3dE6gH1j/b.sh: bad", "/tmp/tmp.aB3dE6gH1j/c.sh: bad"],
                        ["/tmp/tmpab12cd34/a.py", "/tmp/tmpab12cd34/b.py", "/tmp/tmpab12cd34/c.py"],
                        ["/tmp/pytest-of-me/pytest-7/test_a", "/tmp/pytest-of-me/pytest-7/test_b", "/tmp/pytest-of-me/pytest-7/test_c"],
                        ["tmp.config bad", "tmp.output bad", "tmp.result bad"], ["tmp_file bad", "tmp_dirs bad", "tmp_logs bad"],
+                       ["tmp_fixture bad", "tmp_results bad", "tmp_outputs bad"],
+                       ["/tmp/tmp_fixture/a", "/tmp/tmp_results/a", "/tmp/tmp_outputs/a"], ["/tmp/tmp_case_01", "/tmp/tmp_case_02", "/tmp/tmp_case_03"],
+                       ["/tmp/tmp.config", "/tmp/tmp.output", "/tmp/tmp.README"],
+                       ["/tmp/app-config/x", "/tmp/app-server/x", "/tmp/app-Router/x"], ["/tmp/wt/test-case01", "/tmp/wt/test-case02", "/tmp/wt/test-case03"],
+                       ["/tmp/a-FooBar", "/tmp/a-FooBaz", "/tmp/a-fooBar"], ["/tmp/run-202612", "/tmp/run-202611", "/tmp/run-v20261"],
+                       ["/tmp/wt-3fa9c1/x", "/tmp/wt-7be20d/x", "/tmp/wt-90ac4e/x"], ["/tmp/TestA1/x", "/tmp/TestA2/x", "/tmp/TestA3/x"],
+                       ["/tmp/TestA123456/001/x", "/tmp/TestA123456/001/y", "/tmp/TestB123456/001/x"],
+                       ["/srv/app-jqUJho/x", "/srv/app-RWuG80/x", "/srv/app-b3KdPz/x"], ["./tmp/app-jqUJho", "./tmp/app-RWuG80", "./tmp/app-b3KdPz"],
                        ["id 0f8fad5b bad", "id 7c9e6679 bad", "id 16fd2706 bad"]):
-            self.assertEqual(self.judged(fail_then_edit(values)), (False, False), values)
+            for pair in itertools.combinations(values, 2):
+                with self.subTest(pair):
+                    self.assertEqual(self.judged(fail_then_edit(pair)), (False, False))
 
     def test_target_is_compared_exactly(self):
         def attempts(tool, *arguments, error=True):
