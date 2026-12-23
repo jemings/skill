@@ -28,8 +28,8 @@ description: >-
 필요한 스킬(mattpocock-skills): `grilling`, `domain-modeling`, `tdd`, `diagnosing-bugs`. 목록에 플러그인 접두어가
 붙어 있으면 그 이름(`mattpocock-skills:tdd`)으로 부른다. 서브에이전트가 직접 부른다.
 
-Claude Code 밖의 하네스(스크립트 경로에 `CLAUDE_SKILL_DIR` 변수가 그대로 보이면)는 그 변수를 "Base directory for this skill" 줄의
-경로로 바꾸고 `references/harnesses.md` 대로 읽는다.
+Claude Code 밖의 하네스(스크립트 경로에 `CLAUDE_SKILL_DIR` 변수가 그대로 보이면)는 그 변수를 "Base directory for this skill" 줄(OMP 는
+`[Skill directory: <경로>]` 줄)의 경로로 바꾸고 `references/harnesses.md` 대로 읽는다.
 
 **스크립트**(`${CLAUDE_SKILL_DIR}/scripts/`). 확정적인 일은 손으로 하지 말고 이것으로 한다. 각 스크립트의 `-h` 가
 인자와 출력의 정본이다.
@@ -38,7 +38,7 @@ Claude Code 밖의 하네스(스크립트 경로에 `CLAUDE_SKILL_DIR` 변수가
 |---|---|---|
 | `frontier.sh` | 범위 질의 + 담당 필터. 이슈마다 READY/BLOCKED/OTHERS. 막힘은 blocked_by 링크와 본문 맨 앞의 선행 줄 둘 다(본문이면 5열에 사유) | 1, 9 |
 | `preflight.sh` | 준비 | 0 |
-| `in-flight.sh` | 다른 세션이 쥐었는지 판정(BUSY/MAYBE/HELD/FREE), claim/release, `--where`, `--peers`, `--agent`(서브에이전트 정체 판정 WORKING/STALLED/UNKNOWN, `--wait` 로 감시) | 0, 1, 5, 6, 7 |
+| `in-flight.sh` | 다른 세션이 쥐었는지 판정(BUSY/MAYBE/HELD/FREE), claim/release, `--where`, `--peers`, `--agent`(서브에이전트 판정 WORKING/STALLED/NONCONVERGENT/UNKNOWN, `--wait` 로 감시) | 0, 1, 5, 6, 7 |
 | `pr-check.sh` | PR 모양: 열림, draft(`--draft`), 대상, HEAD 일치, 깨끗한 트리, 충돌, `Closes #N`, 금지, 필수 trailer, 금지 경로. 증거 판정: 판정 줄(`--verdict`), 이어 받기(`--carry`/`--may-touch`), CI(HEAD), 이력 -> EVIDENCE OK/FAIL, RERUN, WAIT | 7 |
 | `temp-tree.sh` | 던져 둘 사본(detached worktree) 만들기와 지우기, `relocate`(정체한 agent 의 worktree 옮기기). 의존성 symlink, 사본 venv(uv), 복사, 표식 파일 | 7, 리뷰어, 구현자 |
 | `mutate.sh` | 변이 하나를 걸고 시험을 돌린 뒤 되돌린다. KILLED/SURVIVED | 7, 리뷰어 |
@@ -47,27 +47,28 @@ Claude Code 밖의 하네스(스크립트 경로에 `CLAUDE_SKILL_DIR` 변수가
 
 ## 실행 전반의 원칙
 
-- **한 번에 이슈 하나**(기본): 한 이슈를 착륙까지 가져간 뒤 다음 이슈의 구현을 보낸다. 넣자마자 base 가 바뀌므로 겹치는
-  PR 의 따라잡기와 재검수가 생기지 않고, 사용 한도에도 덜 걸린다. 사람이 병렬을 허락하면 계약서가 바꾸는 파일이 겹치지
+- **한 번에 이슈 하나**(기본): 한 이슈를 착륙까지 가져간 뒤 다음 이슈의 구현을 보낸다. 사람이 병렬을 허락하면 계약서가 바꾸는 파일이 겹치지
   않는 이슈만 함께 보낸다. grilling(읽기만 한다)은 frontier 전체를 함께 보내도 된다.
 - **놀지 않는다**: 서브에이전트를 기다리는 동안 그 결과에 기대지 않는 일(다음 이슈의 계약, 이슈 등록, 정리)을 한다.
   "결과가 오면 알리겠다"로 턴을 끝내는 것은 남은 일이 정말 전부 그 결과에 걸려 있을 때뿐이고, 무엇이 걸렸는지 한 줄로
   밝힌다.
-- **서브에이전트의 알림과 감시**: "자기 백그라운드 일을 기다린다"(백그라운드 대기)는 그것만으로 정상이 아니다. 그
-  기다림은 끝날 수 없는 것일 수 있다(떼어 띄운 실행, 참이 될 수 없는 폴링 루프). 살아 있는 프로세스는 일하는 증거가
-  아니다. 판정은 흔적(그 agent 의 기록, 기록에 나온 task 출력, worktree 와 scratch 아래 파일)으로 한다.
-  - **감시를 건다**: 백그라운드 대기 알림을 받았는데 그 agent 의 감시가 없으면 아래를 `run_in_background` 로 걸고
-    진행 목록 그 줄에 `감시 <task id>` 를 적는다. 처음 걸 때는 `--after` 없이 건다. 감시는 agent 마다 하나다.
+- **서브에이전트의 알림과 감시**: "자기 백그라운드 일을 기다린다"(백그라운드 대기)는 알림도, 살아 있는 프로세스도 일하는
+  증거가 아니다(참이 될 수 없는 폴링 루프일 수 있다). 판정은 흔적(그 agent 의 기록, 기록에 나온 task 출력, worktree 와
+  scratch 아래 파일)으로 한다.
+  - **감시를 건다**: 서브에이전트를 띄우거나 이어 하기를 보내면 알림을 기다리지 않고 바로 아래를 `run_in_background` 로 걸고
+    진행 목록 그 줄에 `감시 <task id>, 확인 <지금 epoch>` 을 적는다. 이어 하기면 `references/waking.md` 의 "이어 하기의 감시"
+    대로 `--after` 를 붙인다. 감시는 agent 마다 하나다.
     `--path` 에는 그 agent 가 쓰는 곳만 준다: 구현자는 그 이슈의 worktree 와 scratch, grilling, 리뷰어, 재실행 서브에이전트는
     자기 scratch 만 준다. 같은 때 도는 agent 는 scratch 를 나눈다(`<N>`, `<N>-rv`, `<N>-run`).
     ```sh
-    bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --agent <id> --path <그 agent 가 쓰는 곳>... --wait
+    bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --agent <id> --path <그 agent 가 쓰는 곳>... --wait --check-min 60
     ```
-    알림을 받으면 감시와 함께 같은 명령을 `--wait` 없이 한 번 돌려 그 판정 줄을 보고의 근거로 쓴다(알림만 보고
+    알림을 받으면 같은 명령을 `--wait --check-min 60` 없이 한 번 돌려 그 판정 줄을 보고의 근거로 쓴다(알림만 보고
     "기다리는 중"이라고 쓰지 않는다. `STALLED` 면 곧바로 `references/waking.md` 의 "깨운다"로 간다).
-    감시가 `STALLED` 나 `UNKNOWN` 으로 끝나면 [`references/waking.md`](references/waking.md) 대로 한다.
-    서브에이전트의 리포트가 오면 그 agent 의 감시 task 를 `TaskStop` 하고 `감시 없음` 으로 적는다. 멈춘 task 의 알림은 무시한다. 감시는
-    지켜보기(`wait-prs.sh`, 9단계)와 따로 센다.
+    감시가 끝나면 `references/waking.md` 의 "감시가 끝났다" 대로 한다.
+    서브에이전트의 리포트가 오면 그 agent 의 감시 task 를 `TaskStop` 하고 `감시 없음` 으로 적는다. 멈춘 task 의 알림은 무시한다.
+  - **1시간 확인**: 1시간 이상 보고가 없거나 판정이 `NONCONVERGENT` 면 서브에이전트의 상황을 `references/waking.md` 의
+    "1시간 확인" 대로 확인하고, 판단과 근거를 보고에 적는다. 멈출지는 네가 정한다.
   - **리포트 뒤의 알림**: 리포트를 받은 agent 의 알림이 오면 [`references/waking.md`](references/waking.md) 의 "리포트 뒤의 알림" 대로 한다.
   - **사용 한도, API 오류**: 판정의 근거 줄에 `API 오류` 가 있거나 사용 한도나 API 오류로 멈추면 [`references/waking.md`](references/waking.md) 의 "사용 한도, API 오류"
     대로 한다. 너도 시험, diff, 서브에이전트 로그는 파일로 받아 판정 줄과 요약만 읽는다(7단계 3항 (a) 와 같다).
@@ -104,6 +105,8 @@ Claude Code 밖의 하네스(스크립트 경로에 `CLAUDE_SKILL_DIR` 변수가
   되돌려도 같은 지적이 풀리지 않는다고 판단했다. `SendMessage` 로는 등급을 바꿀 수 없으니 새로 띄우고 이어 하기 줄(6단계)을 채운다. 그 줄의
   `Failed premise` 칸에(grilling 이면 grill-brief 의 한 칸 올린 grilling 줄에) **실패한 전제**(앞 시도가 기댄 가정과 그것이 틀렸다는
   증거)를 적는다. 같은 전제로 다시 시작하지 않게.
+  - 상태 블록의 `모델` 줄에서 다음 등급의 모델이 지금과 같으면, 이 스킬 어디서든 올리는 대신 `references/harnesses.md` 의
+    "모델이 같을 때" 대로 계약을 더 좁은 조각으로 나눠 새 agent 에 보낸다.
   - Fix 결과에 그 Fix 를 보내던 때의 PR HEAD 에 없던 `blocker`/`major` 가 나오거나, 이 실행에서 넣은 결함 수정이 새 결함을 들였다고
     밝혀지면 [`references/regression.md`](references/regression.md) 대로 한다.
 - **사람에게 넘긴다**: 올려 보낸 뒤에도 같은 이유로 막혔거나 이미 가장 높은 등급이다. `ready-for-human` 으로 옮기고
@@ -125,10 +128,11 @@ bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --where
 저장소 규칙(`CLAUDE.md`/`AGENTS.md`), 이슈 트래커와 triage 라벨 문서, 용어집, ADR, 사용자의 상시 선호(메모리)를 읽고
 이 실행의 값을 정해 상태 블록에 적는다.
 
-- **라벨**: `needs-triage`/`ready-for-agent`/`ready-for-human` 의 실제 문자열.
+- **라벨**: `needs-triage`/`ready-for-agent`/`ready-for-human` 의 실제 문자열. `references/setup.md` 의
+  "라벨과 범위 질의 준비" 대로 확인하고, 없는 라벨은 쓰기 전에 묻는다.
 - **범위**: `지도 #<M>`, 또는 조건 하나(상태 라벨은 넣지 않는다 -- 1단계 규칙이 상태를 가른다).
-- **담당**: `gh api user --jq .login`. 범위는 이 사용자의 이슈(assignee 가 없고 이 사용자가 등록했거나, 이 사용자가
-  assignee)로 좁힌다. 사람이 조건에 담당을 정하면 `frontier.sh --anyone` 을 쓰고 조건에 담는다.
+- **담당**: `gh api user --jq .login`. 범위는 이 사용자의 이슈로 좁힌다. 사람이 조건에 담당을 정하면
+  `frontier.sh --anyone` 을 쓰고 조건에 담는다.
 - **base**: 규칙이 정한 브랜치, 아니면 기본 브랜치.
 - **착륙**, **병합**: [`references/landing.md`](references/landing.md) 의 "착륙, 병합 값" 대로 정한다.
 - **모양 규칙**, **사본 준비**: [`references/setup.md`](references/setup.md) 대로 정한다.
@@ -143,9 +147,9 @@ bash "${CLAUDE_SKILL_DIR}/scripts/frontier.sh" --repo <owner>/<repo> (--map <M> 
 ```
 
 `READY` 가운데 `needs-triage` 인 것과, `ready-for-agent` 인데 열린 PR 이 없는 것이 이번 frontier 다(`멈춤 계약` 이면 `references/contract.md` 의 "인계" 대로 거른다).
-진행 목록에 있는 이슈, 사람이 범위에서 뺀 이슈, 이 실행이 인계한 이슈는 뺀다. `OTHERS` 는 넣지 않고, 지도 실행이면 마지막 보고에 `담당 밖(...)` 으로 적는다.
+진행 목록에 있는 이슈, 사람이 범위에서 뺀 이슈, 이 실행이 인계한 이슈는 뺀다. `OTHERS` 는 넣지 않는다.
 
-`BLOCKED` 는 열린 blocked_by 링크, 또는 본문 맨 앞(첫 비어 있지 않은 5줄)의 `선행: #N` 줄이 가리키는 열린 이슈 때문이다. 본문 선행이면 5열에 `선행 #K(본문)` 이 오고, 링크가 하나도 없으면 `, 링크 없음` 이 붙는다. 그 이슈는 보고의 막힘에 `선행 #K(본문)` 으로 적는다(링크를 자동으로 걸지 않는다).
+`BLOCKED` 는 보고의 막힘에 적는다. 5열에 `선행 #K(본문)` 이 있으면 그것을 적고, 링크를 자동으로 걸지 않는다.
 
 **누가 쥐었는지 본다**: `bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --repo <owner>/<repo> <N>...`
 
@@ -171,8 +175,8 @@ bash "${CLAUDE_SKILL_DIR}/scripts/frontier.sh" --repo <owner>/<repo> (--map <M> 
 
 **기다림에는 깨울 사건이 있어야 한다**: 이슈 X 가 열린 이슈 K 를 기다리면, K 가 진행 목록에 있을 때만 X 의 줄에 "#K 를
 기다림"을 적고 남긴다. K 가 진행 목록 밖(사람 몫, 범위 밖, 남의 세션)이면 X 를 빼고 `--release` 하고 보고에
-`blocked_by #K`(본문 선행이면 `선행 #K(본문)`)로 적는다. 그래야 끝낼 조건이 참이 될 수 있다. 서브에이전트의 백그라운드
-대기를 기다릴 때 깨울 사건은 그 agent 의 감시(`in-flight.sh --agent --wait`, "서브에이전트의 알림과 감시")다.
+`blocked_by #K`(본문 선행이면 `선행 #K(본문)`)로 적는다. 서브에이전트를 기다릴 때 깨울 사건은
+그 agent 의 감시(`in-flight.sh --agent --wait`)다.
 
 어느 계약서에도 들지 않는 결함의 재현(명령과 출력)이 있으면 [`references/run-issues.md`](references/run-issues.md) 의 "실행 중에 낸 이슈를 넣는다" 대로 이슈를 낸다.
 같은 손 절차를 두 번째 하려 하면 그 파일의 "저장소 도구를 공용화한다" 대로 한다.
@@ -224,7 +228,7 @@ grilling 에도 `<세션 scratchpad>/<N>` 를 scratch 로 정해 지시문의 `<
 모른다).
 
 **scratch**: 이슈마다 scratch 디렉터리 `<세션 scratchpad>/<N>` 를 정해 지시문의 `<scratch>` 로 넘기고 진행 목록 그 줄에
-`scratch <경로>` 로 적는다. 로그, 임시 스크립트, 사본은 그 안에 남는다. 감시의 `--path` 는 "서브에이전트의 알림과 감시" 의
+`scratch <경로>` 로 적는다. 감시의 `--path` 는 "서브에이전트의 알림과 감시" 의
 `--path` 문장대로 준다. 이어 하기로 새로 띄울 때도 같은 scratch 를 넘긴다.
 
 **이어 하기**: 이미 PR, worktree 가 있는 이슈는 그 서브에이전트에게 `SendMessage` 로 후속 요청(Fix, 따라잡기, Next PR)을
@@ -274,7 +278,7 @@ worktree, PR 이 생기지 않게 한다.
 받아들인 계약 안의 `blocker`/`major` 가 없다 / 완료 기준이 채워졌다(보정한 것은 댓글이 있다) / 계약 대조와 재현이
 맞다. 단 `references/inspection.md` 의 판단 절이 **다음 PR 첫 할 일** 로 넘긴 지적은, 착륙 기록에 `판단:` 줄이 있으면 받아들인 `blocker`/`major` 로 치지 않는다. 깨끗하면 8단계로 간다.
 
-**걸림**: 1~7의 걸린 것을 모두 모아 Fix 를 **한 번에** 보낸다(단계 `수정`). 고쳐 오면 1항부터 다시 한다. Fix 결과가 새 결함을 들였다고 판정되면(`references/regression.md`) 다음 Fix 는 한 칸 올려 다시 보낸다(`references/regression.md` 의 올림 한 번 규칙대로). Fix 나 따라잡기
+**걸림**: 1~7의 걸린 것을 모두 모아 Fix 를 **한 번에** 보낸다(단계 `수정`). 고쳐 오면 1항부터 다시 한다. Fix 결과가 새 결함을 들였다고 판정되면 다음 Fix 는 `references/regression.md` 대로 보낸다. Fix 나 따라잡기
 뒤에는 **기본이 재리뷰다**(사용자 결정 2026-11-24).
 Fix 나 따라잡기가 돌아오면 [`references/inspection.md`](references/inspection.md) 의 "닫힌 예외와 재리뷰" 대로 재리뷰를 띄우거나 기계 재검사로 끝낸다.
 
@@ -307,8 +311,8 @@ Fix 나 따라잡기가 돌아오면 [`references/inspection.md`](references/ins
 꼴은 [`references/reporting.md`](references/reporting.md) 대로다. 보고 직전에 `frontier.sh` 를 다시 돌려 그 꼴에 들지 않는 이슈가 있으면 1단계 갈래를 나눈다.
 
 서브에이전트가 **일하는 중**이라고 쓰려면 그 직전에 `in-flight.sh --agent <id>` 를 그 agent 의 감시와 같은 `--path` 로
-`--wait` 없이 한 번 돌려 그 판정 줄(`WORKING ...`)을 근거로 싣는다. 커밋, 로그 mtime, PR, 살아 있는 프로세스만으로
-일한다고 쓰지 않는다. `STALLED` 면 보고 전에 `references/waking.md` 의 "깨운다" 대로 깨운다.
+`--wait` 없이 한 번 돌려 그 판정 줄(`WORKING ...`)을 근거로 싣는다. 커밋, 로그 mtime, PR, 프로세스는 그
+근거가 아니다. `STALLED` 면 보고 전에 `references/waking.md` 의 "깨운다" 대로 깨운다.
 
 **지켜보기**는 사람이 넣어야 하는 PR(`NEEDS_HUMAN`)과, 범위 안의 이슈를 막는 남의 PR 이 있을 때만 건다. 방법과 일마다의
 처리는 [`references/watching.md`](references/watching.md) 에 있다.
@@ -333,10 +337,10 @@ Fix 나 따라잡기가 돌아오면 [`references/inspection.md`](references/ins
 범위에서 뺀 이슈: #<x>[(인계)] | 없음
 지켜보기: task <id> -- #<PR> ... | 없음
 진행 목록:
-  #<x> grilling, agent <id>, scratch <경로>, 감시 <task id|없음>[, 깨움 <epoch>]
+  #<x> grilling, agent <id>, scratch <경로>, 감시 <task id|없음>[, 확인 <epoch>[(진전 없음)]][, 깨움 <epoch>]
   #<y> 사람 답, Q<k>
   #<y> 사람 답(모아 둠), Q<k>
-  #<z> 수정, agent <id>, <등급>(올림 0|1), 리뷰한 SHA <sha|없음>, 검수한 SHA <sha|없음>, 리뷰어 <id|없음>[, 리뷰어 scratch <경로>][, 재실행 scratch <경로>], worktree <경로>, scratch <경로>, 감시 <task id|없음>[, 깨움 <epoch>], PR #<d>[, 범위 밖 버그][, 유발 #<n>(PR #<p>)]
+  #<z> 수정, agent <id>, <등급>(올림 0|1), 리뷰한 SHA <sha|없음>, 검수한 SHA <sha|없음>, 리뷰어 <id|없음>[, 리뷰어 scratch <경로>][, 재실행 scratch <경로>], worktree <경로>, scratch <경로>, 감시 <task id|없음>[, 확인 <epoch>[(진전 없음)]][, 깨움 <epoch>], PR #<d>[, 범위 밖 버그][, 유발 #<n>(PR #<p>)]
   #<w> 구현 대기[, #<K> 를 기다림][, 범위 밖 버그][, 유발 #<n>(PR #<p>)]
 물어 둔 세션: #<n> -> <이름> | 없음
 ```
