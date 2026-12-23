@@ -40,7 +40,7 @@ usage() { awk 'NR >= 2 { if ($0 !~ /^#/) exit; print }' "$0" | sed 's/^# \{0,1\}
 [ $# -ge 1 ] || { usage >&2; exit 2; }
 cmd=$1; shift
 case $cmd in -h|--help) usage; exit 0 ;; add|remove|relocate) ;; *) die "add, remove, relocate 가운데 하나다: $cmd" ;; esac
-main=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}')
+main=$(git worktree list --porcelain | awk '/^worktree / && !n++ {print substr($0,10)}')
 [ -n "$main" ] || die "git 저장소 안에서 돌려라"
 rec() { echo "$(git -C "$1" rev-parse --absolute-git-dir)/temp-tree-links"; }  # 사본의 git 디렉터리 안 -- 작업 트리를 더럽히지 않는다
 marker() { echo "$(git -C "$1" rev-parse --absolute-git-dir)/temp-tree-relocated"; }

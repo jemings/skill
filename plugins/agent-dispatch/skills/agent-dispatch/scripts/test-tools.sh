@@ -779,6 +779,14 @@ t_tree_refuses() {
   run temp-tree.sh add "$T/tmp2" main --link nope; expect_rc 2; expect_gone "$T/tmp2"
   mkdir "$T/plain"; run temp-tree.sh remove "$T/plain"; expect_rc 2
 }
+t_tree_many_worktrees() { # worktree 목록이 파이프 버퍼보다 길어도 주 체크아웃을 찾는다(git 이 SIGPIPE 로 죽어 exit 141 이 되지 않는다)
+  setup_repo; mkdir "$T/stub"
+  awk 'BEGIN { for (i = 0; i < 5000; i++) printf "worktree /fake/%d\nHEAD 0000000000000000000000000000000000000000\nbranch refs/heads/f%d\n\n", i, i }' > "$T/stub/more"
+  printf '%s\n' '#!/bin/sh' "'$(command -v git)' \"\$@\" || exit" "[ \"\$*\" != 'worktree list --porcelain' ] || exec cat '$T/stub/more'" > "$T/stub/git"
+  chmod +x "$T/stub/git"
+  PATH="$T/stub:$PATH" run temp-tree.sh add "$T/tmp1" main
+  expect_rc 0; expect_last "$(cd "$T" && pwd -P)/tmp1"
+}
 # uv 스텁(UVBIN 을 PATH 앞에 둔 경우에만 보인다). 호출마다 $ST/uv_calls 에 인자, cwd, UV_PROJECT_ENVIRONMENT, uv.lock 내용을 남기고
 # .venv/pyvenv.cfg 를 만든다. $ST/uv_fail 이 있으면 exit 1. stdout 에도 한 줄 낸다(마지막 줄 계약을 지키는지 본다).
 UVBIN=$ROOT/uvbin; mkdir -p "$UVBIN"
@@ -1693,7 +1701,7 @@ check_ci_off check_ci_pass check_ci_skipped check_ci_fail check_ci_running check
 check_ci_empty check_ci_priority check_ci_expect check_ci_args check_ci_wait check_ci_wait_head_moved check_ci_wait_head_unreadable check_ci_query
 check_ci_red_ok check_ci_red_pass check_ci_red_unusable check_ci_red_ancestor check_ci_red_not_first check_ci_red_base_tip check_ci_red_colon check_ci_red_args check_ci_red_wait
 check_revert_pair_ok check_revert_pair_differs check_revert_pair_unusable
-check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses
+check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses tree_many_worktrees
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_label_read_failure preflight_unreadable_repo preflight_named_labels preflight_query_boundaries preflight_map_fails_before_pipeline
