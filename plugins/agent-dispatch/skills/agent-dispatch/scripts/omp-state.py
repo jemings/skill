@@ -181,6 +181,10 @@ def edited_files(args):
     return patched_paths(source) if isinstance(source, str) else []
 
 
+def file_at(path, cwd):
+    return ("<file>", os.path.normpath(os.path.join(cwd, path)))
+
+
 def called(tool, call, cwd):
     """기록의 toolCall 을 되풀이를 세는 호출로 읽는다. 파일을 고치는 호출은 내용이 아니라 고치려는 파일마다 세고,
     그 밖은 의도 `i` 와 `timeout` 을 뺀 인자 전체를 그대로 견준다."""
@@ -193,12 +197,25 @@ def called(tool, call, cwd):
     if isinstance(args, dict):
         files = edited_files(args) if tool in FILE_TOOLS else []
         if files:
-            places = dict.fromkeys(os.path.normpath(os.path.join(cwd, path)) for path in files)
-            return Call(tool, ", ".join(files), tuple(("<file>", place) for place in places))
+            return Call(tool, ", ".join(files), tuple(dict.fromkeys(file_at(path, cwd) for path in files)))
         args = {key: value for key, value in args.items() if key not in ("i", "timeout")}
     exact = json.dumps(args, sort_keys=True, ensure_ascii=False)
     only = next(iter(args.values())) if isinstance(args, dict) and len(args) == 1 else args
     return Call(tool, only if isinstance(only, str) else exact, ((tool, exact),))
+
+
+def failed_by_unit(call, is_error, details, cwd):
+    """호출의 결과를 세는 단위마다 실패했는가로 가른다. 여러 파일 가운데 일부만 고친 edit 은 전체가 오류로 적히니 파일마다의 결과를 읽는다.
+    일부라도 고친 파일에는 diff 가 있다. 고친 파일이 하나면 details 가 그 파일의 결과다."""
+    if call.tool not in FILE_TOOLS:
+        return dict.fromkeys(call.counted, is_error)
+    failed = {}
+    for file in dicts(details.get("perFileResults")):
+        rejected = not file.get("diff") and bool(file.get("rejected") or file.get("isError"))
+        for path in (file.get("sourcePath"), file.get("path")):
+            if isinstance(path, str):
+                failed[file_at(path, cwd)] = rejected
+    return failed or dict.fromkeys(call.counted, is_error and not details.get("diff"))
 
 
 class Failure(NamedTuple):
@@ -279,16 +296,17 @@ class Work:
         self.failures = Counter()
         self.failing = {}
 
-    def settle(self, call, failure, at):
-        """호출 하나의 결과를 더한다. 성공이면 failure 가 None 이다."""
+    def settle(self, call, failed, body, at):
+        """호출 하나의 결과를 더한다. failed 는 세는 단위마다 실패했는가이고, 하나라도 실패했으면 실패한 호출이다."""
         self.outcomes[call.tool] += 1
+        failure = failure_of(body) if any(failed.values()) else None
         if failure is not None:
             self.failures[call.tool] += 1
         # 파일을 고치지 못한 본문은 고치려던 내용을 되비추어 번마다 다르다
         compared = None if call.tool in FILE_TOOLS else failure
-        for counted in call.counted:
+        for counted, unit_failed in failed.items():
             last = self.failing.pop(counted, None)
-            if failure is not None:
+            if unit_failed:
                 count = last.count + 1 if last and last.compared == compared else 1
                 shown = "%s | %s | %s | %s" % (call.tool, " ".join(call.target.split())[:500], failure.kind, failure.body[:500])
                 self.failing[counted] = Streak(compared, count, at, shown)
@@ -310,7 +328,7 @@ class Work:
         if several:
             label = text(job.get("label"))
             call = Call(call.tool, "%s [%s]" % (call.target, label), tuple((*counted, label) for counted in call.counted))
-        self.settle(call, failure_of(body) if job["status"] == "failed" else None, at)
+        self.settle(call, dict.fromkeys(call.counted, job["status"] == "failed"), body, at)
 
     def latest(self, least):
         """least 번 이상 이어진 실패 가운데 가장 나중 것이다."""
@@ -412,13 +430,12 @@ def agent(path, agent_id, after, expected):
                 body = text(msg.get("content", ""))
                 details = fields(msg, "details")
                 launched = job_ids(details)
-                if msg.get("isError") is True:  # 호출의 결과가 이미 났으니 함께 띄운 job 의 끝은 세지 않는다
-                    work.settle(call, failure_of(body), stamp)
-                    work.forget(launched)
-                elif launched:
+                is_error = msg.get("isError") is True
+                if launched and not is_error:
                     work.launch(call, launched)
-                else:
-                    work.settle(call, None, stamp)
+                else:  # 오류면 호출의 결과가 이미 났으니 함께 띄운 job 의 끝은 세지 않는다
+                    work.settle(call, failed_by_unit(call, is_error, details, cwd), body, stamp)
+                    work.forget(launched)
                 jobs = dicts(details.get("jobs"))
                 ids = [str(job.get("id")) for job in jobs]
                 for job in jobs:

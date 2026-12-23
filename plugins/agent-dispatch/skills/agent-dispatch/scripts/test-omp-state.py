@@ -75,6 +75,18 @@ def fail_then_edit(values, at=None):
             for entry in tool_pair(f"t{n}", value=value, at=at) + edit_ok(f"e{n}", at)]
 
 
+def file_result(path, changed, **fields):
+    """edit 결과의 파일 하나. 일부 연산이라도 들어간 파일은 rejected 가 있어도 diff 가 남는다."""
+    return {"path": path, "diff": "-1|old\n+1|new" if changed else "", "op": "update", **fields}
+
+
+def patch_pair(n, paths, details, error=True):
+    source = "".join(f"@@:open {path}\n@@:find\nold {n}\n@@:rep\nnew\n" for path in paths)
+    call, result = call_pair(n, "edit", {"input": source}, error, f"rejected {n}")
+    result["message"]["details"] = details
+    return [call, result]
+
+
 def label(job):
     """job 의 첫 글자로 갈리는 이름표. 갈리는 자리가 실패 본문에서라면 지울 무작위 이름이다."""
     return f"bash /tmp/tmp.{job[0]}B3dE6gH1j/run.sh"
@@ -379,6 +391,44 @@ class OmpStateTests(unittest.TestCase):
         self.assertEqual(self.judged(patch(1, "a.sh", "./a.sh") + patch(2, "a.sh", "/repo/a.sh")), (True, False))
         self.assertEqual(self.judged(patch(1, "a.sh", "b.sh") + patch(2, "b.sh", "a.sh") + patch(3, "a.sh", "b.sh", error=False)
                                      + patch(4, "a.sh", "b.sh")), (False, False))
+
+    def partly(self, n, changed, rejected):
+        """changed 는 고치고 rejected 는 거절한 edit. OMP 는 결과 전체를 오류로 적는다."""
+        files = [file_result(f"/repo/{path}", True) for path in changed]
+        files += [file_result(f"/repo/{path}", False, rejected="Operation 1 did not match") for path in rejected]
+        return patch_pair(n, [*changed, *rejected], {"diff": "+1|new", "rejected": "Operation 1 did not match", "perFileResults": files})
+
+    def test_a_partly_rejected_edit_is_settled_file_by_file(self):
+        partly = self.partly
+        healthy = partly(1, ["a.sh"], ["b.sh"]) + partly(2, ["a.sh"], ["c.sh"]) + partly(3, ["a.sh"], ["d.sh"])
+        self.assertEqual(self.judged(healthy), (False, False))
+        self.assertEqual(self.judged(self.edits("a.sh", "a.sh") + partly(3, ["a.sh"], ["b.sh"]) + self.edits("a.sh")), (False, False))
+        self.assertEqual(self.judged(partly(1, ["a.sh"], ["b.sh"]) + partly(2, ["c.sh"], ["b.sh"]) + partly(3, ["d.sh"], ["b.sh"])), (True, True))
+        self.assertEqual(self.load(partly(1, ["a.sh"], ["b.sh"])), "요청 1, 실패 edit 1/1")
+
+    def test_a_rejected_file_fails_even_when_the_whole_edit_is_not_an_error(self):
+        def described(n, changed, failed):
+            files = [file_result(f"/repo/{changed}", True), {"path": failed, "diff": "", "isError": True, "errorText": "no change"}]
+            call, result = call_pair(n, "edit", {"input": f"# {changed}\n- Try {n}.\n# {failed}\n- Try {n}."}, False, f"[{failed}] not applied")
+            result["message"]["details"] = {"diff": "+1|new", "perFileResults": files}
+            return [call, result]
+        self.assertEqual(self.judged([entry for n in range(3) for entry in described(n, "a.sh", "b.sh")]), (True, True))
+        self.assertEqual(self.judged(described(1, "a.sh", "b.sh") + described(2, "b.sh", "a.sh") + described(3, "a.sh", "b.sh")), (False, False))
+
+    def test_a_file_changed_only_in_part_did_not_fail(self):
+        rejected = "Operation 2 did not match"
+        alone = file_result("/repo/a.sh", True, rejected=rejected)  # 파일이 하나면 perFileResults 없이 details 가 그 파일의 결과다
+        among = {"diff": "+1|new", "rejected": rejected, "perFileResults": [alone, file_result("/repo/b.sh", True)]}
+        for paths, details in ((["a.sh"], alone), (["a.sh", "b.sh"], among)):
+            self.assertEqual(self.judged([entry for n in range(3) for entry in patch_pair(n, paths, details)]), (False, False))
+            self.assertEqual(self.judged(self.edits("a.sh", "a.sh") + patch_pair(3, paths, details) + self.edits("a.sh")), (False, False))
+        nothing = {"diff": "", "errorKind": "no_match"}
+        self.assertEqual(self.judged([entry for n in range(3) for entry in patch_pair(n, ["a.sh"], nothing)]), (True, True))
+
+    def test_a_moved_file_is_settled_under_both_names(self):
+        moved = {"diff": "+1|new", "perFileResults": [file_result("/repo/b.sh", True, sourcePath="/repo/a.sh"), file_result("/repo/c.sh", True)]}
+        records = self.edits("a.sh", "a.sh") + self.edits("b.sh", "b.sh") + patch_pair(9, ["a.sh", "c.sh"], moved, error=False)
+        self.assertEqual(self.judged(records), (False, False))
 
     def test_headers_quoted_in_the_new_text_are_not_edited_files(self):
         quoted = {
