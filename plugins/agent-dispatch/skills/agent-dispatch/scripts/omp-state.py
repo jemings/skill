@@ -120,19 +120,25 @@ def job_ids(details):
     return [str(job) for job in ids if job is not None]
 
 
-def waited_body(content, job):
+def section_of(content, job_id, ids, heading, closing):
+    """job_id 의 제목 뒤부터 다음 job 의 제목까지. job 의 출력에도 제목 꼴이 있을 수 있어 이 결과에 있는 id 의 제목만 경계로 본다."""
+    known = "|".join(re.escape(each) for each in ids)
+    return re.search(r"^%s.*?(?=^%s%s|\Z)" % (heading % re.escape(job_id), heading % ("(?:%s)" % known), closing), content, re.M | re.S)
+
+
+def waited_body(content, job, ids):
     """`wait` 가 낸 글에서 그 job 의 실패 본문만. details 의 errorText 는 종료 상태뿐이라 글에서 읽는다."""
-    section = re.search(r"^### %s \[.*?(?=^### |^## |\Z)" % re.escape(str(job.get("id"))), content, re.M | re.S)
+    section = section_of(content, str(job.get("id")), ids, r"### %s \[", r"|^## Still Running \(\d+\)$|^## Running Agents \(\d+\) ")
     error = text(job.get("errorText"))
     at = section.group().find("Error: " + error) if section else -1
     return error if at < 0 else section.group()[at + len("Error: "):].strip()
 
 
-def delivered_body(content, job):
+def delivered_body(content, job, ids):
     """async-result 가 전한 글에서 그 job 의 결과 본문만."""
     content = re.sub(r"\A\s*<system-notice>|</system-notice>\s*\Z", "", content)
-    named = re.search(r"^\u2500\u2500 Job %s\b[^\n]*\n(.*?)(?=^\u2500\u2500 Job |\Z)" % re.escape(str(job.get("jobId"))), content, re.M | re.S)
-    return (named.group(1) if named else content.partition("using the result below.\n")[2] or content).strip()
+    named = section_of(content, str(job.get("jobId")), ids, "\u2500\u2500 Job %s(?= \\(| \u2500\u2500)", "")
+    return (named.group().partition("\n")[2] if named else content.partition("using the result below.\n")[2] or content).strip()
 
 
 class Streaks:
@@ -214,8 +220,10 @@ def agent(path, agent_id, after, expected):
             if entry.get("type") == "custom_message" and entry.get("customType") == "irc:incoming":
                 streaks.resume()
             elif entry.get("type") == "custom_message" and entry.get("customType") == "async-result":
-                for job in dicts(fields(entry, "details").get("jobs")):
-                    streaks.settle_job(job, str(job.get("jobId")), delivered_body(text(entry.get("content")), job), stamp)
+                jobs = dicts(fields(entry, "details").get("jobs"))
+                ids = [str(job.get("jobId")) for job in jobs]
+                for job in jobs:
+                    streaks.settle_job(job, str(job.get("jobId")), delivered_body(text(entry.get("content")), job, ids), stamp)
             if entry.get("type") != "message":
                 continue
             msg = entry.get("message", {})
@@ -265,8 +273,10 @@ def agent(path, agent_id, after, expected):
                     streaks.launch(key, launched)
                 else:
                     streaks.settle(key, None, stamp)
-                for job in dicts(details.get("jobs")):
-                    streaks.settle_job(job, str(job.get("id")), waited_body(body, job), stamp)
+                jobs = dicts(details.get("jobs"))
+                ids = [str(job.get("id")) for job in jobs]
+                for job in jobs:
+                    streaks.settle_job(job, str(job.get("id")), waited_body(body, job, ids), stamp)
     emit("rec", rec)
     emit("last", latest if latest is not None else "-")
     emit("reply", reply if reply is not None else "-", missing_timestamp)

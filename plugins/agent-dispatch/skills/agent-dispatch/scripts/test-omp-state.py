@@ -281,6 +281,22 @@ class OmpStateTests(unittest.TestCase):
         self.assertEqual(self.judged(by_wait[:12] + by_async[10:]), (True, True))
         self.assertEqual(self.judged(by_async + launched(4, "z") + async_result(4, ("z", "completed", "ok"))), (False, False))
 
+    def test_job_body_is_not_cut_at_its_own_headings(self):
+        for own in ("## Results", "### summary", "### j-9 [x]", "\u2500\u2500 Job x \u2500\u2500"):
+            for deliver in (waited, async_result):
+                shrinking = [entry for n in range(3) for entry in launched(n, f"j-{n}")
+                             + deliver(n, (f"j-{n}", "failed", f"exit 1\n{own}\n{9 - n} failed"), (f"k-{n}", "failed", "exit 2"))]
+                self.assertEqual(self.judged(shrinking), (False, False), (own, deliver))
+                same = [entry for n in range(3) for entry in launched(n, f"j-{n}")
+                        + deliver(n, (f"j-{n}", "failed", f"exit 1\n{own}\n9 failed"), (f"j-{n}-x", "failed", f"exit {n}"))]
+                self.assertEqual(self.judged(same), (True, True), (own, deliver))
+
+    def test_wait_body_ends_before_what_is_still_running(self):
+        records = [entry for n in range(3) for entry in launched(n, f"j-{n}") + waited(n, (f"j-{n}", "failed", "exit 1\nboom"))]
+        for n, tail in enumerate(("## Still Running (1)\n\n- `k-1` [bash] \u2014 run \u2014 up 3s", "## Running Agents (1) \u2014 not job-backed\n\n- `A`", "")):
+            records[4 * n + 3]["message"]["content"][0]["text"] += "\n\n" + tail
+        self.assertEqual(self.judged(records), (True, True))
+
     def test_launch_itself_is_neither_success_nor_failure(self):
         self.assertEqual(self.judged(fail_then_edit(["FAIL a"] * 3) + launched("bg", "j-1")), (True, True))
         self.assertEqual(self.judged(fail_then_edit(["FAIL a"] * 3) + launched("bg", "j-1", moved=True)), (True, True))
