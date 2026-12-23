@@ -13,13 +13,14 @@ set -uo pipefail
 
 die() { echo "preflight: $*" >&2; exit 2; }
 usage() { awk 'NR >= 2 { if ($0 !~ /^#/) exit; print }' "$0" | sed 's/^# \{0,1\}//'; }
+need_arg() { [ $# -ge 2 ] || die "$1 에 값을 줘라"; }
 repo='' map='' query='' labels=needs-triage,ready-for-agent,ready-for-human
 while [ $# -gt 0 ]; do
   case $1 in
-    --repo) repo=${2:-}; shift 2 ;;
-    --map) map=${2:-}; shift 2 ;;
-    --query) query=${2:-}; shift 2 ;;
-    --labels) [ $# -ge 2 ] || die "--labels 에 값을 줘라"; labels=$2; shift 2 ;;
+    --repo) need_arg "$@"; repo=$2; shift 2 ;;
+    --map) need_arg "$@"; map=$2; shift 2 ;;
+    --query) need_arg "$@"; query=$2; shift 2 ;;
+    --labels) need_arg "$@"; labels=$2; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die "모르는 인자: $1" ;;
   esac

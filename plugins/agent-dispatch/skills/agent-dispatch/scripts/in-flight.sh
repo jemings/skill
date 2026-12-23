@@ -158,7 +158,7 @@ mode=check repo=
 has_agent=0 agent= paths=() idle_min=15 after=0 wait_mode=0 interval=60 interval_given=0 check_min=60 check_given=0 agent_only=
 while [ $# -gt 0 ]; do
   case $1 in
-    --repo) repo=${2:?}; shift 2 ;;
+    --repo) [ -n "${2:-}" ] || die "$1 에 값을 줘라"; repo=$2; shift 2 ;;
     --agent|--path|--idle-min|--after|--interval|--check-min)
       [ $# -ge 2 ] || die "$1 에 값을 줘라"
       case $1 in

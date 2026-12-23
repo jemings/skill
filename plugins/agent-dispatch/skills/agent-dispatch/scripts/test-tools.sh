@@ -1648,6 +1648,29 @@ t_missing_case_fn() {
   expect_rc 1; expect_has 'FAIL no such case: t_no_such_case 함수가 없다'; expect_not 'PASS no such case'; expect_has 'pass 0 fail 1'
 }
 
+# ---- 옵션 값
+# <스크립트> [앞 인자...] 뒤에 값을 받는 옵션을 마지막 인자로 준다. 새 옵션을 더하면 여기에도 더한다.
+expect_value_required() { # <옵션들> <스크립트> [앞 인자...]
+  local opts=$1 opt s; shift; s=$1; shift
+  for opt in $opts; do
+    ( cd "$T/repo" && timeout 5 bash "$SCRIPTS/$s" "$@" "$opt" ) >"$T/so" 2>"$T/se"; RC=$?; OUT=$(cat "$T/so"); ERR=$(cat "$T/se")
+    [ "$RC" = 2 ] || bad "$s $opt: exit 2 이어야 하는데 $RC (err: $ERR)"
+    case $ERR in *"$opt"*) ;; *) bad "$s $opt: stderr 에 옵션 이름이 없다: $ERR" ;; esac
+  done
+}
+t_value_missing() { # 값을 받는 옵션에 값이 없으면 그 이름을 든 오류로 exit 2 다(끝나지 않는 일이 없다)
+  setup_repo
+  expect_value_required '--repo --map --query --me' frontier.sh
+  expect_value_required '--map' frontier.sh --repo a/b
+  expect_value_required '--repo --map --query --labels' preflight.sh
+  expect_value_required '--file --from --to --from-file --to-file' mutate.sh
+  expect_value_required '--repo --agent --path --idle-min --after --interval --check-min' in-flight.sh
+  expect_value_required '--repo --interval --timeout --other --since' wait-prs.sh
+  expect_value_required '--repo --pr --sha --issue --evidence --base --via --method --close-stack --check --pre-merge --push-env' land.sh
+  expect_value_required '--repo --pr --worktree --base --sha --closes --forbid-trailer --require-trailer --forbid-path --ci-expect --ci-red --revert-pair --verdict --carry --no-rewrite --may-touch' pr-check.sh
+  expect_value_required '--link --copy --file --venv' temp-tree.sh add "$T/copy" HEAD
+}
+
 CASES='land_gh land_head_moved land_conflict land_unknown_then_ok land_needs_human land_needs_human_base_policy land_not_mergeable_conflict land_merge_fail land_gh_transient land_gh_transient_limit land_gh_retry_mergeable land_gh_rounds_arg land_gh_head_modified land_loop_head_modified land_method_squash land_method_explicit land_method_disallowed land_method_merge land_method_unreadable
 land_via land_via_fails land_via_not_merged land_stack land_keep land_cleanup land_args
 land_loop_retry land_loop_transient land_loop_check_fails land_loop_conflict land_loop_rebase_fails land_loop_base_fail_hook_error land_loop_base_fail_first_error land_loop_base_fail_no_cause land_loop_patch land_loop_rounds land_loop_push_env land_loop_needs_human land_loop_args land_loop_lease land_loop_merged_keeps_tip land_loop_transient_counts land_loop_delete_no_env land_loop_merge_commit land_loop_premerge_bad land_loop_rounds_arg land_loop_env land_loop_conflicting land_loop_term_on_push land_loop_term_on_poll land_loop_term_in_merge
@@ -1668,7 +1691,7 @@ tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_or
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_label_read_failure preflight_unreadable_repo preflight_named_labels preflight_query_boundaries preflight_map_fails_before_pipeline
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
-frontier_body_others_skip frontier_body_resolved frontier_body_fail missing_case_fn'
+frontier_body_others_skip frontier_body_resolved frontier_body_fail value_missing missing_case_fn'
 ran=0
 for c in $CASES; do
   label=${c//_/ }
