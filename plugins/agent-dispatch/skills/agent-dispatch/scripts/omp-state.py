@@ -75,23 +75,20 @@ def normalized(value):
 
 
 def tool_target(call):
-    if not isinstance(call, dict):
-        return "<no-target>"
+    """호출이 겨눈 것. 다른 파일의 실패가 한 호출로 모이지 않게 값을 그대로 쓴다. 겨눈 것을 적은 인자가 없으면 의도 `i` 를 뺀 전체다."""
     args = call.get("arguments", call.get("args", {}))
     if isinstance(args, str):
         try:
             args = json.loads(args)
         except json.JSONDecodeError:
-            return normalized(args)
+            return args
     if not isinstance(args, dict):
         return "<no-target>"
-    args = {key: value for key, value in args.items() if key != "i"}
-    for key in ("path", "filePath", "file", "command", "url", "target"):
-        if isinstance(args.get(key), str):
-            return normalized(args[key])
-    if len(args) == 0:
-        return "<no-arguments>"
-    return normalized(json.dumps(args, sort_keys=True, ensure_ascii=True))
+    named = {key: args[key] for key in ("command", "cwd", "path", "paths", "filePath", "file", "pattern", "url") if args.get(key)}
+    if len(named) == 1 and isinstance(next(iter(named.values())), str):
+        return next(iter(named.values()))
+    named = named or {key: value for key, value in args.items() if key != "i"}
+    return json.dumps(named, sort_keys=True, ensure_ascii=False) if named else "<no-arguments>"
 
 
 def error_kind(body):
@@ -168,14 +165,14 @@ class Streaks:
             return
         (tool, target), several = self.jobs.pop(job_id)
         if several:
-            target = "%s [%s]" % (target, normalized(text(job.get("label"))))
+            target = "%s [%s]" % (target, text(job.get("label")))
         self.settle((tool, target), (error_kind(body), normalized(body)) if job["status"] == "failed" else None, at)
 
     def latest(self, least):
         """least 번 이상 이어진 실패 가운데 가장 나중 것의 (이름, 시각)을 낸다."""
         for (tool, target), ((kind, body), count, at) in reversed(list(self.calls.items())):
             if count >= least:
-                return "%s | %s | %s | %s" % (tool, target[:500], kind, body[:500]), at
+                return "%s | %s | %s | %s" % (tool, " ".join(target.split())[:500], kind, body[:500]), at
         return None
 
 

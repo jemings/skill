@@ -228,6 +228,25 @@ class OmpStateTests(unittest.TestCase):
             self.assertEqual(self.judged(fail_then_edit(values)), (True, True), values)
         self.assertEqual(self.judged(fail_then_edit(["a.sh:12:34: bad", "a.sh:13:34: bad", "a.sh:14:34: bad"])), (False, False))
 
+    def test_target_is_compared_exactly(self):
+        def attempts(tool, *arguments, error=True):
+            return [entry for n, args in enumerate(arguments) for entry in
+                    [message("assistant", [{"type": "toolCall", "id": f"call_{tool}{n}", "name": tool, "arguments": args}], stopReason="toolUse"),
+                     tool_result(f"{tool}{n}", error, "not found", tool)] + edit_ok(f"e{tool}{n}")]
+        for first, second, third in (("/tmp/wt/AGENTS.md", "/tmp/wt/docs/a.md", "/tmp/wt/src/z.py"), ("local://0.log", "local://1.log", "local://2.log")):
+            self.assertEqual(self.judged(attempts("read", {"path": first}, {"path": second}, {"path": third})), (False, False), first)
+            self.assertEqual(self.judged(attempts("read", *[{"path": first}] * 3)), (True, True), first)
+        for key in ("cwd", "path", "paths", "pattern", "url"):
+            varied = [{"command": "make", "pattern": "x", key: value} for value in ("/a", "/b", "/c")]
+            self.assertEqual(self.judged(attempts("any", *varied)), (False, False), key)
+        self.assertEqual(self.judged(attempts("edit", *[{"path": "b.sh", "edits": f"try {n}", "i": f"why {n}"} for n in range(3)])), (True, True))
+        self.assertEqual(self.judged(attempts("edit", *[{"input": f"a.sh\ntry {n}"} for n in range(3)])), (False, False))
+
+    def test_success_of_another_temporary_script_keeps_the_streak(self):
+        records = [entry for n in range(3) for entry in
+                   tool_pair(f"t{n}", "bash /tmp/wt/test.sh") + tool_pair(f"b{n}", "bash /tmp/wt/build.sh", False, "ok")]
+        self.assertEqual(self.judged(records), (True, True))
+
     def test_intent_argument_is_not_part_of_a_call(self):
         records = [entry for n in range(3) for entry in
                    [message("assistant", [{"type": "toolCall", "id": f"call_{n}", "name": "yield", "arguments": {"i": f"try {n}", "data": 1}}]),
