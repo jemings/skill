@@ -78,8 +78,13 @@ case "$1 $2" in
     esac ;;
   "api repos/"*labels/*)
     label=${2##*/}
-    if [ -f "$st/missing_labels" ] && grep -qx -- "$label" "$st/missing_labels"; then echo "gh: label $label not found" >&2; exit 1; fi
+    if [ -f "$st/missing_labels" ] && grep -qx -- "$label" "$st/missing_labels"; then echo '{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+    if [ -f "$st/fail_labels" ]; then echo '{"message":"Server Error","status":"502"}'; echo "gh: Server Error (HTTP 502)" >&2; exit 1; fi
+    label=$(printf '%s' "$label" | perl -pe 's/%([0-9A-F]{2})/chr hex $1/ge')
     echo "{\"name\":\"$label\"}" ;;
+  "api repos/o/r")
+    if [ -f "$st/missing_repo" ]; then echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+    echo '{"full_name":"o/r"}' ;;
   "api repos/o/r/issues/"[0-9]*)
     n=${2##*/}; [ -f "$st/issue_$n.json" ] || { echo "gh: issue $n not found" >&2; exit 1; }; cat "$st/issue_$n.json" ;;
   "api graphql")
@@ -1132,16 +1137,46 @@ t_preflight_ok() {
   RUN_DIR=$T run preflight.sh --repo o/r --map 141; RUN_DIR=''
   expect_rc 0; expect_called 'issue view 141 --repo o/r'; expect_called 'sub_issues?per_page=100'
 }
-t_preflight_missing_label() {
-  local miss=needs-triage
-  for miss in needs-triage ready-for-agent ready-for-human; do
+t_preflight_missing_label() { # 없는 라벨은 모두 모아 한 줄로 낸다
+  local miss
+  for miss in needs-triage ready-for-agent ready-for-human 'needs-triage ready-for-human' 'needs-triage ready-for-agent ready-for-human'; do
     T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
-    echo "$miss" > "$ST/missing_labels"
+    printf '%s\n' $miss > "$ST/missing_labels"
     RUN_DIR=$T run preflight.sh --repo o/r --query q; RUN_DIR=''
-    expect_rc 1; expect_err "$miss"; expect_err 'label'; expect_not_called 'search/issues'
-    [ "$(wc -l < "$ST/calls")" -le 3 ] || bad "누락 뒤 추가 조회: $(cat "$ST/calls")"
+    expect_rc 1; expect_not_called 'search/issues'; expect_not 'PREFLIGHT OK'
+    [ "$ERR" = "preflight: 저장소에 없는 label: ${miss// /, }" ] || bad "stderr 가 없는 label 한 줄이어야 한다: $ERR"
     case $(cat "$ST/calls") in *' issue '*|*' label '*|*' agent '*|*PATCH*|*POST*) bad "mutation 호출: $(cat "$ST/calls")" ;; esac
   done
+}
+t_preflight_label_read_failure() { # 404 가 아닌 실패는 없는 라벨이 아니다
+  T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
+  echo needs-triage > "$ST/missing_labels"; : > "$ST/fail_labels"
+  RUN_DIR=$T run preflight.sh --repo o/r --query q; RUN_DIR=''
+  expect_rc 1; expect_err "label 'ready-for-agent' 을 읽지 못했다"; expect_err 'HTTP 502'; expect_not_called 'search/issues'
+  case $ERR in *'없는 label'*) bad "읽기 실패인데 없는 label 을 낸다: $ERR" ;; esac
+}
+t_preflight_unreadable_repo() { # 저장소를 못 읽으면 라벨 조회도 404 다. 라벨이 없다고 말하지 않는다
+  T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
+  printf '%s\n' needs-triage ready-for-agent ready-for-human > "$ST/missing_labels"; : > "$ST/missing_repo"
+  RUN_DIR=$T run preflight.sh --repo o/r --query q; RUN_DIR=''
+  expect_rc 1; expect_err '저장소 o/r 을 읽지 못했다'
+  case $ERR in *'없는 label'*) bad "저장소를 못 읽는데 없는 label 을 낸다: $ERR" ;; esac
+}
+t_preflight_named_labels() { # --labels 로 저장소의 실제 이름을 받는다
+  local a
+  T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
+  echo '{"items":[]}' > "$ST/search.json"
+  RUN_DIR=$T run preflight.sh --repo o/r --query q --labels 'triage, status/agent ok,human'; RUN_DIR=''
+  expect_rc 0; expect_last 'PREFLIGHT OK o/r'; expect_called 'labels/triage'; expect_called 'labels/status%2Fagent%20ok'; expect_called 'labels/human'
+  expect_not_called 'labels/needs-triage'
+  echo human > "$ST/missing_labels"
+  RUN_DIR=$T run preflight.sh --repo o/r --query q --labels 'triage,agent,human'; RUN_DIR=''
+  expect_rc 1; expect_err '저장소에 없는 label: human'
+  for a in 'a,b' 'a,b,c,d' 'a,,c' 'a,b,' 'a,b,b' ''; do
+    : > "$ST/calls"; RUN_DIR=$T run preflight.sh --repo o/r --query q --labels "$a"; RUN_DIR=''
+    expect_rc 2; expect_err '--labels 는'; [ ! -s "$ST/calls" ] || bad "인자 오류인데 gh 를 불렀다: $(cat "$ST/calls")"
+  done
+  RUN_DIR=$T run preflight.sh --repo o/r --query q --labels; RUN_DIR=''; expect_rc 2
 }
 t_preflight_query_boundaries() {
   T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
@@ -1631,7 +1666,7 @@ check_revert_pair_ok check_revert_pair_differs check_revert_pair_unusable
 check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
-mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_query_boundaries preflight_map_fails_before_pipeline
+mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_label_read_failure preflight_unreadable_repo preflight_named_labels preflight_query_boundaries preflight_map_fails_before_pipeline
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_resolved frontier_body_fail missing_case_fn'
 ran=0
