@@ -246,6 +246,13 @@ esac
         self.assertTrue(result.stdout.startswith("NONCONVERGENT Implement122 "), result.stdout)
         self.assertIn("\n    NONCONVERGENT edit | a.sh | tool_error | no match for try 2 ", result.stdout)
 
+    def test_a_character_cut_in_half_does_not_hide_the_verdict(self):
+        half = "\ud83d"  # 출력을 UTF-16 단위로 자른 자리에 남는 짝 없는 서로게이트
+        self.child()
+        self.append([entry for n in range(3) for entry in tool_pair(n, f"bash {half}.sh", value=f"FAIL {half} cut")])
+        result = self.flight("--agent", "Implement122")
+        self.assertIn("NONCONVERGENT bash | bash \\ud83d.sh | tool_error | FAIL \\ud83d cut", result.stdout)
+
     def test_check_min_ends_a_wait_without_a_record(self):
         self.fake_clock()
         result = self.flight("--agent", "Implement122", "--wait", "--interval", "60", "--idle-min", "10", "--check-min", "1")

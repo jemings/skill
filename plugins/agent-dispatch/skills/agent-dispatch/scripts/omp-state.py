@@ -499,4 +499,6 @@ def main():
 
 
 if __name__ == "__main__":
+    # 출력을 자른 자리에 남은 짝 없는 서로게이트는 UTF-8 로 쓸 수 없다. stderr 처럼 \udXXX 로 쓴다
+    sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())
