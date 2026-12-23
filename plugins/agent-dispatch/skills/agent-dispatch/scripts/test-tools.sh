@@ -1087,6 +1087,30 @@ t_frontier_query() {
     expect_rc 2; expect_err -- '--map 9 또는 --query 9'; expect_not_called 'search/issues'
   done
 }
+t_frontier_incomplete_search() { # 불완전한 검색은 어느 쪽에 있어도 빠진 이슈를 숨기지 않고 멈춘다
+  T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
+  local i='{"number":8,"state":"open","title":"q","labels":[],"user":{"login":"me"},"assignees":[],"issue_dependencies_summary":{"blocked_by":0}}'
+  printf '{"total_count":2,"incomplete_results":true,"items":[%s]}{"total_count":2,"incomplete_results":false,"items":[]}\n' "$i" > "$ST/search.json"
+  RUN_DIR=$T run frontier.sh --repo o/r --query q; RUN_DIR=''
+  expect_rc 1; expect_err '검색 결과가 불완전하다'; expect_not READY
+  RUN_DIR=$T run preflight.sh --repo o/r --query q; RUN_DIR=''
+  expect_rc 1; expect_err '검색 결과가 불완전하다'; expect_not 'PREFLIGHT OK'
+  printf '{"total_count":1,"incomplete_results":false,"items":[%s]}\n' "$i" > "$ST/search.json"
+  RUN_DIR=$T run frontier.sh --repo o/r --query q; RUN_DIR=''
+  expect_rc 0; expect_has "READY"$'\t'"#8"; [ -z "$ERR" ] || bad "stderr 가 비어야 한다: $ERR"
+}
+t_frontier_no_dependency_field() { # 의존성 필드가 없으면 한 번 알리고 본문 선행으로만 가른다. 링크가 없다고 말하지 않는다
+  T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
+  echo '[{"number":1,"state":"open","title":"a","labels":[],"user":{"login":"me"},"assignees":[]},
+   {"number":2,"state":"open","title":"b","labels":[],"user":{"login":"me"},"assignees":[],"issue_dependencies_summary":null,"body":"선행: #9"},
+   {"number":3,"state":"open","title":"c","labels":[],"user":{"login":"me"},"assignees":[],"issue_dependencies_summary":{"blocked_by":1}},
+   {"number":4,"state":"closed","title":"d","labels":[],"user":{"login":"me"},"assignees":[]}]' > "$ST/sub_issues.json"
+  echo OPEN > "$ST/issue_9"
+  RUN_DIR=$T run frontier.sh --repo o/r --map 9; RUN_DIR=''
+  expect_rc 0; expect_has "READY"$'\t'"#1"; expect_has "BLOCKED"$'\t'"#2"$'\t\t'"b"$'\t'"선행 #9(본문)"; expect_has "BLOCKED"$'\t'"#3"; expect_not '링크 없음'
+  expect_err '의존성 필드(issue_dependencies_summary)가 없어 본문 선행으로만 가른다: #1 #2'
+  [ "$(printf '%s\n' "$ERR" | wc -l)" = 1 ] || bad "알림은 한 줄이어야 한다: $ERR"
+}
 t_frontier_numeric() {
   T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
   printf '{"number":122,"state":"open","title":"numeric","labels":[],"user":{"login":"me"},"assignees":[],"issue_dependencies_summary":{"blocked_by":0},"body":"선행: #9"}\n' > "$ST/issue_122.json"
@@ -1607,7 +1631,7 @@ check_revert_pair_ok check_revert_pair_differs check_revert_pair_unusable
 check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
-mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query frontier_numeric preflight_ok preflight_missing_label preflight_query_boundaries preflight_map_fails_before_pipeline
+mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_query_boundaries preflight_map_fails_before_pipeline
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_resolved frontier_body_fail missing_case_fn'
 ran=0
