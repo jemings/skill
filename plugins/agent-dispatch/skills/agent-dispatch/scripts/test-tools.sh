@@ -331,6 +331,13 @@ Closes #5"
   run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --closes-body
   expect_rc 2; expect_err "--closes-body"; expect_not "SHAPE"
 }
+t_check_closes_long_body() { # 긴 PR 본문의 앞쪽에 Closes 가 있어도 찾는다(pipefail 아래에서 앞 명령이 SIGPIPE 로 죽지 않는다)
+  setup_repo; git -C "$T/wt" fetch -q origin
+  { echo 'Closes #5'; head -c 200000 /dev/zero | tr '\0' a; } > "$T/body"
+  jq --rawfile v "$T/body" '.body=$v' "$ST/pr_7.json" > "$T/pr.json" && mv "$T/pr.json" "$ST/pr_7.json"
+  run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --closes 5 --closes-body
+  expect_rc 0; expect_last "SHAPE OK"; expect_has "OK Closes #5"
+}
 t_check_unknown() {
   setup_repo; git -C "$T/wt" fetch -q origin; pr 7 mergeable=UNKNOWN; printf 'UNKNOWN\nMERGEABLE\n' > "$ST/mseq_7"
   run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt"; expect_rc 0; expect_has "OK 충돌 없음"
@@ -1678,7 +1685,7 @@ land_loop_undo_round2 land_loop_undo_round1_noise land_loop_restore_lease land_l
 land_loop_base land_loop_unknown land_loop_base_rewound land_loop_patch_count land_loop_hn_nopush
 land_loop_squash_catchup land_loop_squash_ancestor land_loop_squash_absorbed land_loop_squash_conflict land_loop_squash_retry
 land_loop_squash_no_verify land_loop_squash_signatures land_loop_squash_merge_fails land_loop_squash_context
-check_ok check_fails check_forbid_rename check_closes_body check_unknown check_args check_draft_ok check_draft_ready check_draft_unreadable
+check_ok check_fails check_forbid_rename check_closes_body check_closes_long_body check_unknown check_args check_draft_ok check_draft_ready check_draft_unreadable
 check_verdict_ok check_verdict_short_sha check_verdict_old_sha check_verdict_no_placeholder check_verdict_newline check_verdict_labels
 check_carry_same_tree check_carry_allowed check_carry_outside check_carry_rebased check_carry_bad_sha
 check_carry_ref check_carry_wide_ere check_carry_bad_ere check_carry_rename check_carry_nonascii check_carry_two

@@ -53,7 +53,7 @@ drop_links() {
 linked_worktree() {
   local w; w=$(cd "$1" 2>/dev/null && pwd -P) || die "경로가 없다: $1"
   [ "$w" != "$(cd "$main" && pwd -P)" ] || die "주 체크아웃은 $2 않는다: $w"
-  git worktree list --porcelain | grep -qxF "worktree $w" || die "git worktree 가 아니다: $w"
+  git worktree list --porcelain | grep -xF "worktree $w" >/dev/null || die "git worktree 가 아니다: $w"
   echo "$w"
 }
 
