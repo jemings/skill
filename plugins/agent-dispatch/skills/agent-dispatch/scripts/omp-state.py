@@ -77,7 +77,7 @@ def identity(path, expected):
 
 TEMP_PATH = re.compile(r"(?<![\w.~}-])/(?:var/)?tmp(?:/[\w.@%+~-]+)+")
 # 사람이 고른 이름: 낱말, 번호, 해시
-CHOSEN = r"(?:[A-Z]?[a-z]{2,}(?:[A-Z][a-z]{2,})*\d*|[A-Z]+\d*|[a-z]?\d+|[0-9a-f]+)(?![A-Za-z0-9])"
+CHOSEN = r"(?:[A-Z]?[a-z]{2,}(?:[A-Z][a-z]{2,})*\d*|[A-Z]+\d*|[a-z]\d+|[0-9a-f]+)(?![A-Za-z0-9])"
 # 임시 이름을 만드는 도구마다, 남길 앞부분 뒤에 실행마다 바뀌는 부분
 RANDOM_NAMES = [re.compile(pattern) for pattern in (
     r"(/tmp\.)(?!%s)[A-Za-z0-9]{6,}(?!\w)" % CHOSEN,  # mktemp
@@ -166,7 +166,7 @@ def magic_paths(rows):
 
 def patched_paths(source):
     """edit 의 input 이 고치려는 파일들. OMP 19.8.9 의 형식은 첫 파일 머리줄로 가른다. 뒤에 나온 다른 형식의 머리줄은 본문이다."""
-    rows = [row.rstrip("\r") for row in source.lstrip("\ufeff").split("\n")]
+    rows = source.lstrip("\ufeff").split("\n")
     first = next((row for row in rows if not re.fullmatch(r"<<['\"]?EOF['\"]?|\*{3}[ \t]+Begin Patch|", row.strip(), re.I)), "")
     for paths in (sloppy_paths, retired_sloppy_paths, apply_patch_paths, hashline_paths, magic_paths):
         if paths([first]):

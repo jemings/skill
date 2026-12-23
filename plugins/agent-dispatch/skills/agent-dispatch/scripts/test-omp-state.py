@@ -274,9 +274,9 @@ class OmpStateTests(unittest.TestCase):
                        ["tmp.config bad", "tmp.output bad", "tmp.result bad"], ["tmp_file bad", "tmp_dirs bad", "tmp_logs bad"],
                        ["tmp_fixture bad", "tmp_results bad", "tmp_outputs bad"],
                        ["/tmp/tmp_fixture/a", "/tmp/tmp_results/a", "/tmp/tmp_outputs/a"], ["/tmp/tmp_case_01", "/tmp/tmp_case_02", "/tmp/tmp_case_03"],
-                       ["/tmp/tmp.config", "/tmp/tmp.output", "/tmp/tmp.README"],
+                       ["/tmp/tmp.config", "/tmp/tmp.output", "/tmp/tmp.README", "/tmp/tmp.LICENSE"],
                        ["/tmp/app-config/x", "/tmp/app-server/x", "/tmp/app-Router/x"], ["/tmp/wt/test-case01", "/tmp/wt/test-case02", "/tmp/wt/test-case03"],
-                       ["/tmp/a-FooBar", "/tmp/a-FooBaz", "/tmp/a-fooBar"], ["/tmp/run-202612", "/tmp/run-202611", "/tmp/run-v20261"],
+                       ["/tmp/a-FooBar", "/tmp/a-FooBaz", "/tmp/a-fooBar"], ["/tmp/run-202612", "/tmp/run-202611", "/tmp/run-v20261", "/tmp/run-v20262"],
                        ["/tmp/wt-3fa9c1/x", "/tmp/wt-7be20d/x", "/tmp/wt-90ac4e/x"], ["/tmp/TestA1/x", "/tmp/TestA2/x", "/tmp/TestA3/x"],
                        ["/tmp/TestA123456/001/x", "/tmp/TestA123456/001/y", "/tmp/TestB123456/001/x"],
                        ["/srv/app-jqUJho/x", "/srv/app-RWuG80/x", "/srv/app-b3KdPz/x"], ["./tmp/app-jqUJho", "./tmp/app-RWuG80", "./tmp/app-b3KdPz"],
@@ -353,7 +353,7 @@ class OmpStateTests(unittest.TestCase):
             "delete": "*** Begin Patch\n*** Delete File: %s\n*** End Patch\n{n}",
             "move": "*** Begin Patch\n*** Update File: old{n}.sh\n*** Move to: %s\n@@\n-old\n+new\n*** End Patch",
             "hashline": "*** Begin Patch\n[%s#1A2{n}]\nPUT 3.={n}:\n+new\n*** End Patch",
-            "hashline, no tag": "[%s]\nPUT >$:\n+new {n}",
+            "hashline, no tag": "\ufeff[%s]\nPUT >$:\n+new {n}",
             "hashline, placeholder tag": "[%s#AUTO]\nPUT >$:\n+new {n}",
             "hashline move": "[old{n}.sh#1A2B]\nMV %s",
             "magic": "# %s\n- Rename it {n}.",
@@ -379,6 +379,7 @@ class OmpStateTests(unittest.TestCase):
     def test_headers_quoted_in_the_new_text_are_not_edited_files(self):
         quoted = {
             "sloppy": "@@:open %s\n@@:find\nold\n@@:rep\n*** Update File: same.sh\n[same.sh#1A2B]\n# same.sh\n @@:open same.sh\n\\@@:open same.sh",
+            "retired sloppy": "*** Edit File: %s\n*** Find\nold\n*** Replace\n@@:open same.sh\n*** Update File: same.sh",
             "update": "*** Begin Patch\n*** Update File: %s\n@@\n *** Add File: same.sh\n-@@:open same.sh\n+[same.sh#1A2B]\n*** End Patch",
             "hashline": "[%s#1A2B]\nPUT 1.=1:\n+[same.sh#1A2B]\n+*** Update File: same.sh",
             "magic": "# %s\n- Add this:\n```\n# same.sh\n```",
