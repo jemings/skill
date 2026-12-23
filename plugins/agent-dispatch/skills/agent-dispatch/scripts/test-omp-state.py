@@ -75,6 +75,11 @@ def fail_then_edit(values, at=None):
             for entry in tool_pair(f"t{n}", value=value, at=at) + edit_ok(f"e{n}", at)]
 
 
+def label(job):
+    """job 의 첫 글자로 갈리는 이름표. 갈리는 자리가 실패 본문에서라면 지울 무작위 이름이다."""
+    return f"bash /tmp/tmp.{job[0]}B3dE6gH1j/run.sh"
+
+
 def launched(n, *jobs, target="bash test.sh", moved=False, error=False):
     """명령을 백그라운드로 보낸 bash 호출. moved 면 포그라운드로 돌다 넘어간 것이다."""
     if moved:
@@ -83,7 +88,7 @@ def launched(n, *jobs, target="bash test.sh", moved=False, error=False):
     body = "FAIL a\n\n[exit code 1]" if error else "(no output, exit code 0)"
     listed = "".join(f"\n- `proc://{job}` -- run; output: `proc://{job}/streams`" for job in jobs)
     return [tool_call(n, target), tool_result(n, error, f"{body}\n\nBackground jobs from this command:{listed}",
-                                              backgroundJobs=[{"id": job, "label": f"label {job[0]}"} for job in jobs])]
+                                              backgroundJobs=[{"id": job, "label": label(job)} for job in jobs])]
 
 
 def waited(n, *jobs):
@@ -91,7 +96,7 @@ def waited(n, *jobs):
     sections = "\n\n".join(
         f"### {job} [bash] \u2014 {status}\nLabel: run\nDelivery: delivered by this wait.\n"
         + (f"Error: {body}\nOutput: local://{n}.log" if body else "```\nok\n```") for job, status, body in jobs)
-    details = [{"id": job, "type": "bash", "status": status, "label": f"label {job[0]}", "durationMs": 1003,
+    details = [{"id": job, "type": "bash", "status": status, "label": label(job), "durationMs": 1003,
                 **({"errorText": body.split("\n")[0]} if body else {})} for job, status, body in jobs]
     return [tool_call(f"w{n}", "", "wait"), tool_result(f"w{n}", False, f"## Completed ({len(jobs)})\n\n{sections}", "wait", jobs=details)]
 
@@ -105,7 +110,7 @@ def async_result(n, *jobs):
             f"\u2500\u2500 Job {job} (run) \u2500\u2500\n{text}" for job, _, text in jobs)
     return [{"type": "custom_message", "customType": "async-result", "timestamp": iso(),
              "content": f"<system-notice>\n{body}\nOutput: local://{n}.log\n</system-notice>",
-             "details": {"jobs": [{"jobId": job, "type": "bash", "status": status, "label": f"label {job[0]}", "durationMs": 1007}
+             "details": {"jobs": [{"jobId": job, "type": "bash", "status": status, "label": label(job), "durationMs": 1007}
                                   for job, status, _ in jobs]}}]
 
 
@@ -310,6 +315,8 @@ class OmpStateTests(unittest.TestCase):
             "find": [{"paths": ["src"], "limit": n} for n in range(3)],
             "bash": [{"command": "make", "env": {"CASE": str(n)}} for n in range(3)],
             "grep": [{"pattern": "src"}, {"path": "src"}, {"url": "src"}],
+            "eval": [{"command": "make", "cwd": f"/tmp/tmp.{name}/a"} for name in ("aB3dE6gH1j", "Zk29fQwErT", "X1y2Z3aaaa")],
+            "read": [{"path": f"/tmp/app-{name}/a"} for name in ("jqUJho", "RWuG80", "b3KdPz")],
         }
         for tool, arguments in different.items():
             self.assertEqual(self.judged(attempts(tool, *arguments)), (False, False), tool)
