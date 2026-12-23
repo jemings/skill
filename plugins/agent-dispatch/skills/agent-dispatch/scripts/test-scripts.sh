@@ -3289,12 +3289,14 @@ find_pipe_grep_q() {
     { buf = "" }' "$1"
 }
 case_static_pipe_grep_q() {
-  local f line
-  for f in "$SCRIPTS/test-scripts.sh" "$SCRIPTS/test-tools.sh"; do
+  local f line n=0
+  while IFS= read -r f; do
+    n=$((n + 1))
     while IFS= read -r line; do
       [ -z "$line" ] || bad "${f##*/}: 파이프 뒤의 grep -q(grep ... >/dev/null 로 쓴다): $line"
     done <<<"$(find_pipe_grep_q "$f")"
-  done
+  done <<<"$(all_scripts)"
+  [ "$n" -ge 10 ] || bad "scripts/*.sh 를 $n 개만 보았다"
 }
 case_static_pipe_grep_q_detects() { # 검사 자체의 시험
   local t=$TMP/pipe-probe.sh g=grep r
@@ -3815,7 +3817,7 @@ CASES=(
   'in-flight OMP --where -> agents skills symlink가 설치본이면 PLUGIN:case_oc_where_omp'
   '정적 검사: 빈 배열 펼침 없음:case_static_empty_array'
   '정적 검사: 검사기 자체:case_static_detects'
-  '정적 검사: pipefail 아래 파이프 뒤 grep -q 없음:case_static_pipe_grep_q'
+  '정적 검사: scripts/*.sh 의 파이프 뒤 grep -q 없음:case_static_pipe_grep_q'
   '정적 검사: 파이프 뒤 grep -q 검사기 자체:case_static_pipe_grep_q_detects'
   '정적 검사: 스크립트마다 첫 실행 줄이 진짜 bash 가드:case_static_real_bash'
   '정적 검사: 진짜 bash 가드 검사기 자체:case_static_real_bash_detects'
