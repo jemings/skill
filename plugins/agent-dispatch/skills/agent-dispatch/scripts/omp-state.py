@@ -76,8 +76,8 @@ def identity(path, expected):
 
 
 TEMP_PATH = re.compile(r"(?<![\w.~}-])/(?:var/)?tmp(?:/[\w.@%+~-]+)+")
-# 사람이 고른 이름: 낱말, 번호, 해시
-CHOSEN = r"(?:[A-Z]?[a-z]{2,}(?:[A-Z][a-z]{2,})*\d*|[A-Z]+\d*|[a-z]\d+|[0-9a-f]+)(?![A-Za-z0-9])"
+# 사람이 고른 이름: 낱말(앞에 약어가 붙기도 한다), 번호, 버전, 해시
+CHOSEN = r"(?:[A-Z]*[a-z]{2,}(?:[A-Z][a-z]{2,})*\d*|[A-Z]+\d*|[a-z]\d+|v\d+[a-z]{2,}\d*|[0-9a-f]+)(?![A-Za-z0-9])"
 # 임시 이름을 만드는 도구마다, 남길 앞부분 뒤에 실행마다 바뀌는 부분
 RANDOM_NAMES = [re.compile(pattern) for pattern in (
     r"(/tmp\.)(?!%s)[A-Za-z0-9]{6,}(?!\w)" % CHOSEN,  # mktemp

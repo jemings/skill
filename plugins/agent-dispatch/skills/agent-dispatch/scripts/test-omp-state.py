@@ -288,6 +288,8 @@ class OmpStateTests(unittest.TestCase):
                        ["/tmp/tmp_fixture/a", "/tmp/tmp_results/a", "/tmp/tmp_outputs/a"], ["/tmp/tmp_case_01", "/tmp/tmp_case_02", "/tmp/tmp_case_03"],
                        ["/tmp/tmp.config", "/tmp/tmp.output", "/tmp/tmp.README", "/tmp/tmp.LICENSE"],
                        ["/tmp/app-config/x", "/tmp/app-server/x", "/tmp/app-Router/x"], ["/tmp/wt/test-case01", "/tmp/wt/test-case02", "/tmp/wt/test-case03"],
+                       ["/tmp/wt/t-UIView/x", "/tmp/wt/t-UIMenu/x", "/tmp/wt/t-DBTest/x", "/tmp/wt/t-IOTest/x"],
+                       ["/tmp/wt/test-OAuth1", "/tmp/wt/test-OAuth2"], ["/tmp/wt/api-v1beta/x", "/tmp/wt/api-v2beta/x", "/tmp/wt/api-v10rc1/x", "/tmp/wt/api-v10rc2/x"],
                        ["/tmp/a-FooBar", "/tmp/a-FooBaz", "/tmp/a-fooBar"], ["/tmp/run-202612", "/tmp/run-202611", "/tmp/run-v20261", "/tmp/run-v20262"],
                        ["/tmp/wt-3fa9c1/x", "/tmp/wt-7be20d/x", "/tmp/wt-90ac4e/x"], ["/tmp/TestA1/x", "/tmp/TestA2/x", "/tmp/TestA3/x"],
                        ["/tmp/TestA123456/001/x", "/tmp/TestA123456/001/y", "/tmp/TestB123456/001/x"],
