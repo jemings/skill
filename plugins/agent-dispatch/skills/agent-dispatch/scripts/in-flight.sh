@@ -8,7 +8,7 @@
 #   in-flight.sh --release [--repo owner/repo] <N>... 표시를 거둔다
 #   in-flight.sh --peers [--repo owner/repo]         같은 저장소에서 일하는 살아 있는 다른 세션
 #   in-flight.sh --where                             이 스크립트가 플러그인에서 도는지, 낡은 사본에서 도는지(0단계)
-#   in-flight.sh --agent <id> [--path <p>]... [--idle-min N] [--after T] [--wait [--interval S]]
+#   in-flight.sh --agent <id> [--path <p>]... [--idle-min N] [--after T] [--wait [--interval S] [--check-min N]]
 #                                                    그 서브에이전트가 일하는가, 정체했는가
 #
 # 판정(이슈마다 한 줄, 근거는 그 아래 들여 쓴 줄):
@@ -57,11 +57,12 @@
 #     읽지 못한 assistant 기록(없음 포함)이 있거나 기록을 읽지 못하면 판정 불가다. 하네스는 SendMessage 도 기록에
 #     type user 줄로 남기므로 기록 mtime 으로는 반응을 가리지 못한다)
 #   --wait 는 --interval 초(기본 60)마다 다시 판정해 STALLED 나 UNKNOWN 이 되면 그 판정을 내고 끝난다. WORKING 동안은 내지 않는다.
+#   --check-min 분을 주면 감시를 건 때부터 그 분이 지났을 때 WORKING 이어도 판정과 근거 줄 "보고 확인 <분>분 경과" 를 내고 끝난다.
 #   --after 가 지금과 지금+300 사이면 지금으로 깎는다.
-#   인자 오류: 숫자만인 id(이슈 번호 꼴), - 로 시작하는 id, 6자리 안의 양의 정수가 아닌 --idle-min, --interval,
-#     12자리 안의 양의 정수가 아닌 --after, 지금+300 보다 늦은 --after, --wait 없는 --interval,
+#   인자 오류: 숫자만인 id(이슈 번호 꼴), - 로 시작하는 id, 6자리 안의 양의 정수가 아닌 --idle-min, --interval, --check-min,
+#     12자리 안의 양의 정수가 아닌 --after, 지금+300 보다 늦은 --after, --wait 없는 --interval, --check-min,
 #     이슈 번호, --repo, --claim, --release, --peers, --where 와 섞기,
-#     --agent 없는 --path, --idle-min, --after, --wait, --interval
+#     --agent 없는 --path, --idle-min, --after, --wait, --interval, --check-min
 #
 # 근거: ~/.claude/sessions/<pid>.json(살아 있는 세션 -- pid 와 procStart 로 확인), 그 세션 기록
 # ~/.claude/projects/*/<sessionId>.jsonl 의 cwd, 사람 지시, git worktree, 브랜치, gh 의 열린 PR.
@@ -145,11 +146,11 @@ omp_identity() {
 }
 
 mode=check repo=
-has_agent=0 agent= paths=() idle_min=15 after=0 wait_mode=0 interval=60 interval_given=0 agent_only=
+has_agent=0 agent= paths=() idle_min=15 after=0 wait_mode=0 interval=60 interval_given=0 check_min=60 check_given=0 agent_only=
 while [ $# -gt 0 ]; do
   case $1 in
     --repo) repo=${2:?}; shift 2 ;;
-    --agent|--path|--idle-min|--after|--interval)
+    --agent|--path|--idle-min|--after|--interval|--check-min)
       [ $# -ge 2 ] || die "$1 에 값을 줘라"
       case $1 in
         --agent) has_agent=1 agent=$2 ;;
@@ -157,6 +158,7 @@ while [ $# -gt 0 ]; do
         --idle-min) idle_min=$2 agent_only=$1 ;;
         --after) [[ $2 =~ ^[1-9][0-9]{0,11}$ ]] || die "--after 는 12자리 안의 양의 정수(epoch 초)다: '$2'"; after=$2 agent_only=$1 ;;
         --interval) interval=$2 interval_given=1 agent_only=$1 ;;
+        --check-min) check_min=$2 check_given=1 agent_only=$1 ;;
       esac
       shift 2 ;;
     --wait) wait_mode=1 agent_only=$1; shift ;;
@@ -387,16 +389,25 @@ if [ $has_agent = 1 ]; then
   [[ $agent =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]] && ! [[ $agent =~ ^[0-9]+$ ]] \
     || die "--agent 에는 agent id 를 준다(이슈 번호 꼴도, - 로 시작하는 옵션도 아니다): '$agent'"
   for v in "$idle_min" "$interval"; do [[ $v =~ ^[1-9][0-9]{0,5}$ ]] || die "--idle-min, --interval 은 6자리 안의 양의 정수다: '$v'"; done
+  [[ $check_min =~ ^[1-9][0-9]{0,5}$ ]] || die "--check-min 은 6자리 안의 양의 정수다: '$check_min'"
   now=$(date +%s)
   [ "$after" -le $(( now + CLOCK_SKEW )) ] || die "--after 가 지금보다 ${CLOCK_SKEW}초 넘게 늦다: $after"
   [ "$after" -le "$now" ] || after=$now
   [ $interval_given = 0 ] || [ $wait_mode = 1 ] || die "--interval 은 --wait 와 함께 쓴다"
+  [ $check_given = 0 ] || [ $wait_mode = 1 ] || die "--check-min 은 --wait 와 함께 쓴다"
   command -v jq >/dev/null || die "jq 가 필요하다"
+  check_at=$(( now + check_min * 60 ))
   while :; do
     woken=0
     block=$(judge_agent) || woken=$?
     if [ $wait_mode = 0 ] || [ $woken = 10 ] || [ "${block%% *}" != WORKING ]; then printf '%s\n' "$block"; exit 0; fi
-    sleep "$interval"
+    pause=$interval
+    if [ $check_given = 1 ]; then
+      left=$(( check_at - $(date +%s) ))
+      if [ $left -le 0 ]; then printf '%s\n    보고 확인 %s분 경과\n' "$block" "$check_min"; exit 0; fi
+      [ $left -ge "$pause" ] || pause=$left
+    fi
+    sleep "$pause"
   done
 fi
 [ -z "$agent_only" ] || die "$agent_only 는 --agent 와 함께 쓴다"

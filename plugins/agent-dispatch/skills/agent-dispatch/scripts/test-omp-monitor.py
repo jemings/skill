@@ -193,6 +193,21 @@ esac
         self.assertRegex(result.stdout, r"\n    OMP budget stop .* \(--after 앞\)\n")
         self.assertNotRegex(result.stdout, r"\n    OMP budget notice .*--after 앞")
 
+    def test_check_min_ends_a_working_wait(self):
+        self.child()
+        self.append([self.fresh_message()])
+        clock = self.root / "clock"
+        clock.write_text(str(int(time.time())))
+        self.stub_sleep(f'printf "%s\\n" "$1" >> "$SLEEP_LOG"; echo $(( $(cat "{clock}") + $1 )) > "{clock}.new"; mv "{clock}.new" "{clock}"')
+        date = self.bin / "date"
+        date.write_text(f'#!/usr/bin/env bash\nif [ "$1" = +%s ]; then cat "{clock}"; else exec {shutil.which("date")} "$@"; fi\n')
+        date.chmod(0o755)
+        result = self.flight("--agent", "Implement122", "--wait", "--interval", "600", "--idle-min", "90", "--check-min", "60")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sleeps(), ["600"] * 6)
+        self.assertTrue(result.stdout.startswith("WORKING Implement122 60 "), result.stdout)
+        self.assertTrue(result.stdout.endswith("\n    보고 확인 60분 경과\n"), result.stdout)
+
     def test_successful_assistant_clears_previous_api_error(self):
         self.child()
         self.append([fixtures.api_error(), self.fresh_message()])

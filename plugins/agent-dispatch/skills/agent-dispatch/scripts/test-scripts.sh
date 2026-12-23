@@ -906,6 +906,58 @@ run_agent_sleep_stub() {
   RC=0
   OUT=$(cd "$TMP/nogit" && PATH="$TMP/sleepstub:$PATH" CLAUDE_CONFIG_DIR=$PCFG timeout 20 bash "$FLIGHT" --agent a65 "$@" 2>"$TMP/se") || RC=$?
 }
+# run_agent_clock <잠의 상한> [인자...] -- 기록의 mtime 에서 시작해 가짜 sleep 만 앞으로 돌리는 시계로 돈다.
+# 받은 초를 $TMP/slept 에 적고, 상한 번째 잠에서 exit 1 한다(감시는 거기서 끝난다)
+run_agent_clock() {
+  local most=$1; shift
+  mkdir -p "$TMP/clock"; rm -f "$TMP/slept"
+  perl -e 'print((stat $ARGV[0])[9])' "$AGENT_LOG" > "$TMP/clock/now"
+  printf '#!/bin/sh\nif [ "$1" = +%%s ]; then cat "%s"; else exec %s "$@"; fi\n' "$TMP/clock/now" "$(command -v date)" > "$TMP/clock/date"
+  printf '#!/bin/sh\necho "$1" >> "%s"\n[ "$(wc -l < "%s")" -lt %s ] || exit 1\nn=$(cat "%s"); echo $((n + $1)) > "%s"\n' \
+    "$TMP/slept" "$TMP/slept" "$most" "$TMP/clock/now" "$TMP/clock/now" > "$TMP/clock/sleep"
+  chmod +x "$TMP/clock/date" "$TMP/clock/sleep"
+  RC=0
+  OUT=$(cd "$TMP/nogit" && PATH="$TMP/clock:$PATH" CLAUDE_CONFIG_DIR=$PCFG timeout 20 bash "$FLIGHT" --agent a65 "$@" 2>"$TMP/se") || RC=$?
+  ERR=$(cat "$TMP/se") SLEPT=$(cat "$TMP/slept" 2>/dev/null | tr '\n' ' ')
+}
+case_agent_check_min() { # --check-min 분이 지나면 WORKING 이어도 판정 블록과 근거 줄을 내고 exit 0. 안 주면 끝나지 않는다
+  agent_setup; fake_agent_log
+  run_agent_clock 9 --idle-min 999 --wait --interval 50 --check-min 2
+  expect_rc 0; expect_err_empty
+  [ "$(first_line)" = "WORKING a65 2 $AGENT_LOG" ] || bad "첫 줄이 'WORKING a65 2 $AGENT_LOG' 가 아니다: '$OUT'"
+  [ "$(printf '%s\n' "$OUT" | tail -n 1)" = '    보고 확인 2분 경과' ] || bad "끝 줄이 '보고 확인 2분 경과' 가 아니다: '$OUT'"
+  [ "$SLEPT" = '50 50 20 ' ] || bad "50, 50 초를 자고 남은 20 초만 자야 하는데 '$SLEPT'"
+  run_agent_clock 9 --idle-min 999 --wait --interval 999999 --check-min 60
+  expect_rc 0; expect_out_has '보고 확인 60분 경과'
+  [ "$SLEPT" = '3600 ' ] || bad "간격이 더 길면 남은 3600 초만 자야 하는데 '$SLEPT'"
+  run_agent_clock 5 --idle-min 999 --wait --interval 3600
+  expect_out_empty
+  [ "$SLEPT" = '3600 3600 3600 3600 3600 ' ] || bad "--check-min 이 없으면 간격마다 계속 봐야 하는데 '$SLEPT'"
+}
+case_agent_check_min_stalled_first() { # 그 분이 되기 전에 정체하면 정체 판정만 내고 끝난다
+  agent_setup; fake_agent_log
+  run_agent_clock 99 --idle-min 15 --wait --interval 300 --check-min 60
+  expect_rc 0
+  [ "$(first_line)" = "STALLED a65 15 $AGENT_LOG" ] || bad "첫 줄이 'STALLED a65 15 $AGENT_LOG' 가 아니다: '$OUT'"
+  case $OUT in *'보고 확인'*) bad "먼저 정체했는데 보고 확인 줄이 있다: '$OUT'" ;; esac
+}
+case_agent_check_min_bad_args() { # 값은 6자리 안의 양의 정수, --wait 와만, --agent 와만
+  agent_setup; fake_agent_log
+  local a
+  for a in 0 x -3 1.5 1000000 153722867280912931 ''; do
+    run_agent a65 --wait --check-min "$a"
+    [ "$RC" = 2 ] || bad "--check-min '$a' 는 exit 2 여야 하는데 $RC: '$OUT'"
+    case $ERR in *"--check-min 은 6자리 안의 양의 정수다: '$a'"*) ;; *) bad "--check-min '$a' 의 이유가 없다: '$ERR'" ;; esac
+  done
+  run_agent a65 --check-min 60
+  expect_rc 2; expect_out_empty
+  case $ERR in *'--check-min 은 --wait 와 함께 쓴다'*) ;; *) bad "--wait 없는 --check-min 의 이유가 없다: '$ERR'" ;; esac
+  run_agent a65 --wait --check-min
+  expect_rc 2
+  run_flight_at "$TMP/nogit" --peers --check-min 5
+  expect_rc 2
+  case $ERR in *'--check-min 는 --agent 와 함께 쓴다'*) ;; *) bad "--agent 없는 --check-min 의 이유가 없다: '$ERR'" ;; esac
+}
 case_agent_wait_default_interval() { # --wait 는 WORKING 이면 --interval 초(기본 60) 잔 뒤 다시 본다
   agent_setup; fake_agent_log
   run_agent_sleep_stub --wait
@@ -1252,7 +1304,7 @@ case_agent_prose_static() {
     case $w in *"$f"*) bad "in-flight.sh 의 --agent 절이 이식되지 않는 '$f' 를 쓴다" ;; esac
   done
   run_script native "$FLIGHT" -h
-  for f in 'in-flight.sh --agent <id> [--path <p>]... [--idle-min N] [--after T] [--wait [--interval S]]' '기준 시각' '미래 시각 흔적' '허용 오차는 300초' '깨움 뒤 응답 없음' '12자리' '6자리 안의 양의 정수가 아닌 --idle-min, --interval' '깨움 뒤 응답 판정 불가(<이유>)' '경로 속 줄바꿈은 근거 줄에서' '<숫자><공백><글자>' '이름 속 빈 줄과 끝 줄바꿈은 근거 줄에서 사라진다' '이름으로 흔적을 위조할 수 있다' '우연한 이름을 위한 처리이고 악의적 이름은 막지 않는다.' '위조는 정체를 늦게 알릴 뿐 WORKING 을 STALLED 로 바꾸지 않는다' '`subagents/` 바로 아래 기록만 본다' 'WORKING' 'STALLED' 'UNKNOWN' 'Output is being written to:'; do
+  for f in 'in-flight.sh --agent <id> [--path <p>]... [--idle-min N] [--after T] [--wait [--interval S] [--check-min N]]' '보고 확인 <분>분 경과' '기준 시각' '미래 시각 흔적' '허용 오차는 300초' '깨움 뒤 응답 없음' '12자리' '6자리 안의 양의 정수가 아닌 --idle-min, --interval' '깨움 뒤 응답 판정 불가(<이유>)' '경로 속 줄바꿈은 근거 줄에서' '<숫자><공백><글자>' '이름 속 빈 줄과 끝 줄바꿈은 근거 줄에서 사라진다' '이름으로 흔적을 위조할 수 있다' '우연한 이름을 위한 처리이고 악의적 이름은 막지 않는다.' '위조는 정체를 늦게 알릴 뿐 WORKING 을 STALLED 로 바꾸지 않는다' '`subagents/` 바로 아래 기록만 본다' 'WORKING' 'STALLED' 'UNKNOWN' 'Output is being written to:'; do
     expect_out_has "$f"
   done
 }
@@ -3461,6 +3513,9 @@ CASES=(
   'in-flight --agent: 기록 끝의 API 오류 -> 근거 줄:case_agent_api_error'
   'in-flight --agent: 인자 오류 -> exit 2:case_agent_bad_args'
   'in-flight --agent: --idle-min, --interval 은 6자리까지:case_agent_digit_bounds'
+  'in-flight --agent --check-min: 정한 분에 WORKING 이어도 끝난다, 없으면 안 끝난다:case_agent_check_min'
+  'in-flight --agent --check-min: 정체가 먼저면 정체 판정:case_agent_check_min_stalled_first'
+  'in-flight --agent --check-min: 인자 오류는 exit 2:case_agent_check_min_bad_args'
   'in-flight --agent: 감시, 기다림 규칙 정적 검사:case_agent_prose_static'
   'in-flight --where: installPath 안이면 PLUGIN:case_where_plugin'
   'in-flight --where: 다른 SKILL.md 의 사본은 STALE:case_where_stale'
