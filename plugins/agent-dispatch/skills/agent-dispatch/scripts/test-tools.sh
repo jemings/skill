@@ -1089,7 +1089,7 @@ t_frontier_query() {
   RUN_DIR=$T run frontier.sh --repo o/r --query '' --me me; RUN_DIR=''; expect_rc 2
   echo OPEN > "$ST/issue_9"
   for q in 'number:9' 'NUMBER:9'; do : > "$ST/calls"; RUN_DIR=$T run frontier.sh --repo o/r --query "$q" --me me; RUN_DIR=''
-    expect_rc 2; expect_err -- '--map 9 또는 --query 9'; expect_not_called 'search/issues'
+    expect_rc 2; expect_err '--map 9 또는 --query 9'; expect_not_called 'search/issues'
   done
 }
 t_frontier_incomplete_search() { # 불완전한 검색은 어느 쪽에 있어도 빠진 이슈를 숨기지 않고 멈춘다
@@ -1109,12 +1109,12 @@ t_frontier_no_dependency_field() { # 의존성 필드가 없으면 한 번 알�
   echo '[{"number":1,"state":"open","title":"a","labels":[],"user":{"login":"me"},"assignees":[]},
    {"number":2,"state":"open","title":"b","labels":[],"user":{"login":"me"},"assignees":[],"issue_dependencies_summary":null,"body":"선행: #9"},
    {"number":3,"state":"open","title":"c","labels":[],"user":{"login":"me"},"assignees":[],"issue_dependencies_summary":{"blocked_by":1}},
-   {"number":4,"state":"closed","title":"d","labels":[],"user":{"login":"me"},"assignees":[]}]' > "$ST/sub_issues.json"
+   {"number":4,"state":"closed","title":"d","labels":[],"user":{"login":"me"},"assignees":[]},
+   {"number":5,"state":"open","title":"e","labels":[],"user":{"login":"bob"},"assignees":[]}]' > "$ST/sub_issues.json"
   echo OPEN > "$ST/issue_9"
   RUN_DIR=$T run frontier.sh --repo o/r --map 9; RUN_DIR=''
   expect_rc 0; expect_has "READY"$'\t'"#1"; expect_has "BLOCKED"$'\t'"#2"$'\t\t'"b"$'\t'"선행 #9(본문)"; expect_has "BLOCKED"$'\t'"#3"; expect_not '링크 없음'
-  expect_err '의존성 필드(issue_dependencies_summary)가 없어 본문 선행으로만 가른다: #1 #2'
-  [ "$(printf '%s\n' "$ERR" | wc -l)" = 1 ] || bad "알림은 한 줄이어야 한다: $ERR"
+  [ "$ERR" = 'frontier: 의존성 필드(issue_dependencies_summary)가 없어 본문 선행으로만 가른다: #1 #2' ] || bad "stderr 가 담당인 열린 이슈만 든 한 줄이어야 한다: $ERR"
 }
 t_frontier_numeric() {
   T=$(mktemp -d "$ROOT/f.XXXX"); ST=$T/st; mkdir -p "$ST"; export ST
