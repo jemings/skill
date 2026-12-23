@@ -434,6 +434,10 @@ class OmpStateTests(unittest.TestCase):
         moved = {"diff": "+1|new", "perFileResults": [file_result("/repo/b.sh", True, sourcePath="/repo/a.sh"), file_result("/repo/c.sh", True)]}
         records = self.edits("a.sh", "a.sh") + self.edits("b.sh", "b.sh") + patch_pair(9, ["a.sh", "c.sh"], moved, error=False)
         self.assertEqual(self.judged(records), (False, False))
+        refused = [file_result(f"/repo/to{n}.sh", False, rejected="Operation 1 did not match", sourcePath="/repo/a.sh") for n in range(3)]
+        records = [entry for n, file in enumerate(refused) for entry in
+                   patch_pair(n, ["a.sh", "c.sh"], {"diff": "+1|new", "perFileResults": [file, file_result("/repo/c.sh", True)]})]
+        self.assertEqual(self.judged(records), (True, True))
 
     def test_a_changed_file_named_otherwise_in_the_result_did_not_fail(self):
         for name, resolved in (("~/a.sh", "/home/me/a.sh"), ("local://a.md", "/home/me/.omp/local/a.md")):
