@@ -1686,6 +1686,11 @@ t_value_missing() { # 값을 받는 옵션에 값이 없으면 그 이름을 든
   expect_value_required '--link --copy --file --venv' temp-tree.sh add "$T/copy" HEAD
 }
 
+t_value_empty() { # 명시한 빈 값은 값이다: mutate --to '' 는 지우는 변이, frontier --map '' / --me '' 는 안 준 것과 같다
+  mut_setup; RUN_DIR=$T run mutate.sh --file "$T/f" --from 'limit=3' --to '' -- sh "$T/t.sh"
+  RUN_DIR=''; expect_rc 0; expect_last "KILLED rc=1"
+  setup_repo; run frontier.sh --repo o/r --map '' --query '' --me ''; expect_rc 2; expect_err "--map 과 --query"
+}
 CASES='land_gh land_head_moved land_conflict land_unknown_then_ok land_needs_human land_needs_human_base_policy land_not_mergeable_conflict land_merge_fail land_gh_transient land_gh_transient_limit land_gh_retry_mergeable land_gh_rounds_arg land_gh_head_modified land_loop_head_modified land_method_squash land_method_explicit land_method_disallowed land_method_merge land_method_unreadable
 land_via land_via_fails land_via_not_merged land_stack land_keep land_cleanup land_args
 land_loop_retry land_loop_transient land_loop_check_fails land_loop_conflict land_loop_rebase_fails land_loop_base_fail_hook_error land_loop_base_fail_first_error land_loop_base_fail_no_cause land_loop_patch land_loop_rounds land_loop_push_env land_loop_needs_human land_loop_args land_loop_lease land_loop_merged_keeps_tip land_loop_transient_counts land_loop_delete_no_env land_loop_merge_commit land_loop_premerge_bad land_loop_rounds_arg land_loop_env land_loop_conflicting land_loop_term_on_push land_loop_term_on_poll land_loop_term_in_merge
@@ -1706,7 +1711,7 @@ tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_or
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_label_read_failure preflight_unreadable_repo preflight_named_labels preflight_query_boundaries preflight_map_fails_before_pipeline
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
-frontier_body_others_skip frontier_body_resolved frontier_body_fail value_missing missing_case_fn'
+frontier_body_others_skip frontier_body_resolved frontier_body_fail value_missing value_empty missing_case_fn'
 ran=0
 for c in $CASES; do
   label=${c//_/ }

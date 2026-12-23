@@ -3279,14 +3279,29 @@ case_static_detects() { # 검사 자체의 시험: 실제 검사(find_unguarded)
 
 # `set -o pipefail` 아래에서 파이프 뒤의 grep -q 는 첫 일치에서 끝나 앞 명령이 SIGPIPE 로 죽고, 일치가 있어도 파이프라인이 진다.
 # GNU grep 은 출력이 /dev/null 이어도 파이프 입력을 끝까지 읽는다.
-# find_pipe_grep_q <파일> -- 파이프 뒤의 grep -q 를 "줄번호:내용" 으로 낸다. `\` 와 줄 끝 `|` 로 이어지는 줄은 이어 본다(주석 줄 제외).
+# find_pipe_grep_q <파일> -- 파이프 뒤의 grep(egrep, fgrep, 앞의 {, (, if, !, command, 환경 대입 포함)이 -q 를 받는 줄을 "줄번호:내용" 으로 낸다.
+# -q 는 그 grep 의 인자(다음 |, ;, &, 괄호 앞까지) 어디에 있어도 잡는다. `\` 와 줄 끝 `|` 로 이어지는 줄은 이어 본다(주석 줄 제외).
 find_pipe_grep_q() {
-  awk 'buf == "" && /^[ \t]*#/ { next }
-    { if (buf == "") start = NR; buf = buf $0 }
-    buf ~ /\\$/ { sub(/\\$/, "", buf); next }
-    buf ~ /(^|[^|])\|&?[ \t]*$/ { next }
-    buf ~ /(^|[^|])\|&?[ \t]*([A-Za-z_]+=[^ \t]*[ \t]+)*grep([ \t]+-[^ \t]+)*[ \t]+(-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)([ \t]|$)/ { print start ":" buf }
-    { buf = "" }' "$1"
+  perl -e '
+    my $word = qr/(?:\x27[^\x27]*\x27|"(?:\\.|[^"\\])*"|\\.|[^\s\x27"|&;()<>])+/;
+    my ($buf, $start) = ("", 0);
+    while (my $line = <>) {
+      chomp $line;
+      next if $buf eq "" && $line =~ /^\s*#/;
+      $start = $. if $buf eq "";
+      $buf .= $line;
+      next if $buf =~ s/\\$// || $buf =~ /(?<!\|)\|&?\s*$/;
+      LINE: while ($buf =~ /(?<!\|)\|&?\s*(?:(?:\{|\(|!|if\b|command\b|[A-Za-z_]\w*=\S*)\s*)*[ef]?grep(?![\w-])/g) {
+        my $after = pos $buf;
+        while ($buf =~ /\G\s*(?:\d*[<>]+&?\s*$word|($word))/gc) {
+          next unless defined $1;
+          last if $1 eq "--";
+          if ($1 =~ /^(?:-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)$/) { print "$start:$buf\n"; last LINE }
+        }
+        pos($buf) = $after;
+      }
+      $buf = "";
+    }' "$1"
 }
 case_static_pipe_grep_q() {
   local f line n=0
@@ -3301,11 +3316,15 @@ case_static_pipe_grep_q() {
 case_static_pipe_grep_q_detects() { # 검사 자체의 시험
   local t=$TMP/pipe-probe.sh g=grep r
   printf '%s\n' "a | $g -q x" "a | $g -qF x f" "a | $g -F -q x" "a | $g -E --quiet x" "a |& LC_ALL=C $g -xq x" \
-    "a \\" "  | $g -qxF x" "a |" "  $g -q x" "! printf x | $g -iqE x" > "$t"
+    "a \\" "  | $g -qxF x" "a |" "  $g -q x" "! printf x | $g -iqE x" \
+    "a | $g x -q" "a | $g -e x -q" "a | $g -m 1 -q x" "a | $g 'b|c' -q" "a | $g -q>/dev/null x" "a | e$g -q x" "a | f$g -q x" \
+    "a | command $g -q x" "a | { $g -q x; }" "a | ($g -q x)" "a | if $g -q x; then :; fi" "a | ! $g -q x" > "$t"
   r=$(find_pipe_grep_q "$t" | wc -l)
-  [ "$r" = 8 ] || bad "파이프 뒤 grep -q 여덟 곳을 잡아야 하는데 $r"
+  [ "$r" = 20 ] || bad "파이프 뒤 grep -q 스무 곳을 잡아야 하는데 $r"
   printf '%s\n' "$g -q x f" "a || $g -q x f" "a ||" "  $g -q x f" "a | $g x >/dev/null" "a | $g -F -- -x >/dev/null" \
-    "# a | $g -q x" "a | $g -c x; $g -q y f" > "$t"
+    "# a | $g -q x" "a | $g -c x; $g -q y f" \
+    "a | $g -c x && $g -q y f" "a | $g x | sort -q" "a | $g -F -- -q" "a | $g -F 'b -q c'" "a | $g x 2>&1" "a | { $g x; } >/dev/null" \
+    "a | p$g -q x" "a | $g-wrapper -q x" > "$t"
   r=$(find_pipe_grep_q "$t" | wc -l)
   [ "$r" = 0 ] || bad "안전한 꼴을 놓아줘야 하는데 $r 줄을 잡았다"
 }
