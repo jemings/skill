@@ -62,6 +62,7 @@
 #   인자 오류: 숫자만인 id(이슈 번호 꼴), - 로 시작하는 id, 6자리 안의 양의 정수가 아닌 --idle-min, --interval, --check-min,
 #     12자리 안의 양의 정수가 아닌 --after, 지금+300 보다 늦은 --after, --wait 없는 --interval, --check-min,
 #     이슈 번호, --repo, --claim, --release, --peers, --where 와 섞기,
+#     남은 인자(경로가 여럿이면 경로마다 --path 를 붙인다),
 #     --agent 없는 --path, --idle-min, --after, --wait, --interval, --check-min
 #
 # 근거: ~/.claude/sessions/<pid>.json(살아 있는 세션 -- pid 와 procStart 로 확인), 그 세션 기록
@@ -396,9 +397,12 @@ judge_agent() {
   [ -z "${wake// /}" ] || return 10
 }
 
+# stopped_at [인자...] -- 옵션 읽기가 멈춘 첫 인자를 짚는 글. 남은 인자가 없으면 비어 있다
+stopped_at() { [ $# = 0 ] || printf " -- 남은 인자 '%s' 에서 옵션 읽기를 멈췄다(경로가 여럿이면 경로마다 --path 를 붙인다)" "$1"; }
 if [ $has_agent = 1 ]; then
-  [ "$mode" = check ] && [ -z "$repo" ] && [ $# = 0 ] \
-    || die "--agent 는 이슈 번호, --repo, --claim, --release, --peers, --where 와 함께 쓰지 않는다"
+  [ $# = 0 ] || die "--agent 는 이슈 번호나 남은 인자를 받지 않는다$(stopped_at "$@")"
+  [ "$mode" = check ] || die "--agent 는 --$mode 와 함께 쓰지 않는다"
+  [ -z "$repo" ] || die "--agent 는 --repo 와 함께 쓰지 않는다"
   [[ $agent =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]] && ! [[ $agent =~ ^[0-9]+$ ]] \
     || die "--agent 에는 agent id 를 준다(이슈 번호 꼴도, - 로 시작하는 옵션도 아니다): '$agent'"
   for v in "$idle_min" "$interval"; do [[ $v =~ ^[1-9][0-9]{0,5}$ ]] || die "--idle-min, --interval 은 6자리 안의 양의 정수다: '$v'"; done
@@ -426,7 +430,7 @@ if [ $has_agent = 1 ]; then
     sleep "$pause"
   done
 fi
-[ -z "$agent_only" ] || die "$agent_only 는 --agent 와 함께 쓴다"
+[ -z "$agent_only" ] || die "$agent_only 는 --agent 와 함께 쓴다$(stopped_at "$@")"
 
 # --where: 이슈, repo, gh, jq 에 기대지 않는 점검이라 다른 검사보다 앞에서 끝낸다
 if [ "$mode" = where ]; then

@@ -61,7 +61,7 @@ Claude Code 밖의 하네스(스크립트 경로에 `CLAUDE_SKILL_DIR` 변수가
     `--path` 에는 그 agent 가 쓰는 곳만 준다: 구현자는 그 이슈의 worktree 와 scratch, grilling, 리뷰어, 재실행 서브에이전트는
     자기 scratch 만 준다. 같은 때 도는 agent 는 scratch 를 나눈다(`<N>`, `<N>-rv`, `<N>-run`).
     ```sh
-    bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --agent <id> --path <그 agent 가 쓰는 곳>... --wait --check-min 60
+    bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --agent <id> (--path <그 agent 가 쓰는 곳>)... --wait --check-min 60
     ```
     알림을 받으면 `references/waking.md` 의 "한 번 판정" 을 해 그 판정 줄을 보고의 근거로 쓴다(알림만 보고
     "기다리는 중"이라고 쓰지 않는다. `STALLED` 면 곧바로 같은 파일의 "깨운다"로 간다).
