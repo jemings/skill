@@ -15,7 +15,7 @@ SKILL.md "실행 전반의 원칙" 의 "서브에이전트의 알림과 감시" 
 2. 감시 명령에서 `--wait --check-min 60` 을 빼고 `--after` 에 **기준 시각**을 주어 한 번 돌린다. 기준 시각은 진행 목록 그 줄의 `확인`, `깨움`, `재실패`
    가운데 가장 늦은 epoch 다. 끝난 감시의 명령에 있던 `--after` 는 쓰지 않는다(이어 하기 전에 건 옛 감시일 수 있다).
    ```sh
-   bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --agent <id> --path <그 agent 가 쓰는 곳>... --after <기준 시각>
+   bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --agent <id> (--path <그 agent 가 쓰는 곳>)... --after <기준 시각>
    ```
 3. 끝에 `(--after 앞)` 이 붙은 근거 줄은 이미 처리한 사건이니 없는 것으로 본다. `OMP budget stop` 줄에 `(--after 앞)` 이 붙었으면 이미 처리한 중단이고, 그
    뒤에 온 리포트는 온전한 리포트다.
@@ -109,7 +109,7 @@ SKILL.md "실행 전반의 원칙" 의 "서브에이전트의 알림과 감시" 
 3. 그 agent 의 감시가 아직 돌면 `TaskStop` 하고, 감시를 `--after <깨움 epoch>` 로 다시 건다. 정체 나이를 그 시각부터
    세므로 이미 낡은 흔적으로 곧바로 끝나지 않고, 근거 줄에 깨움 뒤의 응답이 나온다.
    ```sh
-   bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --agent <id> --path <그 agent 가 쓰는 곳>... --after <깨움 epoch> --wait --check-min 60
+   bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --agent <id> (--path <그 agent 가 쓰는 곳>)... --after <깨움 epoch> --wait --check-min 60
    ```
 4. 그 감시가 다시 `STALLED` 로 끝나면 근거 줄의 깨움 뒤 응답을 본다. 하네스는 깨우는 메시지도 그 agent 의 기록에
    남기므로 기록이 바뀐 것은 반응이 아니다. `깨움 뒤 응답 없음` 이 아니고 `확인` 에서 3600초가 지났으면 다시 깨우기 전에

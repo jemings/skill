@@ -942,6 +942,9 @@ case_agent_bad_args() { # 인자 오류는 exit 2: 이슈 번호 꼴의 id, 양�
     run_flight_at "$TMP/nogit" $a
     expect_rc 0
   done
+  if grep -F -- '--path <그 agent 가 쓰는 곳>...' "$DOCS/SKILL.md" "$DOCS"/references/*.md >/dev/null; then
+    bad "괄호 없는 '--path <그 agent 가 쓰는 곳>...' 틀이 문서에 남아 있다"
+  fi
 }
 # run_agent_sleep_stub [인자...] -- PATH 앞의 가짜 sleep 이 받은 인자를 $TMP/slept 에 적고 exit 1 한다(감시는 거기서 끝난다)
 run_agent_sleep_stub() {
@@ -2562,7 +2565,7 @@ case_orch_delegation_static() {
   # 감시를 건다, 깨운다 3항의 명령 틀은 그 agent 가 쓰는 곳만 받는다
   for f in "$sk:  - **감시를 건다**" "$dir/references/waking.md:## 깨운다"; do
     awk -v h="${f#*:}" 'index($0, h) == 1 { g = 1; next } g && (/^  - \*\*/ || /^## /) { exit } g && /^ *```/ { c = !c; next } g && c' "${f%%:*}" \
-      | grep -F 'in-flight.sh" --agent <id>' | grep -F -- '--agent <id> --path <그 agent 가 쓰는 곳>... ' >/dev/null || bad "(d) '${f#*:}' 의 명령 틀이 '--path <그 agent 가 쓰는 곳>...' 이 아니다"
+      | grep -F 'in-flight.sh" --agent <id>' | grep -F -- '--agent <id> (--path <그 agent 가 쓰는 곳>)... ' >/dev/null || bad "(d) '${f#*:}' 의 명령 틀이 '(--path <그 agent 가 쓰는 곳>)...' 이 아니다"
   done
   # (e) 2, 6단계는 감시 경로 문장을 가리키고, 9단계 판정도 감시와 같은 경로를 쓴다
   local ptr='감시의 `--path` 는 "서브에이전트의 알림과 감시" 의 `--path` 문장대로 준다.'
@@ -3076,7 +3079,7 @@ case_watch_check_static() {
   sent_in "(a) SKILL.md '감시를 건다'" "$(printf '%s\n' "$got" | awk '/^ *```/ { c = !c; next } !c' | joined)" \
     '- **감시를 건다**: 서브에이전트를 띄우거나 이어 하기를 보내면 알림을 기다리지 않고 바로 아래를 `run_in_background` 로 걸고 진행 목록 그 줄에 `감시 <task id>, 확인 <걸기 직전 epoch>` 을 적는다.' \
     '이어 하기면 `references/waking.md` 의 "이어 하기의 감시" 대로 `--after` 를 붙인다. 감시는 agent 마다 하나다.'
-  sent_in "(a) SKILL.md '감시를 건다' 의 명령" "$(printf '%s\n' "$got" | joined)" '--agent <id> --path <그 agent 가 쓰는 곳>... --wait --check-min 60 ```'
+  sent_in "(a) SKILL.md '감시를 건다' 의 명령" "$(printf '%s\n' "$got" | joined)" '--agent <id> (--path <그 agent 가 쓰는 곳>)... --wait --check-min 60 ```'
   case $(joined < "$sk") in *'백그라운드 대기 알림을 받았는데'*|*'처음 걸 때는'*) bad "(a) 알림을 받은 뒤에야 감시를 거는 옛 문장이 남았다" ;; esac
   sent_in "(a) SKILL.md '서브에이전트의 알림과 감시'" "$(ref_sec "$sk" '실행 전반의 원칙' | joined)" \
     '- **1시간 확인**: 1시간 이상 보고가 없거나, 판정이 `NONCONVERGENT` 거나, `(진전 없음)` 인 agent 의 답이 오면 `references/waking.md` 의 "1시간 확인" 대로 확인하고, 판단과 근거를 보고에 적는다. 멈출지는 네가 정한다.'
@@ -3090,7 +3093,7 @@ case_watch_check_static() {
   sec_is "(b) waking.md '한 번 판정' 절" "$(ref_sec "$wk" '한 번 판정')" \
     '알림이나 리포트를 받았을 때, 감시가 끝났을 때, 보고 직전에는 이렇게 판정한다.' \
     '1. `date +%s` 로 시각을 잰다. 이 시각이 아래 절들의 `<지금>` 이다.' \
-    '2. 감시 명령에서 `--wait --check-min 60` 을 빼고 `--after` 에 **기준 시각**을 주어 한 번 돌린다. 기준 시각은 진행 목록 그 줄의 `확인`, `깨움`, `재실패` 가운데 가장 늦은 epoch 다. 끝난 감시의 명령에 있던 `--after` 는 쓰지 않는다(이어 하기 전에 건 옛 감시일 수 있다). ```sh bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --agent <id> --path <그 agent 가 쓰는 곳>... --after <기준 시각> ```' \
+    '2. 감시 명령에서 `--wait --check-min 60` 을 빼고 `--after` 에 **기준 시각**을 주어 한 번 돌린다. 기준 시각은 진행 목록 그 줄의 `확인`, `깨움`, `재실패` 가운데 가장 늦은 epoch 다. 끝난 감시의 명령에 있던 `--after` 는 쓰지 않는다(이어 하기 전에 건 옛 감시일 수 있다). ```sh bash "${CLAUDE_SKILL_DIR}/scripts/in-flight.sh" --agent <id> (--path <그 agent 가 쓰는 곳>)... --after <기준 시각> ```' \
     '3. 끝에 `(--after 앞)` 이 붙은 근거 줄은 이미 처리한 사건이니 없는 것으로 본다. `OMP budget stop` 줄에 `(--after 앞)` 이 붙었으면 이미 처리한 중단이고, 그 뒤에 온 리포트는 온전한 리포트다.'
   sec_is "(b) waking.md '이어 하기의 감시' 절" "$(ref_sec "$wk" '이어 하기의 감시')" \
     '일을 더 시키는 메시지(Fix, 따라잡기, Next PR, 계약의 빈틈을 메운 재전송, 사용 한도가 풀린 뒤의 재개)는 모두 이어 하기다. 이 차례로 보낸다.' \
@@ -3129,7 +3132,7 @@ case_watch_check_static() {
     '`깨움 뒤 응답 없음` 이 아니고 `확인` 에서 3600초가 지났으면 다시 깨우기 전에 "1시간 확인" 을 한다.' \
     '그 줄의 agent id 를 바꾸고 새 감시를 건다.' \
     '3. 그 agent 의 감시가 아직 돌면 `TaskStop` 하고, 감시를 `--after <깨움 epoch>` 로 다시 건다. 정체 나이를 그 시각부터 세므로 이미 낡은 흔적으로 곧바로 끝나지 않고, 근거 줄에 깨움 뒤의 응답이 나온다.' \
-    '--agent <id> --path <그 agent 가 쓰는 곳>... --after <깨움 epoch> --wait --check-min 60 ```'
+    '--agent <id> (--path <그 agent 가 쓰는 곳>)... --after <깨움 epoch> --wait --check-min 60 ```'
   sec_is "(b) waking.md 'OMP 의 예산과 파일 감시 불가' 절" "$(ref_sec "$wk" 'OMP 의 예산과 파일 감시 불가')" \
     '- **`OMP budget stop ...`**: 요청 예산의 강제 중단이다. 그 리포트는 `completed` 로 와도 **부분 보고**이니 검수로 넘기지 않는다. 끝난 것과 남은 것을 worktree 의 커밋과 로그로 가른다. "1시간 확인" 1의 진전이 있으면 그 agent 에 남은 것을 이어 하게 하고, 없으면 남은 것을 더 좁은 조각으로 나눠 새 agent 에 보낸다(나누는 법은 `references/harnesses.md` 의 "모델이 같을 때"). 감시로 중단을 먼저 알았으면 그 실행의 완료 알림(`completed` 나 `cancelled`)을 받은 뒤에 이어 하게 하거나 새 agent 를 띄운다.' \
     '- **파일 감시 불가**(`PI_SESSION_FILE` 이 비었다, header 나 session 이 다르다, 하위 기록이 없다): `UNKNOWN` 과 그 이유가 나온다. 다른 하네스의 기록으로 넘기지 않고 `references/harnesses.md` 의 "OMP 의 세션 파일, claim, 비 영구 세션" 대로 대체 근거를 읽는다.' \
