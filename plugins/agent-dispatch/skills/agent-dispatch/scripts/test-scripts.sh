@@ -915,8 +915,11 @@ case_agent_bad_args() { # 인자 오류는 exit 2: 이슈 번호 꼴의 id, 양�
     # shellcheck disable=SC2086
     run_flight_at "$TMP/nogit" --peers $a
     [ "$RC" = 2 ] || bad "--agent 없는 '$a' 는 exit 2 여야 하는데 $RC"
-    case $ERR in *'--agent 와 함께 쓴다'*) ;; *) bad "--agent 없는 '$a' 의 stderr 에 이유가 없다: '$ERR'" ;; esac
+    [ "$ERR" = "in-flight: ${a%% *} 는 --agent 와 함께 쓴다" ] || bad "--agent 없는 '$a' 의 stderr 가 그 옵션의 이유만이 아니다: '$ERR'"
   done
+  run_flight_at "$TMP/nogit" --wait '' --agent a65
+  expect_rc 2; expect_out_empty
+  case $ERR in *"남은 인자 ''"*) ;; *) bad "--agent 앞의 빈 인자를 stderr 가 보이지 않는다: '$ERR'" ;; esac
   # 남은 인자는 첫 인자를 작은따옴표로 짚는다. --agent 가 그 앞이든 뒤든 같다
   for a in '--agent a65 --path A B' '--agent a65 --path A B --wait' '--path A B --agent a65'; do
     # shellcheck disable=SC2086
