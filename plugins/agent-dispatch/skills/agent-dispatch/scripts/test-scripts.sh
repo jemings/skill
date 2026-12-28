@@ -917,6 +917,31 @@ case_agent_bad_args() { # 인자 오류는 exit 2: 이슈 번호 꼴의 id, 양�
     [ "$RC" = 2 ] || bad "--agent 없는 '$a' 는 exit 2 여야 하는데 $RC"
     case $ERR in *'--agent 와 함께 쓴다'*) ;; *) bad "--agent 없는 '$a' 의 stderr 에 이유가 없다: '$ERR'" ;; esac
   done
+  # 남은 인자는 첫 인자를 작은따옴표로 짚는다. --agent 가 그 앞이든 뒤든 같다
+  for a in '--agent a65 --path A B' '--agent a65 --path A B --wait' '--path A B --agent a65'; do
+    # shellcheck disable=SC2086
+    run_flight_at "$TMP/nogit" $a
+    expect_rc 2; expect_out_empty
+    case $ERR in *"남은 인자 'B'"*'경로마다 --path 를 붙인다'*) ;; *) bad "'$a' 의 stderr 가 남은 인자를 짚지 않는다: '$ERR'" ;; esac
+    case $ERR in *--peers*) bad "'$a' 의 stderr 에 --peers 가 있다: '$ERR'" ;; esac
+  done
+  for a in ' --path' ''; do
+    run_flight_at "$TMP/nogit" --agent a65 "$a" A
+    expect_rc 2; expect_out_empty
+    case $ERR in *"남은 인자 '$a'"*) ;; *) bad "stderr 가 남은 인자 '$a' 를 그대로 보이지 않는다: '$ERR'" ;; esac
+  done
+  # 섞인 모드는 그것 하나만 짚는다
+  for a in '--claim' '--release' '--peers' '--where' '--repo o/r'; do
+    # shellcheck disable=SC2086
+    run_flight_at "$TMP/nogit" --agent a65 $a
+    expect_rc 2; expect_out_empty
+    [ "$ERR" = "in-flight: --agent 는 ${a%% *} 와 함께 쓰지 않는다" ] || bad "'$a' 의 stderr 가 그것만 짚지 않는다: '$ERR'"
+  done
+  for a in '--agent a65 --path A --path B' '--path A --path B --agent a65'; do
+    # shellcheck disable=SC2086
+    run_flight_at "$TMP/nogit" $a
+    expect_rc 0
+  done
 }
 # run_agent_sleep_stub [인자...] -- PATH 앞의 가짜 sleep 이 받은 인자를 $TMP/slept 에 적고 exit 1 한다(감시는 거기서 끝난다)
 run_agent_sleep_stub() {
