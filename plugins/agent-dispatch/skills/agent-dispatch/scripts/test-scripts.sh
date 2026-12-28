@@ -2872,7 +2872,7 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
   exact_block '(g) contract.md 시험 항목' "$(ref_sec "$dir/references/contract.md" '시험, PR 항목' | awk '/^- \*\*시험\*\*/ { f = 1 } /^- \*\*PR\*\*/ { f = 0 } f')" "${contract_test[@]}"
   [ "$(ref_sec "$dir/references/contract.md" '본문에 담는 것' | grep -E '^- \*\*시험\*\*')" = '- **시험**, **PR**: 아래 "시험, PR 항목" 대로 적는다.' ] || bad "(g) contract.md '본문에 담는 것' 절에 시험, PR 항목의 가리킴이 없다"
   sent_in '(g) SKILL.md 5단계' "$(awk '/^## 5\. / { f = 1; next } /^## / { f = 0 } f' "$sk" | joined)" \
-    '본문에 담는 항목은 [`references/contract.md`](references/contract.md) 의 "본문에 담는 것" 대로 적는다.'
+    '본문에 담는 항목은 `contract.md` 의 "본문에 담는 것" 대로 적고, 게시 직전에 그 "게시 전 대조" 를 한다.'
   for f in '시험마다 **이어 받기' '`커밋별 싼 검사:' '**마지막 PR 의 본문에**' '등급 상한은 가벼움 0장' '`선행:` 줄은 지우지 않고' 'SHA 가 있어야 어긋남을'; do
     grep -qF -- "$f" "$sk" && bad "(g) SKILL.md 에 contract.md 로 옮긴 글 '$f' 가 다시 있다"
   done
@@ -3169,7 +3169,7 @@ case_contract_handoff_static() {
   local dir=$DOCS sk ct blk got
   local items=(
     '- **선행, 상위**: 막는 이슈, 지도, 설계 문서, ADR, 경계를 맞대는 이슈. 원 본문 맨 앞의 `선행:` 줄은 지우지 않고 유지한다(가능하면 blocked_by 링크도 건다). 풀린 선행은 아래 "선행 줄" 대로 적는다.'
-    '- **사실**: 제목 줄을 `## 사실 (<base> <sha> 기준)` 으로 쓴다(위 "계약서가 있다" 가 이 줄을 본다). 바로잡은 경로, 줄 번호, 이름. SHA 가 있어야 어긋남을 알아본다.'
+    '- **사실**: 제목 줄을 `## 사실 (<base> <sha> 기준)` 으로 쓴다(위 "계약서가 있다" 가 이 줄을 본다). 바로잡은 경로, 줄 번호, 이름. SHA 가 있어야 어긋남을 알아본다. 주장마다 아래 "사실의 출처" 대로 출처를 붙인다.'
     '- **끝난 것**: 일부만 끝난 이슈면 아래 "끝난 것" 대로 적는다.'
     '- **할 일**: 단계로. 사람이 정한 것은 "사용자 결정(날짜)".'
     '- **시험**, **PR**: 아래 "시험, PR 항목" 대로 적는다.'
@@ -3239,6 +3239,32 @@ case_contract_handoff_static() {
   # (h) 두 지시문: 계약서 줄 안에서 본문 우선
   sent_in '(h) implement-brief 계약서 줄' "$(grep -F -- '- The issue body is your **contract**.' "$dir/references/implement-brief.md" || true)" 'If a comment disagrees with the body, the body wins.'
   sent_in '(h) review-brief 계약서 줄' "$(grep -F -- '- **The contract** is the issue body:' "$dir/references/review-brief.md" || true)" 'If a comment disagrees with the body, the body wins.'
+}
+
+# 계약서의 사실 출처와 게시 전 대조(#153): 두 절은 통째로 같아야 하고, 5단계의 가리킴은 문장 전체로 본다.
+case_fact_source_static() {
+  local dir=$DOCS sk ct
+  sk=$dir/SKILL.md ct=$dir/references/contract.md
+  local fact_items=(
+    '사실 절에는 네가 직접 읽거나 돌려서 확인한 것만 적는다. 경로, 버전, SHA, 숫자, 상태를 말하는 주장마다 출처를 붙인다. 출처가 없으면 사실 절에 넣지 않는다.'
+    '- `[읽음 <path>[:<줄>]]`: 그 파일을 직접 읽었다. 다른 저장소의 파일이면 저장소 이름도 적는다.'
+    '- `[읽음 <URL 또는 이슈 번호>]`: 이슈, PR, API 에서 직접 읽었다.'
+    '- `[실행 <명령>]`: 그 명령을 직접 돌려 출력을 보았다. 돌리지 않은 명령은 적지 않는다.'
+    '- 서브에이전트의 리포트, 초안 댓글, 이슈의 옛 본문, 다른 문서가 말한 것은 주장이다. 거기 붙은 `[실행]`, `[읽음 file:line]` 은 그것을 쓴 쪽의 출처다. 원본을 직접 읽거나 읽기 전용 명령을 돌린 뒤에 네 출처로 적는다. SKILL.md 3단계에서 이미 직접 확인한 것은 그 출처를 그대로 쓴다.'
+    '- `[추론]` 은 사실 절에 두지 않는다. 확인할 수 있으면 확인해서 사실로 적고, 확인할 수 없으면 할 일의 확인 항목이나 사람에게 물을 질문으로 옮긴다. 확인하지 않은 값을 짐작으로 채우지 않는다.'
+    '- 사용자 결정과 선호는 `사용자 결정(날짜)` 로 적고 출처를 붙이지 않아도 된다. 버전이나 상태를 말하는 줄은 이 예외에 들지 않는다.'
+  )
+  local gate_items=(
+    '계약서를 다 쓴 뒤 본문(본문을 고치지 못하면 초안 댓글)을 게시하기 직전에 한다. 마치기 전에는 라벨을 `ready-for-agent` 로 옮기지 않는다. 걸린 것은 고치고 1부터 다시 한다.'
+    '1. 사실 절을 한 줄씩 보아 출처 없는 주장과 `[추론]` 이 없는지 본다.'
+    '2. `git fetch origin <base>` 뒤 `git rev-parse origin/<base>` 가 사실 절 제목 줄의 SHA 와 같은지 본다. 다르면 `git diff --stat <제목 줄의 SHA> origin/<base>` 에 나온 파일에 기대는 사실을 다시 읽고 SHA 를 고친다.'
+    '3. 버전은 그 SHA 의 파일에서 다시 읽는다(`git show <sha>:<버전 파일>`). 이슈, PR 의 현재 상태도 트래커에서 다시 읽는다. 기억, 변경 이력, 다른 이슈에서 옮긴 값을 쓰지 않는다.'
+    '4. 결정, 할 일, 시험, PR, 완료 기준에 적은 버전과 SHA 가 3에서 읽은 값과 맞는지 본다.'
+  )
+  exact_block "계약서 '사실의 출처' 절" "$(ref_sec "$ct" '사실의 출처' | sed '/^$/d')" "${fact_items[@]}"
+  exact_block "계약서 '게시 전 대조' 절" "$(ref_sec "$ct" '게시 전 대조' | sed '/^$/d')" "${gate_items[@]}"
+  sent_in "SKILL.md 5단계" "$(skill_step "$sk" 5)" \
+    '본문에 담는 항목은 `contract.md` 의 "본문에 담는 것" 대로 적고, 게시 직전에 그 "게시 전 대조" 를 한다.'
 }
 
 # ---- 정적 검사 ----
@@ -3777,6 +3803,7 @@ CASES=(
   '하네스 대응 정적 검사(harnesses.md, waking.md 의 OpenCode 갈래, 옮긴 lifecycle):case_harnesses_static'
   '감시, 1시간 확인, 라벨 질문, OMP 갈래 정적 검사:case_watch_check_static'
   '계약서 인계 정적 검사(계약서의 자리, 초안, 인계, 리허설, 끝난 것, 선행 줄, 멈춤):case_contract_handoff_static'
+  '계약서 사실 출처와 게시 전 대조 정적 검사(출처, 직접 확인, 추론 배제, 게시 전 대조):case_fact_source_static'
   'in-flight 7 6 -> 0바이트 claim 이 판정을 막지 않는다:case_flight_empty_claim_file'
   'in-flight 7 6 -> 깨진 claim 이 판정을 막지 않는다:case_flight_broken_claim_file'
   'in-flight --claim -> 임시 파일이 남지 않고 새 파일로 바뀐다:case_flight_claim_atomic'
