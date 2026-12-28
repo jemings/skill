@@ -901,6 +901,15 @@ case_agent_api_error() { # 기록 끝의 마지막 assistant 기록이 API 오�
   run_agent a65
   case $OUT in *'API 오류'*) bad "오류 뒤에 이어 했는데 API 오류 줄이 남았다: '$OUT'" ;; esac
 }
+# stopped_tail <남은 인자> -- in-flight.sh 가 남은 인자를 짚어 오류 끝에 붙이는 글
+stopped_tail() { printf " -- 남은 인자 '%s' 에서 옵션 읽기를 멈췄다(경로가 여럿이면 경로마다 --path 를 붙인다)" "$1"; }
+# expect_rejected <이유> <인자>... -- exit 2, stdout 없음, stderr 는 "in-flight: <이유>" 뿐이다
+expect_rejected() {
+  local why=$1; shift
+  run_flight_at "$TMP/nogit" "$@"
+  expect_rc 2; expect_out_empty
+  [ "$ERR" = "in-flight: $why" ] || bad "'$*' 의 stderr 가 '$why' 가 아니다: '$ERR'"
+}
 case_agent_bad_args() { # 인자 오류는 exit 2: 이슈 번호 꼴의 id, 양의 정수가 아닌 --idle-min/--interval, 다른 모드와 섞기, --agent 없는 감시 옵션
   agent_setup; fake_agent_log
   local a
@@ -911,27 +920,21 @@ case_agent_bad_args() { # 인자 오류는 exit 2: 이슈 번호 꼴의 id, 양�
     [ "$RC" = 2 ] || bad "'--agent ... $a' 는 exit 2 여야 하는데 $RC: '$OUT'"
     [ -z "$OUT" ] || bad "'--agent ... $a' 가 stdout 에 냈다: '$OUT'"
   done
-  for a in '--path /x' '--idle-min 5' '--wait' '--interval 5' '--after 5'; do
+  local rest why
+  for a in '--path /x' '--idle-min 5' '--wait' '--interval 5' '--after 5' '--check-min 5'; do
+    why="${a%% *} 는 --agent 와 함께 쓴다"
     # shellcheck disable=SC2086
-    run_flight_at "$TMP/nogit" --peers $a
-    [ "$RC" = 2 ] || bad "--agent 없는 '$a' 는 exit 2 여야 하는데 $RC"
-    [ "$ERR" = "in-flight: ${a%% *} 는 --agent 와 함께 쓴다" ] || bad "--agent 없는 '$a' 의 stderr 가 그 옵션의 이유만이 아니다: '$ERR'"
+    expect_rejected "$why" --peers $a
+    for rest in B ''; do
+      # shellcheck disable=SC2086
+      expect_rejected "$why$(stopped_tail "$rest")" $a "$rest" --agent a65
+    done
   done
-  run_flight_at "$TMP/nogit" --wait '' --agent a65
-  expect_rc 2; expect_out_empty
-  case $ERR in *"남은 인자 ''"*) ;; *) bad "--agent 앞의 빈 인자를 stderr 가 보이지 않는다: '$ERR'" ;; esac
-  # 남은 인자는 첫 인자를 작은따옴표로 짚는다. --agent 가 그 앞이든 뒤든 같다
-  for a in '--agent a65 --path A B' '--agent a65 --path A B --wait' '--path A B --agent a65'; do
-    # shellcheck disable=SC2086
-    run_flight_at "$TMP/nogit" $a
-    expect_rc 2; expect_out_empty
-    case $ERR in *"남은 인자 'B'"*'경로마다 --path 를 붙인다'*) ;; *) bad "'$a' 의 stderr 가 남은 인자를 짚지 않는다: '$ERR'" ;; esac
-    case $ERR in *--peers*) bad "'$a' 의 stderr 에 --peers 가 있다: '$ERR'" ;; esac
-  done
-  for a in ' --path' ''; do
-    run_flight_at "$TMP/nogit" --agent a65 "$a" A
-    expect_rc 2; expect_out_empty
-    case $ERR in *"남은 인자 '$a'"*) ;; *) bad "stderr 가 남은 인자 '$a' 를 그대로 보이지 않는다: '$ERR'" ;; esac
+  why='--agent 는 이슈 번호나 남은 인자를 받지 않는다'
+  expect_rejected "$why$(stopped_tail B)" --agent a65 --path A B
+  expect_rejected "$why$(stopped_tail B)" --agent a65 --path A B --wait
+  for rest in ' --path' ''; do
+    expect_rejected "$why$(stopped_tail "$rest")" --agent a65 "$rest" A
   done
   # 섞인 모드는 그것 하나만 짚는다
   for a in '--claim' '--release' '--peers' '--where' '--repo o/r'; do
