@@ -117,7 +117,9 @@ case "$1 $2" in
   "repo view")
     case ${3:-} in -*|'') echo owner/repo; exit 0 ;; esac
     [ ! -f "$d/fail_name" ] || { echo "gh: could not resolve to a Repository" >&2; exit 1; }
-    n=$(awk -v a="$3" '$1 == a { print $2 }' "$d/names" 2>/dev/null); echo "${n:-$3}" ;;   # names: <물은 이름> <정식 이름>
+    n=$(awk -v a="$3" '$1 == a { print $2 }' "$d/names" 2>/dev/null)   # names: <물은 이름> <정식 이름|FAIL(진다)|EMPTY(빈 답)>
+    case $n in FAIL) echo "gh: could not resolve to a Repository" >&2; exit 1 ;; EMPTY) exit 0 ;; esac
+    echo "${n:-$3}" ;;
   *) echo "gh stub: 모르는 호출: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -718,6 +720,22 @@ case_flight_repo_renamed() {
 case_flight_repo_gh_fails() { # 정식 이름을 못 읽으면 같다고 보지 않는다
   mm_setup; : > "$STUB_DATA/fail_name"
   mm_reject o/r 77
+}
+case_flight_repo_remote_gh_fails() { # --repo 는 풀렸는데 remote 의 이름을 못 읽으면 그 remote 를 같다고 보지 않는다
+  mm_setup; mm_names 'me/other FAIL'
+  mm_reject o/r 77
+}
+case_flight_repo_gh_empty() {
+  mm_setup; mm_names 'o/r EMPTY' 'me/other EMPTY'
+  mm_reject o/r 77
+}
+case_flight_repo_renamed_urls() { # 이름이 바뀐 저장소의 remote 가 scp 꼴이거나 / 로 끝나도 OWNER/REPO 를 뽑는다
+  mm_setup git@github.com:o/old.git; mm_names 'o/old o/r'; mm_pass_gh --repo o/r
+  mm_setup https://github.com/o/old.git/; mm_names 'o/old o/r'; mm_pass_gh --repo o/r
+}
+case_flight_repo_renamed_host() { # --repo 가 옛 이름이면 그 HOST 에 묻는다
+  mm_setup https://ghe.x/o/new.git; mm_names 'ghe.x/o/old o/new' 'ghe.x/o/new o/new'
+  mm_pass_gh --repo ghe.x/o/old
 }
 case_flight_repo_before_fetch() {
   mm_setup; git init -q --bare "$PREPO.other.git"; git -C "$PREPO" remote set-url origin "$PREPO.other.git"
@@ -4058,6 +4076,10 @@ CASES=(
   'in-flight 저장소 대조 -> --claim/--release 는 견주지 않는다:case_flight_repo_claim_release'
   'in-flight 저장소 대조 -> 이름이 바뀐 저장소는 gh 정식 이름으로:case_flight_repo_renamed'
   'in-flight 저장소 대조 -> gh 가 지면 거부한다:case_flight_repo_gh_fails'
+  'in-flight 저장소 대조 -> remote 의 이름을 gh 가 못 읽으면 거부한다:case_flight_repo_remote_gh_fails'
+  'in-flight 저장소 대조 -> gh 가 빈 이름을 내면 거부한다:case_flight_repo_gh_empty'
+  'in-flight 저장소 대조 -> 이름이 바뀐 저장소의 scp 꼴과 / 로 끝나는 remote:case_flight_repo_renamed_urls'
+  'in-flight 저장소 대조 -> 이름이 바뀐 저장소의 --repo HOST/o/old:case_flight_repo_renamed_host'
   'in-flight 저장소 대조 -> 불일치면 git fetch 도 하지 않는다:case_flight_repo_before_fetch'
   'in-flight 저장소 대조 -> 불일치면 죽은 claim 이 남는다:case_flight_repo_keeps_claim'
   'in-flight 저장소 대조 -> claim 키는 대소문자를 가리지 않는다:case_flight_repo_claim_key'

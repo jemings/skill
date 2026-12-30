@@ -77,7 +77,9 @@ case "$1 $2" in
       *" nameWithOwner "*)
         case $3 in -*) emit < "$st/repo.json"; exit 0 ;; esac
         [ ! -f "$st/fail_name" ] || { echo "gh: could not resolve to a Repository" >&2; exit 1; }
-        n=$(awk -v a="$3" '$1 == a { print $2 }' "$st/names" 2>/dev/null); echo "${n:-$3}" ;;   # names: <물은 이름> <정식 이름>
+        n=$(awk -v a="$3" '$1 == a { print $2 }' "$st/names" 2>/dev/null)   # names: <물은 이름> <정식 이름|FAIL(진다)|EMPTY(빈 답)>
+        case $n in FAIL) echo "gh: could not resolve to a Repository" >&2; exit 1 ;; EMPTY) exit 0 ;; esac
+        echo "${n:-$3}" ;;
       *) [ ! -f "$st/fail_repo_view" ] || { echo "gh: could not read repository" >&2; exit 1; }; emit < "$st/repo.json" ;;
     esac ;;
   "api repos/"*labels/*)
@@ -322,6 +324,11 @@ t_land_repo_mismatch_landing() {
 }
 t_land_repo_mismatch_gh_fails() { # 정식 이름을 못 읽으면 같다고 보지 않는다
   land_other_origin; pr 7 state=MERGED; : > "$ST/fail_name"
+  run land.sh --cleanup --repo o/r --pr 7
+  expect_land_refused
+}
+t_land_repo_mismatch_remote_gh_fails() { # --repo 는 풀렸는데 remote 의 이름을 못 읽으면 그 remote 를 같다고 보지 않는다
+  land_other_origin; pr 7 state=MERGED; land_names 'me/other FAIL'
   run land.sh --cleanup --repo o/r --pr 7
   expect_land_refused
 }
@@ -1759,7 +1766,7 @@ t_value_empty() { # 명시한 빈 값은 값이다: mutate --to '' 는 지우는
 }
 CASES='land_gh land_head_moved land_conflict land_unknown_then_ok land_needs_human land_needs_human_base_policy land_not_mergeable_conflict land_merge_fail land_gh_transient land_gh_transient_limit land_gh_retry_mergeable land_gh_rounds_arg land_gh_head_modified land_loop_head_modified land_method_squash land_method_explicit land_method_disallowed land_method_merge land_method_unreadable
 land_via land_via_fails land_via_not_merged land_stack land_keep land_cleanup land_args
-land_repo_mismatch_cleanup land_repo_mismatch_landing land_repo_mismatch_renamed land_repo_mismatch_upstream land_repo_mismatch_fork_renamed land_repo_mismatch_gh_fails land_repo_mismatch_upper_host
+land_repo_mismatch_cleanup land_repo_mismatch_landing land_repo_mismatch_renamed land_repo_mismatch_upstream land_repo_mismatch_fork_renamed land_repo_mismatch_gh_fails land_repo_mismatch_remote_gh_fails land_repo_mismatch_upper_host
 land_loop_retry land_loop_transient land_loop_check_fails land_loop_conflict land_loop_rebase_fails land_loop_base_fail_hook_error land_loop_base_fail_first_error land_loop_base_fail_no_cause land_loop_patch land_loop_rounds land_loop_push_env land_loop_needs_human land_loop_args land_loop_lease land_loop_merged_keeps_tip land_loop_transient_counts land_loop_delete_no_env land_loop_merge_commit land_loop_premerge_bad land_loop_rounds_arg land_loop_env land_loop_conflicting land_loop_term_on_push land_loop_term_on_poll land_loop_term_in_merge
 land_loop_undo_round2 land_loop_undo_round1_noise land_loop_restore_lease land_loop_tip_unseen land_loop_move_other_msg land_loop_merge_commit_no_rebase
 land_loop_base land_loop_unknown land_loop_base_rewound land_loop_patch_count land_loop_hn_nopush
