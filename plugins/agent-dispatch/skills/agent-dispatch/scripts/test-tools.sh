@@ -794,7 +794,7 @@ t_check_history_rewritten() { # amend, rebase 로 리뷰한 SHA 가 HEAD 의 조
 }
 t_check_history_args() { # --no-rewrite 는 --carry 와 같이 7~40자 소문자 16진수 커밋만 받는다
   setup_repo; local a
-  for a in HEAD "${HEAD_SHA:0:6}" "$(printf %s "${HEAD_SHA:0:9}" | tr a-f A-F)" deadbeef; do
+  for a in HEAD "${HEAD_SHA:0:6}" "$(printf %s "$HEAD_SHA" | tr a-f A-F)" deadbeef; do
     run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --no-rewrite "$a"
     expect_rc 2; expect_err "--no-rewrite"; expect_not "SHAPE"
   done
