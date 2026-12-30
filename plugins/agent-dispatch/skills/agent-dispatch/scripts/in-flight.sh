@@ -566,17 +566,25 @@ if [ "$mode" = claim ] || [ "$mode" = release ]; then
 fi
 
 command -v git >/dev/null || die "git 이 필요하다"
-# --repo 가 이 체크아웃의 저장소인가: remote 하나의 경로 끝이 OWNER/REPO 면 그 remote 이름을 낸다. 없으면 이름이 바뀐 저장소일 수 있어
-# gh 의 정식 이름 둘을 견주고 origin 을 낸다. 어느 쪽도 아니면 exit 1
+# --repo 가 이 체크아웃의 저장소인가: URL 의 경로 끝이 OWNER/REPO 인 remote 의 이름을 낸다. 없으면 이름이 바뀐 저장소일 수 있어
+# remote 마다 URL 의 OWNER/REPO 를 gh 정식 이름으로 풀어 --repo 의 정식 이름과 같은 그 remote 를 낸다. 하나도 없으면 exit 1
 repo_remote() {
-  local r here there
+  local r path want got host=''
   r=$(git remote -v 2>/dev/null | awk -v want="$slug" '{
     u = tolower($2); sub(/\/+$/, "", u); sub(/\.git$/, "", u); i = length(u) - length(want)
     if (i > 0 && substr(u, i + 1) == want && substr(u, i, 1) ~ /[\/:]/ && !f) { f = 1; print $1 }
   }')
   [ -z "$r" ] || { printf '%s\n' "$r"; return 0; }
-  here=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null) && [ -n "$here" ] \
-    && there=$(gh repo view "$repo" --json nameWithOwner --jq .nameWithOwner 2>/dev/null) && [ "$here" = "$there" ] && echo origin
+  want=$(gh repo view "$repo" --json nameWithOwner --jq .nameWithOwner 2>/dev/null) && [ -n "$want" ] || return 1
+  [[ $repo != */*/* ]] || host=${repo%%/*}/
+  while read -r r path; do
+    got=$(gh repo view "$host$path" --json nameWithOwner --jq .nameWithOwner 2>/dev/null </dev/null) || continue
+    [ "$got" != "$want" ] || { printf '%s\n' "$r"; return 0; }
+  done < <(git remote -v 2>/dev/null | awk '{
+    u = $2; sub(/\/+$/, "", u); sub(/\.git$/, "", u)
+    if (match(u, /[^\/:@]+\/[^\/:@]+$/) && !seen[$1, u]++) print $1, substr(u, RSTART)
+  }')
+  return 1
 }
 if [ -n "$named" ] && [ -n "$(git remote 2>/dev/null || true)" ]; then
   repo_remote >/dev/null || die "--repo $repo 를 가리키는 remote 가 이 체크아웃($PWD)에 없다. $repo 의 체크아웃에서 다시 돌려라(맞는 체크아웃이면 git remote add 로 더한다)"

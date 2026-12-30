@@ -75,8 +75,9 @@ case "$1 $2" in
     case " $* " in
       *" defaultBranchRef "*) echo main ;;
       *" nameWithOwner "*)
-        case $3 in -*) f=$st/name_cwd ;; *) f=$st/name_arg ;; esac
-        if [ -f "$f" ]; then cat "$f"; else emit < "$st/repo.json"; fi ;;
+        case $3 in -*) emit < "$st/repo.json"; exit 0 ;; esac
+        [ ! -f "$st/fail_name" ] || { echo "gh: could not resolve to a Repository" >&2; exit 1; }
+        n=$(awk -v a="$3" '$1 == a { print $2 }' "$st/names" 2>/dev/null); echo "${n:-$3}" ;;   # names: <물은 이름> <정식 이름>
       *) [ ! -f "$st/fail_repo_view" ] || { echo "gh: could not read repository" >&2; exit 1; }; emit < "$st/repo.json" ;;
     esac ;;
   "api repos/"*labels/*)
@@ -298,9 +299,8 @@ t_land_args() {
 land_other_origin() {
   setup_repo; mkdir -p "$T/me"; mv "$T/o/r.git" "$T/me/other.git"
   git -C "$T/repo" remote set-url origin "$T/me/other.git"
-  land_names me/other o/r
 }
-land_names() { echo "$1" > "$ST/name_cwd"; echo "$2" > "$ST/name_arg"; }  # <cwd 의 이름> <인자의 이름>
+land_names() { printf '%s\n' "$@" > "$ST/names"; }  # '<물은 이름> <정식 이름>'... 없으면 물은 이름 그대로다
 expect_land_refused() {
   expect_rc 2; [ -z "$OUT" ] || bad "stdout 이 비어 있어야 한다: $OUT"
   local want="land: --repo o/r 를 가리키는 remote 가 이 체크아웃($T/repo)에 없다. o/r 의 체크아웃에서 다시 돌려라(맞는 체크아웃이면 git remote add 로 더한다)"
@@ -320,8 +320,17 @@ t_land_repo_mismatch_landing() {
   run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA" --issue 5 --evidence "$T/ev" --base main --close-stack 6
   expect_land_refused
 }
+t_land_repo_mismatch_fork_renamed() { # origin 은 fork, 이름이 바뀐 upstream 이 맞는 remote 다. 인자 없는 gh repo view 는 upstream 을 고른다
+  land_other_origin; pr 7 state=MERGED; land_names 'o/old o/r'
+  echo '{"nameWithOwner":"o/r"}' > "$ST/repo.json"
+  git init -q --bare "$T/o/old.git"; git -C "$T/repo" remote add upstream "$T/o/old.git"; git -C "$T/repo" push -q upstream main feat
+  run land.sh --cleanup --repo o/r --pr 7
+  expect_rc 0; expect_last "CLEANED #7"
+  [ -n "$(git -C "$T/repo" ls-remote --heads origin feat)" ] || bad "fork(origin)의 브랜치가 지워졌다"
+  [ -z "$(git -C "$T/repo" ls-remote --heads upstream feat)" ] || bad "upstream 의 브랜치가 남았다"
+}
 t_land_repo_mismatch_renamed() { # 이름이 바뀐 저장소는 gh 정식 이름이 같아 통과한다
-  land_other_origin; land_names o/new o/new
+  land_other_origin; land_names 'me/other o/new' 'o/r o/new'
   run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA"
   expect_rc 0; expect_has "LANDED #7"; expect_gone "$T/wt"
   [ -z "$(git -C "$T/repo" ls-remote --heads origin feat)" ] || bad "origin 의 브랜치가 남았다"
@@ -1740,7 +1749,7 @@ t_value_empty() { # 명시한 빈 값은 값이다: mutate --to '' 는 지우는
 }
 CASES='land_gh land_head_moved land_conflict land_unknown_then_ok land_needs_human land_needs_human_base_policy land_not_mergeable_conflict land_merge_fail land_gh_transient land_gh_transient_limit land_gh_retry_mergeable land_gh_rounds_arg land_gh_head_modified land_loop_head_modified land_method_squash land_method_explicit land_method_disallowed land_method_merge land_method_unreadable
 land_via land_via_fails land_via_not_merged land_stack land_keep land_cleanup land_args
-land_repo_mismatch_cleanup land_repo_mismatch_landing land_repo_mismatch_renamed land_repo_mismatch_upstream
+land_repo_mismatch_cleanup land_repo_mismatch_landing land_repo_mismatch_renamed land_repo_mismatch_upstream land_repo_mismatch_fork_renamed
 land_loop_retry land_loop_transient land_loop_check_fails land_loop_conflict land_loop_rebase_fails land_loop_base_fail_hook_error land_loop_base_fail_first_error land_loop_base_fail_no_cause land_loop_patch land_loop_rounds land_loop_push_env land_loop_needs_human land_loop_args land_loop_lease land_loop_merged_keeps_tip land_loop_transient_counts land_loop_delete_no_env land_loop_merge_commit land_loop_premerge_bad land_loop_rounds_arg land_loop_env land_loop_conflicting land_loop_term_on_push land_loop_term_on_poll land_loop_term_in_merge
 land_loop_undo_round2 land_loop_undo_round1_noise land_loop_restore_lease land_loop_tip_unseen land_loop_move_other_msg land_loop_merge_commit_no_rebase
 land_loop_base land_loop_unknown land_loop_base_rewound land_loop_patch_count land_loop_hn_nopush

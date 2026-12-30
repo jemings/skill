@@ -115,8 +115,9 @@ case "$1 $2" in
     printf '%s\n' "$out" ;;
   "pr list") if [ -f "$d/pr_list" ]; then cat "$d/pr_list"; else echo '[]'; fi ;;
   "repo view")
-    case ${3:-} in -*|'') f=$d/name_cwd ;; *) f=$d/name_arg ;; esac
-    if [ -f "$f" ]; then cat "$f"; else echo owner/repo; fi ;;
+    case ${3:-} in -*|'') echo owner/repo; exit 0 ;; esac
+    [ ! -f "$d/fail_name" ] || { echo "gh: could not resolve to a Repository" >&2; exit 1; }
+    n=$(awk -v a="$3" '$1 == a { print $2 }' "$d/names" 2>/dev/null); echo "${n:-$3}" ;;   # names: <물은 이름> <정식 이름>
   *) echo "gh stub: 모르는 호출: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -638,13 +639,13 @@ case_flight_release() { # --release 는 판정으로 새지 않고 표시를 지
 }
 
 # ---- in-flight.sh: --repo 와 체크아웃의 저장소 대조
-# mm_setup [origin URL] -- peers_setup 에 origin 을 더한다. gh 의 정식 이름은 cwd 와 인자가 서로 달라, URL 이 맞아야만 통과한다
+# mm_setup [origin URL] -- peers_setup 에 origin 을 더한다. gh 는 물은 이름을 그대로 정식 이름으로 답한다(mm_names 로 바꾼다)
 mm_setup() {
   peers_setup
   git -C "$PREPO" remote add origin "${1:-https://github.com/me/other.git}"
-  mm_names x/cwd x/arg
+  rm -f "$STUB_DATA/names" "$STUB_DATA/fail_name"
 }
-mm_names() { printf '%s\n' "$1" > "$STUB_DATA/name_cwd"; printf '%s\n' "$2" > "$STUB_DATA/name_arg"; }  # <cwd 의 이름> <인자의 이름>
+mm_names() { printf '%s\n' "$@" > "$STUB_DATA/names"; }  # '<물은 이름> <정식 이름>'...
 # 가짜 github URL 을 origin 으로 두므로 git fetch 가 네트워크로 나가지 않게 막고, 사용자 설정의 URL 바꿔 쓰기도 끊는다
 mm_run() { GIT_ALLOW_PROTOCOL=file GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 run_flight_at "$PREPO" "$@"; }
 mm_reject() { # <--repo 값> <in-flight 인자...>
@@ -654,7 +655,11 @@ mm_reject() { # <--repo 값> <in-flight 인자...>
   local want="in-flight: --repo $repo 를 가리키는 remote 가 이 체크아웃($PREPO)에 없다. $repo 의 체크아웃에서 다시 돌려라(맞는 체크아웃이면 git remote add 로 더한다)"
   [ "$ERR" = "$want" ] || bad "stderr 가 '$want' 이어야 하는데 '$ERR'"
 }
-mm_pass() { # <in-flight 인자...>
+mm_pass() { # <in-flight 인자...> -- gh 가 져도 통과한다(URL 만으로 맞는다)
+  : > "$STUB_DATA/fail_name"
+  mm_pass_gh "$@"
+}
+mm_pass_gh() {
   mm_run "$@" 77
   expect_rc 0; expect_out '#77 FREE'; expect_err_empty
 }
@@ -702,10 +707,10 @@ case_flight_repo_claim_release() {
   mm_run --release --repo o/r 77; expect_rc 0; expect_out 'released #77'; expect_err_empty
 }
 case_flight_repo_renamed() {
-  mm_setup; mm_names o/new o/new
-  mm_pass --repo o/r
-  mm_names o/new o/newer
+  mm_setup https://github.com/o/old.git
   mm_reject o/r 77
+  mm_names 'o/old o/r'; mm_pass_gh --repo o/r
+  mm_names 'github.com/o/old o/r' 'github.com/o/r o/r'; mm_pass_gh --repo github.com/o/r
 }
 case_flight_repo_keeps_claim() { # 검사가 죽은 claim 지우기보다 앞이다
   mm_setup; dead_pid; fake_claim o_r_77.json "$DEAD" peer-dead
