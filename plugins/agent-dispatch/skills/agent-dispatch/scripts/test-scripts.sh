@@ -713,6 +713,7 @@ case_flight_repo_renamed() {
   mm_reject o/r 77
   mm_names 'o/old o/r'; mm_pass_gh --repo o/r
   mm_names 'github.com/o/old o/r' 'github.com/o/r o/r'; mm_pass_gh --repo github.com/o/r
+  mm_names 'github.com/o/r o/r'; mm_reject github.com/o/r 77
 }
 case_flight_repo_gh_fails() { # 정식 이름을 못 읽으면 같다고 보지 않는다
   mm_setup; : > "$STUB_DATA/fail_name"
