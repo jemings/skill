@@ -716,6 +716,14 @@ case_flight_repo_claim_key() {
   run_flight_at "$PREPO" --repo o/r 77; expect_rc 0; expect_out_has '#77 BUSY'; expect_out_has 'claim: 세션 me 이 맡았다'
 }
 
+# repo_remote_body <스크립트> -- repo_remote 함수의 글
+repo_remote_body() { awk '/^repo_remote\(\) \{$/{f=1} f; f && /^\}$/{exit}' "$1"; }
+case_static_repo_remote() { # 두 스크립트는 단독으로 돌아 함수를 각각 갖는다 -- 같은 글이어야 한다
+  local a b; a=$(repo_remote_body "$FLIGHT"); b=$(repo_remote_body "$SCRIPTS/land.sh")
+  [ -n "$a" ] || bad "in-flight.sh 에 repo_remote 가 없다"
+  [ "$a" = "$b" ] || bad "in-flight.sh 와 land.sh 의 repo_remote 가 다르다"
+}
+
 # ---- in-flight.sh: 빈 문자열, null 필드가 값을 밀지 않는다 ----
 case_flight_empty_name_busy() { # "name":"" 세션이 기록 cwd 로 worktree 에 있으면 BUSY(이름 자리는 -)
   peers_setup; live_pid
@@ -4030,6 +4038,7 @@ CASES=(
   'in-flight 저장소 대조 -> 이름이 바뀐 저장소는 gh 정식 이름으로:case_flight_repo_renamed'
   'in-flight 저장소 대조 -> 불일치면 죽은 claim 이 남는다:case_flight_repo_keeps_claim'
   'in-flight 저장소 대조 -> claim 키는 대소문자를 가리지 않는다:case_flight_repo_claim_key'
+  '정적 검사: in-flight.sh 와 land.sh 의 repo_remote 가 같다:case_static_repo_remote'
   '정적 검사: 빈 배열 펼침 없음:case_static_empty_array'
   '정적 검사: 검사기 자체:case_static_detects'
   '정적 검사: scripts/*.sh 의 파이프 뒤 grep -q 없음:case_static_pipe_grep_q'

@@ -59,7 +59,7 @@
 #   gh 병합(저장소 명령 없음)의 이유: base 가 움직여 <N>번 다시 했다 (N 은 LAND_ROUNDS) | PR HEAD 가 병합 직전에 바뀌었다: <gh 오류 한 줄> (두 길 모두)
 #   NEEDS_HUMAN #P <gh 오류 한 줄>                  exit 3  (보호 규칙이 사람의 승인을 요구한다. PR 은 ready 로 남는다)
 #   CLEANED #P                                      exit 0  (--cleanup)
-#   인자가 틀리면 exit 2.
+#   인자가 틀리거나 --repo 를 가리키는 remote 가 이 체크아웃에 없으면 exit 2.
 # 뒷정리: PR 의 head 브랜치를 체크아웃한 worktree 를 지우고(git worktree remove --force), 로컬 브랜치를 지우고,
 # 원격 브랜치가 남아 있으면 지운다. 병합을 gh 로 확인한 뒤에만 지운다(rebase merge 는 SHA 를 바꾸므로 is-ancestor 로 보지 않는다).
 # 헤더 규칙: 도움말(-h)은 2행부터 첫 비주석 줄 직전까지 낸다.
@@ -118,11 +118,21 @@ fi
 view() { gh pr view "$1" --repo "$repo" --json "$2" --jq "$3"; }
 out() { echo "$*"; }
 
-# 원격 이름: --repo 의 OWNER/REPO 를 가리키는 remote, 없으면 origin
-remote=origin
 slug=$repo; [[ $repo == */*/* ]] && slug=${repo#*/}
-r=$(git remote -v 2>/dev/null | awk -v want="$slug" '$2 ~ ("[/:]" want "(\\.git)?$") {print $1; exit}')
-[ -z "$r" ] || remote=$r
+slug=$(printf '%s' "$slug" | tr 'A-Z' 'a-z')
+# --repo 가 이 체크아웃의 저장소인가: remote 하나의 경로 끝이 OWNER/REPO 면 그 remote 이름을 낸다. 없으면 이름이 바뀐 저장소일 수 있어
+# gh 의 정식 이름 둘을 견주고 origin 을 낸다. 어느 쪽도 아니면 exit 1
+repo_remote() {
+  local r here there
+  r=$(git remote -v 2>/dev/null | awk -v want="$slug" '{
+    u = tolower($2); sub(/\/+$/, "", u); sub(/\.git$/, "", u); i = length(u) - length(want)
+    if (i > 0 && substr(u, i + 1) == want && substr(u, i, 1) ~ /[\/:]/ && !f) { f = 1; print $1 }
+  }')
+  [ -z "$r" ] || { printf '%s\n' "$r"; return 0; }
+  here=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null) && [ -n "$here" ] \
+    && there=$(gh repo view "$repo" --json nameWithOwner --jq .nameWithOwner 2>/dev/null) && [ "$here" = "$there" ] && echo origin
+}
+remote=$(repo_remote) || die "--repo $repo 를 가리키는 remote 가 이 체크아웃($PWD)에 없다. $repo 의 체크아웃에서 다시 돌려라(맞는 체크아웃이면 git remote add 로 더한다)"
 
 cleanup_branch() { # <브랜치> -- 그 브랜치를 체크아웃한 worktree, 로컬 브랜치, 원격 브랜치를 지운다
   local b=$1 wt
