@@ -75,6 +75,8 @@ Claude Code 밖의 하네스(스크립트 경로에 `CLAUDE_SKILL_DIR` 변수가
     네 파일(지시문, 판정 로그, 네가 돌린 시험 로그, 착륙 기록, `temp-tree.sh` 사본)은 `<세션 scratchpad>/orch/` 에 두고, 어느 agent 의
     worktree 나 scratch 에도 두지 않는다(감시가 네 파일을 그 agent 의 흔적으로 센다).
   - 사람이 쉬게 하라면 `references/waking.md` 의 "쉬게 하라면" 대로 한다.
+- **미룬 일**: 하기로 정했는데 지금 하지 않는 일은 다음 행동으로 가기 전에 `references/run-issues.md` 의 "미룬 일을 적는다" 대로 받는
+  이슈에 적는다.
 - **PR 에는 쓰지 않는다**: 너와 서브에이전트는 PR 에 댓글, 리뷰, 답글을 달지 않고 thread 를 resolve 하지 않는다.
   push, draft 전환, 본문 수정, `land.sh` 의 스택 닫기 댓글은 된다. 검증 기록과 결정은 이슈에 남긴다.
 - **확정적인 일은 스크립트로**: 같은 손 절차를 두 번째 하려 하면 이 스킬의 스크립트에 있는지 먼저 보고, 없으면 `references/run-issues.md` 의
@@ -311,8 +313,7 @@ Fix 나 따라잡기가 돌아오면 [`references/inspection.md`](references/ins
 꼴은 [`references/reporting.md`](references/reporting.md) 대로다. 보고 직전에 `frontier.sh` 를 다시 돌려 그 꼴에 들지 않는 이슈가 있으면 1단계 갈래를 나눈다.
 
 서브에이전트가 **일하는 중**이라고 쓰려면 그 직전에 `references/waking.md` 의 "한 번 판정"(`in-flight.sh --agent <id>`)을 해
-그 판정 줄(`WORKING ...`)을 근거로 싣는다. 커밋, 로그 mtime, PR, 프로세스는 그
-근거가 아니다. `STALLED` 면 보고 전에 `references/waking.md` 의 "깨운다" 대로 깨운다.
+그 판정 줄(`WORKING ...`)을 근거로 싣는다. `STALLED` 면 보고 전에 `references/waking.md` 의 "깨운다" 대로 깨운다.
 
 **지켜보기**는 사람이 넣어야 하는 PR(`NEEDS_HUMAN`)과, 범위 안의 이슈를 막는 남의 PR 이 있을 때만 건다. 방법과 일마다의
 처리는 [`references/watching.md`](references/watching.md) 에 있다.
@@ -320,9 +321,8 @@ Fix 나 따라잡기가 돌아오면 [`references/inspection.md`](references/ins
 진행 목록에 `사람 답(모아 둠)` 줄과 그 줄을 기다리는 줄만 남고 고를 frontier 도 지켜볼 PR 도 없으면
 [`references/judgment-delegation.md`](references/judgment-delegation.md) 대로 모아 둔 질문을 묻는다.
 
-**끝낸다**: 진행 목록이 비었고, 지켜볼 PR 이 없고, `frontier.sh` 에 고를 frontier 가 없으면 마지막 보고를 하고 멈춘다.
-마지막 보고에는 닫힌 이슈와 PR, 남은 이슈와 이유(사람이 풀어야 할 것 먼저), 지도 실행의 담당 밖 이슈, 함께 처리한 범위 밖 버그, `위임으로 정한 것`(줄마다 결정과 이슈 링크),
-정리한 worktree 와 주인 없이 남은 것을 싣는다. 사람이 멈추라 하면 그 자리에서 서브에이전트와 지켜보기를 멈추고 보고한다.
+**끝낸다**: 진행 목록이 비었고, 지켜볼 PR 이 없고, `frontier.sh` 에 고를 frontier 가 없고, 적지 않은 미룬 일이 없으면
+`references/reporting.md` 의 "마지막 보고" 를 하고 멈춘다. 사람이 멈추라 하면 그 자리에서 서브에이전트와 지켜보기를 멈추고 보고한다.
 
 **상태 블록**: 맥락이 요약되면 기억할 수 있는 것은 이것뿐이다. 보고 끝에 두고, 진행 목록이 바뀔 때마다 다시 낸다.
 
@@ -335,6 +335,7 @@ Fix 나 따라잡기가 돌아오면 [`references/inspection.md`](references/ins
 범위 밖으로 낸 이슈(즉시 진행 불가 버그, 버그 아닌 이슈): #<n> <이유> | 없음
 공용화 후보: <손 절차> x<횟수> -> <도구 이슈 #n | 기존 도구 확장 | 일회용> | 없음
 범위에서 뺀 이슈: #<x>[(인계)] | 없음
+못 적은 미룬 일: <일> <이유> | 없음
 지켜보기: task <id> -- #<PR> ... | 없음
 진행 목록:
   #<x> grilling, agent <id>, scratch <경로>, 감시 <task id|없음>[, 확인 <epoch>[(진전 없음[, 재실패 <epoch>])]][, 깨움 <epoch>]
