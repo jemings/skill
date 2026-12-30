@@ -676,7 +676,10 @@ case_flight_repo_similar_tail() {
   mm_setup https://github.com/o/r2.git;  mm_reject o/r 77
   mm_setup https://github.com/o/axb.git; mm_reject o/a.b 77
 }
-case_flight_repo_scp() { mm_setup git@github.com:o/r.git; mm_pass --repo o/r; }
+case_flight_repo_scp() { # ssh 별칭 호스트도 scp 꼴이다
+  mm_setup git@github.com:o/r.git; mm_pass --repo o/r
+  mm_setup gh-work:o/r.git;        mm_pass --repo o/r
+}
 case_flight_repo_ssh_port() { mm_setup ssh://git@ssh.github.com:443/o/r.git/; mm_pass --repo o/r; }
 case_flight_repo_case() {
   mm_setup https://github.com/o/r.git; mm_pass --repo O/R
