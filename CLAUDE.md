@@ -54,7 +54,8 @@ bash plugins/statusline-kit/skills/statusline-kit/scripts/test-install.sh
 `plugins/agent-dispatch/skills/agent-dispatch/scripts/` 의 `wait-prs.sh` /
 `in-flight.sh` 를 고쳤다면 커밋 전에 하네스를 돌린다. `land.sh` / `pr-check.sh` /
 `temp-tree.sh` / `mutate.sh` / `frontier.sh` 는 `test-tools.sh` 가 본다(gh 스텁, 진짜 git,
-임시 bare 원격 -- 네트워크 없음, `ONLY='<ERE>'` 로 경우를 고른다):
+임시 bare 원격 -- 네트워크 없음, `ONLY='<ERE>'` 로 경우를 고른다). `test-tools.sh` 와
+`test-scripts.sh` 는 `JOBS=8` 처럼 주면 경우를 프로세스 8개에 나눠 동시에 돈다:
 
 ```bash
 bash plugins/agent-dispatch/skills/agent-dispatch/scripts/test-tools.sh
