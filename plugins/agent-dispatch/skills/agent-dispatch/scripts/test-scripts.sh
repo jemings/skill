@@ -690,7 +690,9 @@ case_flight_repo_case() {
   mm_setup https://github.com/o/r.git; mm_pass --repo O/R
   mm_setup https://github.com/O/R.git; mm_pass --repo o/r
 }
-case_flight_repo_host() { mm_setup https://github.com/o/r.git; mm_pass --repo github.com/o/r; }
+case_flight_repo_host() { # scp 꼴이라 HOST 를 떼지 않으면 경로 끝이 맞지 않는다
+  mm_setup git@github.com:o/r.git; mm_pass --repo github.com/o/r
+}
 case_flight_repo_upstream() {
   mm_setup https://github.com/me/r.git
   git -C "$PREPO" remote add upstream https://github.com/o/r.git
@@ -711,6 +713,16 @@ case_flight_repo_renamed() {
   mm_reject o/r 77
   mm_names 'o/old o/r'; mm_pass_gh --repo o/r
   mm_names 'github.com/o/old o/r' 'github.com/o/r o/r'; mm_pass_gh --repo github.com/o/r
+}
+case_flight_repo_gh_fails() { # 정식 이름을 못 읽으면 같다고 보지 않는다
+  mm_setup; : > "$STUB_DATA/fail_name"
+  mm_reject o/r 77
+}
+case_flight_repo_before_fetch() {
+  mm_setup; git init -q --bare "$PREPO.other.git"; git -C "$PREPO" remote set-url origin "$PREPO.other.git"
+  git -C "$PREPO" push -q origin HEAD:refs/heads/new; git -C "$PREPO" update-ref -d refs/remotes/origin/new
+  mm_reject o/r 77
+  ! git -C "$PREPO" show-ref --verify -q refs/remotes/origin/new || bad "거부하기 전에 fetch 했다"
 }
 case_flight_repo_keeps_claim() { # 검사가 죽은 claim 지우기보다 앞이다
   mm_setup; dead_pid; fake_claim o_r_77.json "$DEAD" peer-dead
@@ -4044,6 +4056,8 @@ CASES=(
   'in-flight 저장소 대조 -> --repo 를 생략하면 견주지 않는다:case_flight_repo_omitted'
   'in-flight 저장소 대조 -> --claim/--release 는 견주지 않는다:case_flight_repo_claim_release'
   'in-flight 저장소 대조 -> 이름이 바뀐 저장소는 gh 정식 이름으로:case_flight_repo_renamed'
+  'in-flight 저장소 대조 -> gh 가 지면 거부한다:case_flight_repo_gh_fails'
+  'in-flight 저장소 대조 -> 불일치면 git fetch 도 하지 않는다:case_flight_repo_before_fetch'
   'in-flight 저장소 대조 -> 불일치면 죽은 claim 이 남는다:case_flight_repo_keeps_claim'
   'in-flight 저장소 대조 -> claim 키는 대소문자를 가리지 않는다:case_flight_repo_claim_key'
   '정적 검사: in-flight.sh 와 land.sh 의 repo_remote 가 같다:case_static_repo_remote'
