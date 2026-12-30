@@ -114,7 +114,12 @@ case "$1 $2" in
     fi
     printf '%s\n' "$out" ;;
   "pr list") if [ -f "$d/pr_list" ]; then cat "$d/pr_list"; else echo '[]'; fi ;;
-  "repo view") echo owner/repo ;;
+  "repo view")
+    case ${3:-} in -*|'') echo owner/repo; exit 0 ;; esac
+    [ ! -f "$d/fail_name" ] || { echo "gh: could not resolve to a Repository" >&2; exit 1; }
+    n=$(awk -v a="$3" '$1 == a { print $2 }' "$d/names" 2>/dev/null)   # names: <물은 이름> <정식 이름|FAIL(진다)|EMPTY(빈 답)>
+    case $n in FAIL) echo "gh: could not resolve to a Repository" >&2; exit 1 ;; EMPTY) exit 0 ;; esac
+    echo "${n:-$3}" ;;
   *) echo "gh stub: 모르는 호출: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -633,6 +638,129 @@ case_flight_release() { # --release 는 판정으로 새지 않고 표시를 지
   run_flight_at "$PREPO" --release --repo o/r 5
   expect_rc 0; expect_out 'released #5'; expect_err_empty
   [ ! -e "$PCFG/agent-dispatch/claims/o_r_5.json" ] || bad "claim 파일이 남았다"
+}
+
+# ---- in-flight.sh: --repo 와 체크아웃의 저장소 대조
+# mm_setup [origin URL] -- peers_setup 에 origin 을 더한다. gh 는 물은 이름을 그대로 정식 이름으로 답한다(mm_names 로 바꾼다)
+mm_setup() {
+  peers_setup
+  git -C "$PREPO" remote add origin "${1:-https://github.com/me/other.git}"
+  rm -f "$STUB_DATA/names" "$STUB_DATA/fail_name"
+}
+mm_names() { printf '%s\n' "$@" > "$STUB_DATA/names"; }  # '<물은 이름> <정식 이름>'...
+# 가짜 github URL 을 origin 으로 두므로 git fetch 가 네트워크로 나가지 않게 막고, 사용자 설정의 URL 바꿔 쓰기도 끊는다
+mm_run() { GIT_ALLOW_PROTOCOL=file GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 run_flight_at "$PREPO" "$@"; }
+mm_reject() { # <--repo 값> <in-flight 인자...>
+  local repo=$1; shift
+  mm_run --repo "$repo" "$@"
+  expect_rc 2; expect_out_empty
+  local want="in-flight: --repo $repo 를 가리키는 remote 가 이 체크아웃($PREPO)에 없다. $repo 의 체크아웃에서 다시 돌려라(맞는 체크아웃이면 git remote add 로 더한다)"
+  [ "$ERR" = "$want" ] || bad "stderr 가 '$want' 이어야 하는데 '$ERR'"
+}
+mm_pass() { # <in-flight 인자...> -- gh 가 져도 통과한다(URL 만으로 맞는다)
+  : > "$STUB_DATA/fail_name"
+  mm_pass_gh "$@"
+}
+mm_pass_gh() {
+  mm_run "$@" 77
+  expect_rc 0; expect_out '#77 FREE'; expect_err_empty
+}
+case_flight_repo_false_held() {
+  mm_setup; git -C "$PREPO" branch feat/77-x
+  mm_reject o/r 77
+}
+case_flight_repo_false_free() {
+  mm_setup
+  mm_reject o/r 77
+  mm_reject o/r --peers
+}
+case_flight_repo_hides_token() {
+  mm_setup 'https://u:SECRET@github.com/me/other.git'
+  mm_reject o/r 77
+}
+case_flight_repo_similar_tail() {
+  mm_setup https://github.com/xo/r.git;  mm_reject o/r 77
+  mm_setup https://github.com/o/r2.git;  mm_reject o/r 77
+  mm_setup https://github.com/o/axb.git; mm_reject o/a.b 77
+}
+case_flight_repo_scp() { # ssh 별칭 호스트도 scp 꼴이다
+  mm_setup git@github.com:o/r.git; mm_pass --repo o/r
+  mm_setup gh-work:o/r.git;        mm_pass --repo o/r
+}
+case_flight_repo_ssh_port() { mm_setup ssh://git@ssh.github.com:443/o/r.git/; mm_pass --repo o/r; }
+case_flight_repo_case() {
+  mm_setup https://github.com/o/r.git; mm_pass --repo O/R
+  mm_setup https://github.com/O/R.git; mm_pass --repo o/r
+}
+case_flight_repo_host() { # scp 꼴이라 HOST 를 떼지 않으면 경로 끝이 맞지 않는다
+  mm_setup git@github.com:o/r.git; mm_pass --repo github.com/o/r
+}
+case_flight_repo_upstream() {
+  mm_setup https://github.com/me/r.git
+  git -C "$PREPO" remote add upstream https://github.com/o/r.git
+  mm_pass --repo o/r
+}
+case_flight_repo_no_remote() {
+  mm_setup; git -C "$PREPO" remote remove origin
+  mm_pass --repo o/r
+}
+case_flight_repo_omitted() { mm_setup; mm_pass; }
+case_flight_repo_claim_release() {
+  mm_setup; fake_session $$ me sme "$PREPO"
+  mm_run --claim --repo o/r 77; expect_rc 0; expect_out 'claimed #77'; expect_err_empty
+  mm_run --release --repo o/r 77; expect_rc 0; expect_out 'released #77'; expect_err_empty
+}
+case_flight_repo_renamed() {
+  mm_setup https://github.com/o/old.git
+  mm_reject o/r 77
+  mm_names 'o/old o/r'; mm_pass_gh --repo o/r
+  mm_names 'github.com/o/old o/r' 'github.com/o/r o/r'; mm_pass_gh --repo github.com/o/r
+  mm_names 'github.com/o/r o/r'; mm_reject github.com/o/r 77
+}
+case_flight_repo_gh_fails() { # 정식 이름을 못 읽으면 같다고 보지 않는다
+  mm_setup; : > "$STUB_DATA/fail_name"
+  mm_reject o/r 77
+}
+case_flight_repo_remote_gh_fails() { # --repo 는 풀렸는데 remote 의 이름을 못 읽으면 그 remote 를 같다고 보지 않는다
+  mm_setup; mm_names 'me/other FAIL'
+  mm_reject o/r 77
+}
+case_flight_repo_gh_empty() {
+  mm_setup; mm_names 'o/r EMPTY' 'me/other EMPTY'
+  mm_reject o/r 77
+}
+case_flight_repo_renamed_urls() { # 이름이 바뀐 저장소의 remote 가 scp 꼴이거나 / 로 끝나도 OWNER/REPO 를 뽑는다
+  mm_setup git@github.com:o/old.git; mm_names 'o/old o/r'; mm_pass_gh --repo o/r
+  mm_setup https://github.com/o/old.git/; mm_names 'o/old o/r'; mm_pass_gh --repo o/r
+}
+case_flight_repo_renamed_host() { # --repo 가 옛 이름이면 그 HOST 에 묻는다
+  mm_setup https://ghe.x/o/new.git; mm_names 'ghe.x/o/old o/new' 'ghe.x/o/new o/new'
+  mm_pass_gh --repo ghe.x/o/old
+}
+case_flight_repo_before_fetch() {
+  mm_setup; git init -q --bare "$PREPO.other.git"; git -C "$PREPO" remote set-url origin "$PREPO.other.git"
+  git -C "$PREPO" push -q origin HEAD:refs/heads/new; git -C "$PREPO" update-ref -d refs/remotes/origin/new
+  mm_reject o/r 77
+  ! git -C "$PREPO" show-ref --verify -q refs/remotes/origin/new || bad "거부하기 전에 fetch 했다"
+}
+case_flight_repo_keeps_claim() { # 검사가 죽은 claim 지우기보다 앞이다
+  mm_setup; dead_pid; fake_claim o_r_77.json "$DEAD" peer-dead
+  mm_reject o/r 77
+  [ -e "$PCFG/agent-dispatch/claims/o_r_77.json" ] || bad "죽은 세션의 claim 파일이 지워졌다"
+}
+case_flight_repo_claim_key() {
+  peers_setup; fake_session $$ me sme "$PREPO"
+  run_flight_at "$PREPO" --claim --repo O/R 77; expect_rc 0; expect_out 'claimed #77'
+  rm "$PCFG/sessions/$$.json"   # 이제 다른 세션의 눈으로 본다
+  run_flight_at "$PREPO" --repo o/r 77; expect_rc 0; expect_out_has '#77 BUSY'; expect_out_has 'claim: 세션 me 이 맡았다'
+}
+
+# repo_remote_body <스크립트> -- repo_remote 함수의 글
+repo_remote_body() { awk '/^repo_remote\(\) \{$/{f=1} f; f && /^\}$/{exit}' "$1"; }
+case_static_repo_remote() { # 두 스크립트는 단독으로 돌아 함수를 각각 갖는다 -- 같은 글이어야 한다
+  local a b; a=$(repo_remote_body "$FLIGHT"); b=$(repo_remote_body "$SCRIPTS/land.sh")
+  [ -n "$a" ] || bad "in-flight.sh 에 repo_remote 가 없다"
+  [ "$a" = "$b" ] || bad "in-flight.sh 와 land.sh 의 repo_remote 가 다르다"
 }
 
 # ---- in-flight.sh: 빈 문자열, null 필드가 값을 밀지 않는다 ----
@@ -3934,6 +4062,28 @@ CASES=(
   'in-flight OpenCode --where -> 내용이 다른 symlink 대상이면 STALE:case_oc_where_stale'
   'in-flight OpenCode --where -> symlink 가 없으면 NONE:case_oc_where_none'
   'in-flight OMP --where -> agents skills symlink가 설치본이면 PLUGIN:case_oc_where_omp'
+  'in-flight 저장소 대조 -> 다른 저장소의 같은 번호 브랜치로 HELD 를 내지 않는다:case_flight_repo_false_held'
+  'in-flight 저장소 대조 -> 근거가 없어도 FREE 나 (없음) 대신 exit 2:case_flight_repo_false_free'
+  'in-flight 저장소 대조 -> stderr 에 remote URL 의 토큰이 없다:case_flight_repo_hides_token'
+  'in-flight 저장소 대조 -> 경로 끝만 비슷하면 거부:case_flight_repo_similar_tail'
+  'in-flight 저장소 대조 -> scp 꼴 remote:case_flight_repo_scp'
+  'in-flight 저장소 대조 -> ssh.github.com:443 과 끝 /:case_flight_repo_ssh_port'
+  'in-flight 저장소 대조 -> 대소문자를 가리지 않는다:case_flight_repo_case'
+  'in-flight 저장소 대조 -> --repo HOST/o/r:case_flight_repo_host'
+  'in-flight 저장소 대조 -> fork 의 upstream remote:case_flight_repo_upstream'
+  'in-flight 저장소 대조 -> remote 가 없으면 견주지 않는다:case_flight_repo_no_remote'
+  'in-flight 저장소 대조 -> --repo 를 생략하면 견주지 않는다:case_flight_repo_omitted'
+  'in-flight 저장소 대조 -> --claim/--release 는 견주지 않는다:case_flight_repo_claim_release'
+  'in-flight 저장소 대조 -> 이름이 바뀐 저장소는 gh 정식 이름으로:case_flight_repo_renamed'
+  'in-flight 저장소 대조 -> gh 가 지면 거부한다:case_flight_repo_gh_fails'
+  'in-flight 저장소 대조 -> remote 의 이름을 gh 가 못 읽으면 거부한다:case_flight_repo_remote_gh_fails'
+  'in-flight 저장소 대조 -> gh 가 빈 이름을 내면 거부한다:case_flight_repo_gh_empty'
+  'in-flight 저장소 대조 -> 이름이 바뀐 저장소의 scp 꼴과 / 로 끝나는 remote:case_flight_repo_renamed_urls'
+  'in-flight 저장소 대조 -> 이름이 바뀐 저장소의 --repo HOST/o/old:case_flight_repo_renamed_host'
+  'in-flight 저장소 대조 -> 불일치면 git fetch 도 하지 않는다:case_flight_repo_before_fetch'
+  'in-flight 저장소 대조 -> 불일치면 죽은 claim 이 남는다:case_flight_repo_keeps_claim'
+  'in-flight 저장소 대조 -> claim 키는 대소문자를 가리지 않는다:case_flight_repo_claim_key'
+  '정적 검사: in-flight.sh 와 land.sh 의 repo_remote 가 같다:case_static_repo_remote'
   '정적 검사: 빈 배열 펼침 없음:case_static_empty_array'
   '정적 검사: 검사기 자체:case_static_detects'
   '정적 검사: scripts/*.sh 의 파이프 뒤 grep -q 없음:case_static_pipe_grep_q'

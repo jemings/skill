@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # in-flight.sh -- 이슈가 이미 누군가의 손에 있는지 본다(agent-dispatch 1, 5, 6단계). 저장소 체크아웃 안에서 돌린다.
+# 판정과 --peers 는 --repo 를 가리키는 remote 가 이 체크아웃에 없으면(이름이 바뀐 저장소는 gh 로 확인한다) exit 2 다. remote 가 하나도 없는 체크아웃은 견주지 않는다.
 # --peers 는 같은 저장소에서 일하는 다른 세션을 찾는다(`references/run-issues.md` 의 "저장소 도구를 공용화한다").
 # --agent 는 서브에이전트가 정체했는지 본다(6, 7단계 감시). --where 처럼 git, gh, 체크아웃 없이 돈다.
 #
@@ -499,8 +500,11 @@ if [ "$mode" = peers ]; then [ $# = 0 ] || die "--peers 는 이슈 번호를 받
 else [ $# -gt 0 ] || { usage >&2; exit 2; }; fi
 for n; do [[ $n =~ ^[0-9]+$ ]] || die "이슈 번호가 아니다: $n"; done
 command -v jq >/dev/null || die "jq 가 필요하다"
+named=$repo
 [ -n "$repo" ] || repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner) || die "--repo 를 줘라"
-key=${repo//\//_}
+slug=$repo; [[ $repo == */*/* ]] && slug=${repo#*/}
+slug=$(printf '%s' "$slug" | tr 'A-Z' 'a-z')
+key=${slug//\//_}
 
 # 프로세스가 살아 있고, 세션 파일을 쓴 그 프로세스인가(pid 재사용 배제 -- /proc 가 있을 때만 starttime 대조)
 alive() {
@@ -562,6 +566,29 @@ if [ "$mode" = claim ] || [ "$mode" = release ]; then
 fi
 
 command -v git >/dev/null || die "git 이 필요하다"
+# --repo 가 이 체크아웃의 저장소인가: URL 의 경로 끝이 OWNER/REPO 인 remote 의 이름을 낸다. 없으면 이름이 바뀐 저장소일 수 있어
+# remote 마다 URL 의 OWNER/REPO 를 gh 정식 이름으로 풀어 --repo 의 정식 이름과 같은 그 remote 를 낸다. 하나도 없으면 exit 1
+repo_remote() {
+  local r path want got host=''
+  r=$(git remote -v 2>/dev/null | awk -v want="$slug" '{
+    u = tolower($2); sub(/\/+$/, "", u); sub(/\.git$/, "", u); i = length(u) - length(want)
+    if (i > 0 && substr(u, i + 1) == want && substr(u, i, 1) ~ /[\/:]/ && !f) { f = 1; print $1 }
+  }')
+  [ -z "$r" ] || { printf '%s\n' "$r"; return 0; }
+  want=$(gh repo view "$repo" --json nameWithOwner --jq .nameWithOwner 2>/dev/null) && [ -n "$want" ] || return 1
+  [[ $repo != */*/* ]] || host=${repo%%/*}/
+  while read -r r path; do
+    got=$(gh repo view "$host$path" --json nameWithOwner --jq .nameWithOwner 2>/dev/null </dev/null) || continue
+    [ "$got" != "$want" ] || { printf '%s\n' "$r"; return 0; }
+  done < <(git remote -v 2>/dev/null | awk '{
+    u = $2; sub(/\/+$/, "", u); sub(/\.git$/, "", u)
+    if (match(u, /[^\/:@]+\/[^\/:@]+$/) && !seen[$1, u]++) print $1, substr(u, RSTART)
+  }')
+  return 1
+}
+if [ -n "$named" ] && [ -n "$(git remote 2>/dev/null || true)" ]; then
+  repo_remote >/dev/null || die "--repo $repo 를 가리키는 remote 가 이 체크아웃($PWD)에 없다. $repo 의 체크아웃에서 다시 돌려라(맞는 체크아웃이면 git remote add 로 더한다)"
+fi
 [ "$mode" = peers ] || git fetch -q --prune origin 2>/dev/null || true
 
 # 살아 있는 다른 세션: 이름, pid, 최근 cwd 목록(세션 파일 .scwd, 기록 .tcwd, 둘을 합친 .cwd), 최근 기록 원문, 사람 지시
