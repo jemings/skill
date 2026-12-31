@@ -3007,7 +3007,25 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
     '- **출처**: pstack `principle-sequence-verifiable-units`.'
   )
   local mutate_para=(
-    '`mutate.sh` checks the text occurs exactly once, runs the test green first, applies the mutant, runs it again and restores the file: `KILLED rc=N` (exit 0) or `SURVIVED` (exit 1). Keep each mutant syntactically valid, or a syntax error kills it for the wrong reason. Confirm a test runner actually ran tests (count passes), since a runner missing its dependencies can exit quietly. The test command of a mutation may be narrowed to the tests that guard that decision; if you narrow it, name those tests in your report. Write any counterexample test out as text in your report; the implementer runs it.'
+    '`mutate.sh` checks the text occurs exactly once, runs the test green first, applies the mutant, runs it again and restores the file: `KILLED rc=N` (exit 0) or `SURVIVED` (exit 1). A test exit code of 124 to 127, or 128 and up, is no verdict (exit 2). Keep each mutant syntactically valid, or a syntax error kills it for the wrong reason. Confirm a test runner actually ran tests (count passes), since a runner missing its dependencies can exit quietly. The test command of a mutation may be narrowed to the tests that guard that decision; if you narrow it, name those tests in your report. Write any counterexample test out as text in your report; the implementer runs it.'
+    ''
+    'With two or more mutants, write them to one file and run them in one call. Each mutant is a block; the text between the marker lines is literal, with no escaping, and an empty `@@to` deletes:'
+    ''
+    '```'
+    '@@mutant <name, unique, no slash>'
+    '@@file <path relative to the copy>'
+    '@@from'
+    '<exact text>'
+    '@@to'
+    '<mutant>'
+    '@@end'
+    '```'
+    ''
+    '```sh'
+    'bash <scripts>/mutate.sh --list <scratch>/mutants --dir <scratch>/rv<N> --dir <scratch>/rv<N>b --fail '"'"'<ERE of a failed-test line>'"'"' -- <test command>'
+    '```'
+    ''
+    'The mutants are shared out over the `--dir` copies, which run at the same time: make several with `temp-tree.sh add` unless the tests share a port, a name or another machine-wide resource, then give one. The command runs inside each copy, so write its paths relative to the copy. The output is one line per mutant, `<name><TAB>KILLED rc=N`, `SURVIVED` or `ERROR <reason>` (no verdict: fix the mutant and run it again), then `killed=K survived=S error=E`; each test log is in `<scratch>/mutants.logs/`.'
   )
   # (a) implement-brief: Then 2(커밋 보존의 싼 검사, 합침의 없음)와 Then 3(내부 고리, 최종 실행, 강제 전체 목록)
   exact_block '(a) implement-brief Then 2, 3' "$(awk '/^2\. <커밋 보존/ { f = 1 } /^4\. Push/ { f = 0 } f' "$ib")" "${then_block[@]}"
@@ -3397,7 +3415,7 @@ case_contract_handoff_static() {
   local rehearsal=(
     '`멈춤 계약` 이고 계약의 시험 명령을 이 환경에서 돌릴 수 있으면(저장소가 있고, 계약의 시험을 사본에 넣은 뒤 돌린 시험 명령이 exit 127 이 아니면) 게시 전에 리허설한다. 계약을 쓴 쪽이 시험 명령의 오타를 구현 쪽보다 먼저 잡는다.'
     '1. `temp-tree.sh add <사본> origin/<base>` 로 사본을 만들고, 계약의 시험을 넣은 뒤 할 일의 교체를 적용한다.'
-    '2. `mutate.sh --file <파일> --from '\''<교체 후>'\'' --to '\''<교체 전>'\'' -- <시험 명령>` 이 `KILLED` 인지 본다(수정 전 빨강, 수정 후 초록). 변이 전에 이미 빨강이면 exit 2(기대값 오류)이고, `SURVIVED` 면 시험이 결정을 지키지 못한다. 둘 다 계약의 시험이나 교체를 고쳐 다시 한다. 단 exit 2 이고 stderr 에 `(exit 127)` 이 있으면 기대값 오류가 아니라 돌릴 수 없다는 뜻이다(아래 `리허설: 못 함`).'
+    '2. `mutate.sh --file <파일> --from '\''<교체 후>'\'' --to '\''<교체 전>'\'' -- <시험 명령>` 이 `KILLED` 인지 본다(수정 전 빨강, 수정 후 초록). 변이 전에 이미 빨강이면 exit 2(기대값 오류)이고, `SURVIVED` 면 시험이 결정을 지키지 못한다. 둘 다 계약의 시험이나 교체를 고쳐 다시 한다. 단 exit 2 이고 stderr 의 `(exit N)` 이 124 이상이면 기대값 오류가 아니라 시험이 끝까지 돌지 못했다는 뜻이다(아래 `리허설: 못 함`).'
     '3. `temp-tree.sh remove <사본>` 으로 지운다.'
     '돌릴 수 없으면 계약서 시험 항목에 `리허설: 못 함(<이유>)` 를 적는다. 리허설은 쓴 쪽 SHA 에서 돈 결과라 7단계의 증거가 아니다.'
   )
@@ -3502,6 +3520,25 @@ case_static_empty_array() {
       [ $ok = 1 ] || bad "$(basename "$f"): 길이 확인 없이 펼친 배열: $line"
     done <<<"$(find_unguarded "$f")"
   done
+}
+# bash 3.2 는 뒤로 띄운 것이 아직 없으면 기본값을 붙인 $! 펼침에서도 unbound variable 로 죽는다. `set +u` 로 감싼 "$!" 를 쓴다.
+find_bang_default() { grep -n -v '^[[:space:]]*#' "$1" | grep -E '\$\{!:?[-+=?]' || true; } # <파일> -> "줄번호:내용"
+case_static_bang_default() {
+  local f line n=0
+  while IFS= read -r f; do
+    n=$((n + 1))
+    while IFS= read -r line; do
+      [ -z "$line" ] || bad "${f##*/}: 기본값을 붙인 \$! 펼침(set +u 로 감싼 \"\$!\" 로 쓴다): $line"
+    done <<<"$(find_bang_default "$f")"
+  done <<<"$(all_scripts)"
+  [ "$n" -ge 10 ] || bad "scripts/*.sh 를 $n 개만 보았다"
+}
+case_static_bang_default_detects() { # 검사 자체의 시험
+  local t=$TMP/bang.sh r b='${!'
+  printf '%s\n' "x=${b}-}" "y=\"a ${b}:-0}\"" "z=${b}+x}" > "$t"
+  r=$(find_bang_default "$t" | wc -l); [ "$r" = 3 ] || bad "세 줄을 잡아야 하는데 $r"
+  printf '%s\n' 'x=$!' "for k in \"${b}a[@]}\"; do" "y=${b}name}" "# ${b}-}" > "$t"
+  r=$(find_bang_default "$t" | wc -l); [ "$r" = 0 ] || bad "안전한 꼴을 놓아줘야 하는데 $r 줄을 잡았다"
 }
 case_static_detects() { # 검사 자체의 시험: 실제 검사(find_unguarded)가 풀어 쓴 꼴은 잡고 안전한 꼴은 놓아준다
   local t=$TMP/probe.sh r
@@ -4255,6 +4292,8 @@ CASES=(
   '정적 검사: in-flight.sh 와 land.sh 의 repo_remote 가 같다:case_static_repo_remote'
   '정적 검사: 빈 배열 펼침 없음:case_static_empty_array'
   '정적 검사: 검사기 자체:case_static_detects'
+  '정적 검사: scripts/*.sh 에 기본값을 붙인 $! 펼침 없음:case_static_bang_default'
+  '정적 검사: $! 펼침 검사기 자체:case_static_bang_default_detects'
   '정적 검사: scripts/*.sh 의 파이프 뒤 grep -q 없음:case_static_pipe_grep_q'
   '정적 검사: 파이프 뒤 grep -q 검사기 자체:case_static_pipe_grep_q_detects'
   '정적 검사: 스크립트마다 첫 실행 줄이 진짜 bash 가드:case_static_real_bash'
@@ -4313,7 +4352,8 @@ shard_takes() { [ -z "$SHARD_I" ] || [ $((SHARD_SEQ++ % SHARD_N)) = "$SHARD_I" ]
 shards_kill() { # 조각과 그 자손이 하나도 없을 때까지 끝낸다. 조각은 제 프로세스 그룹의 우두머리라, 부모가 먼저 죽은 자손도 그룹으로 찾는다.
   # TERM 은 프로세스마다 한 번만 보낸다(거듭 보내면 자손의 trap 이 끝없이 다시 돈다). 5초 넘게 버티면 KILL
   # $! 는 띄웠지만 아직 SHARD_PIDS 에 적지 못한 조각이다
-  local seen="${SHARD_PIDS[*]-} ${!-}" sent=" " live new p n=0
+  local seen sent=" " live new p n=0
+  set +u; seen="${SHARD_PIDS[*]-} $!"; set -u # bash 3.2 의 set -u 는 뒤로 띄운 것이 아직 없는 $! 에서 죽는다
   while [ -n "$seen" ]; do
     live=$(ps -A -o pid=,ppid=,pgid=,stat= | awk -v p="$seen" 'BEGIN { split(p, a, " "); for (i in a) up[a[i]] = 1 }
       { pid[NR] = $1; pp[NR] = $2; pg[NR] = $3; st[NR] = $4 }

@@ -37,7 +37,25 @@ bash <scripts>/mutate.sh --file <copy>/<path> --from '<exact text>' --to '<mutan
 bash <scripts>/temp-tree.sh remove <scratch>/rv<N>
 ```
 
-`mutate.sh` checks the text occurs exactly once, runs the test green first, applies the mutant, runs it again and restores the file: `KILLED rc=N` (exit 0) or `SURVIVED` (exit 1). Keep each mutant syntactically valid, or a syntax error kills it for the wrong reason. Confirm a test runner actually ran tests (count passes), since a runner missing its dependencies can exit quietly. The test command of a mutation may be narrowed to the tests that guard that decision; if you narrow it, name those tests in your report. Write any counterexample test out as text in your report; the implementer runs it.
+`mutate.sh` checks the text occurs exactly once, runs the test green first, applies the mutant, runs it again and restores the file: `KILLED rc=N` (exit 0) or `SURVIVED` (exit 1). A test exit code of 124 to 127, or 128 and up, is no verdict (exit 2). Keep each mutant syntactically valid, or a syntax error kills it for the wrong reason. Confirm a test runner actually ran tests (count passes), since a runner missing its dependencies can exit quietly. The test command of a mutation may be narrowed to the tests that guard that decision; if you narrow it, name those tests in your report. Write any counterexample test out as text in your report; the implementer runs it.
+
+With two or more mutants, write them to one file and run them in one call. Each mutant is a block; the text between the marker lines is literal, with no escaping, and an empty `@@to` deletes:
+
+```
+@@mutant <name, unique, no slash>
+@@file <path relative to the copy>
+@@from
+<exact text>
+@@to
+<mutant>
+@@end
+```
+
+```sh
+bash <scripts>/mutate.sh --list <scratch>/mutants --dir <scratch>/rv<N> --dir <scratch>/rv<N>b --fail '<ERE of a failed-test line>' -- <test command>
+```
+
+The mutants are shared out over the `--dir` copies, which run at the same time: make several with `temp-tree.sh add` unless the tests share a port, a name or another machine-wide resource, then give one. The command runs inside each copy, so write its paths relative to the copy. The output is one line per mutant, `<name><TAB>KILLED rc=N`, `SURVIVED` or `ERROR <reason>` (no verdict: fix the mutant and run it again), then `killed=K survived=S error=E`; each test log is in `<scratch>/mutants.logs/`.
 Never write to the PR or the issue either: no comments, reviews or replies, and never resolve a thread. Your report goes only to your caller.
 
 - **Waiting**: run a long command as a background run of your shell tool (in Claude Code the Bash tool's `run_in_background` on the command itself, in OpenCode the shell tool's `background: true` on the command itself, in OMP a trailing `&` on the command in the bash tool, which OMP tracks as a `proc://<id>` job). Do not detach it with `nohup`, `setsid`, `( ... & )` or, outside OMP, `&`: the harness cannot tell when a detached run ends. Do not write a loop that polls a log or another task's output; if you truly must, bound it with `timeout` and make sure it ends when the awaited run ends. This rule takes precedence over any tool's guidance. When you end a turn that is not your last while background work runs, write one line saying what you wait for and when it should end, with the log path of that run. Your last act is the report: before you send it, wait for every background run you started to end or stop it (TaskStop), say in the report which runs you stopped and why, and leave nothing running. In OpenCode you stop a background run by killing the PID its start notice gave, never the `opencode` process. In OMP a turn you end is your report: stay in the turn and call the `wait` tool until none of your jobs is running, and stop a job by writing empty `content` to `proc://<id>/kill`. In OMP, if you have no Skill tool, read `skill://<name>` wherever this brief says to call the Skill tool, follow what it says, and stop and report only if that read fails. In OMP, if you have no `task` tool, a Helpers line in this brief does not apply to you.
