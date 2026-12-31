@@ -11,8 +11,8 @@
 #   그다음 변이를 걸어 돌리고, 끝나면(중단돼도) 원래 파일로 되돌린다. mtime 은 되돌리지 않고 지금으로 한다(시각으로 다시 짓는 빌드가 변이의 산출물을 쓰지 않게).
 #   출력(마지막 줄): "KILLED rc=<시험의 exit>" exit 0 / "SURVIVED" exit 1 / 오류는 stderr 에 내고 exit 2.
 #   변이를 건 뒤 INT 나 TERM 으로 중단되면 되돌리고 판정 줄 없이 exit 130(INT) / 143(TERM) 으로 끝난다(중단된 실행의 판정은 증거가 아니다).
-#   원본을 떠 두지 못하면 쓰기 전에, 되돌리지 못하면 판정 없이 exit 2 다(후자는 원본을 남기고 그 자리를 알린다. 신호로 끝나는 중이면 exit code 는 신호의 것).
-#   변이 없는 실행 동안 온 INT 는 그 실행이 끝난 뒤 exit 130 이다.
+#   대상을 쓸 수 없거나 원본을 떠 두지 못하면 쓰기 전에, 되돌리지 못하면 판정 없이 exit 2 다(후자는 원본을 남기고 그 자리를 알린다. 신호로 끝나는 중이면 exit code 는 신호의 것).
+#   변이 없는 실행 동안 온 INT 는 그 실행이 끝난 뒤 exit 130 이다. 변이가 걸린 동안의 HUP 은 TERM 처럼 다룬다(exit 129).
 #   시험 출력은 stderr 로 흘린다.
 #
 # 변이 목록(--list):
@@ -383,12 +383,14 @@ fi
 
 case $file in -*) file=./$file ;; esac
 [ -f "$file" ] || die "--file 이 없다: '$file'"
+[ -w "$file" ] || die "--file 을 쓸 수 없다: '$file'"
 [ "$have_from" = 1 ] && [ -n "$from" ] || die "--from(또는 --from-file)을 줘라"
 [ "$have_to" = 1 ] || die "--to(또는 --to-file)를 줘라"
 [ "$from" != "$to" ] || die "--from 과 --to 가 같다"
 [ $# -gt 0 ] || die "-- 뒤에 시험 명령을 줘라"
 
-trap 'exit 130' INT # 변이 없는 실행을 기다리는 동안 이 셸에만 온 INT 도 버리지 않는다
+leave() { trap '' HUP INT TERM; exit "$1"; } # 되돌리는 동안 또 온 신호가 cp 를 끊지 않게 한다
+trap 'leave 130' INT # 변이 없는 실행을 기다리는 동안 이 셸에만 온 INT 도 버리지 않는다
 n=$(FROM=$from perl -0777 -ne '$c = () = /\Q$ENV{FROM}\E/g; print $c' "$file") || die "perl 이 실패했다"
 [ "$n" = 1 ] || die "$file 에서 --from 이 $n 번 나온다(정확히 한 번이어야 한다)"
 
@@ -406,8 +408,9 @@ restore() { # 되돌리지 못하면 원본을 남기고 알린다
 }
 saved=$(mktemp) || die "원본을 떠 두지 못했다"
 cp -p "$file" "$saved" || { rm -f "$saved"; die "원본을 떠 두지 못했다"; }
-trap restore EXIT
-trap 'exit 143' TERM
+trap 'trap "" HUP INT TERM; restore' EXIT
+trap 'leave 143' TERM
+trap 'leave 129' HUP # trap 이 없으면 시험이 도는 동안 되돌리고, 신호가 이어지면 bash 가 되돌리다 멈춘다
 backup=$saved
 FROM=$from TO=$to perl -0777 -pe 's/\Q$ENV{FROM}\E/$ENV{TO}/' "$backup" > "$file" || die "변이를 쓰지 못했다"
 cmp -s "$backup" "$file" && die "변이가 파일을 바꾸지 않았다"
