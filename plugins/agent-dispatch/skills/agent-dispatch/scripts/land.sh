@@ -159,21 +159,22 @@ submodules_pushed() { # <worktree> -- submodule 마다 브랜치, stash, HEAD �
   left=$(git -C "$1" submodule --quiet foreach --recursive 'git rev-list --max-count=1 --branches HEAD $(git rev-parse -q --verify refs/stash) --not --remotes --tags' 2>/dev/null) && [ -z "$left" ]
 }
 save_dirty() ( # <worktree> <PR> -- 커밋하지 않은 변경(추적되지 않는 파일까지)을 커밋 하나로 떠 refs/land/<PR>/ 아래에 두고 그 ref 를 낸다. 다 담지 못하면 exit 1
-  g=(git -C "$1" -c user.name=land.sh -c user.email=land.sh@localhost -c advice.addEmbeddedRepo=false) index=''
+  wt=$1 index=''
+  g() { git -C "$wt" -c user.name=land.sh -c user.email=land.sh@localhost -c advice.addEmbeddedRepo=false "$@"; }
   idx=$(mktemp) || exit 1
   trap 'rm -f "$idx"' EXIT
   # cp -p: index 의 mtime 이 새로워지면 git 이 같은 크기, 같은 mtime 으로 고친 파일을 다시 읽지 않는다
-  head=$("${g[@]}" rev-parse 'HEAD^{tree}') && ( cd "$1" && cp -p "$(git rev-parse --git-path index)" "$idx" ) || exit 1
+  head=$(g rev-parse 'HEAD^{tree}') && ( cd "$1" && cp -p "$(git rev-parse --git-path index)" "$idx" ) || exit 1
   export GIT_INDEX_FILE=$idx
-  staged=$("${g[@]}" write-tree) && "${g[@]}" add -A 2>/dev/null && tree=$("${g[@]}" write-tree) || exit 1
+  staged=$(g write-tree) && g add -A 2>/dev/null && tree=$(g write-tree) || exit 1
   # 커밋에 담기지 않는 것: 안쪽 저장소와 submodule(gitlink), add 뒤에도 남은 변경
-  seen=$("${g[@]}" diff-tree -r --ignore-submodules=none "$head" "$tree") && ! grep '^:[0-7]* 160000 ' <<<"$seen" >/dev/null || exit 1
+  seen=$(g diff-tree -r --ignore-submodules=none "$head" "$tree") && ! grep '^:[0-7]* 160000 ' <<<"$seen" >/dev/null || exit 1
   seen=$(tree_status "$1") && ! grep '^.[^ ]' <<<"$seen" >/dev/null || exit 1
   if [ "$staged" != "$head" ] && [ "$staged" != "$tree" ]; then # 스테이지에만 있는 내용은 git stash 처럼 두 번째 부모에 담는다
-    index=$("${g[@]}" commit-tree -p HEAD -m "land.sh: #$2 의 worktree $1 의 스테이지" "$staged") || exit 1
+    index=$(g commit-tree -p HEAD -m "land.sh: #$2 의 worktree $1 의 스테이지" "$staged") || exit 1
   fi
-  c=$("${g[@]}" commit-tree -p HEAD ${index:+-p "$index"} -m "land.sh: #$2 의 worktree $1 에 커밋하지 않고 남은 변경" "$tree") || exit 1
-  "${g[@]}" update-ref "refs/land/$2/${c:0:12}" "$c" && echo "refs/land/$2/${c:0:12}"
+  c=$(g commit-tree -p HEAD ${index:+-p "$index"} -m "land.sh: #$2 의 worktree $1 에 커밋하지 않고 남은 변경" "$tree") || exit 1
+  g update-ref "refs/land/$2/${c:0:12}" "$c" && echo "refs/land/$2/${c:0:12}"
 )
 push_elsewhere() { # remote 의 push URL 이 fetch URL 과 다른 저장소면 exit 0
   git remote -v | awk -v r="$remote" '$1 == r {
