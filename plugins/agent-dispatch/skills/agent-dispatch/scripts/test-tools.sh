@@ -1526,17 +1526,18 @@ mut_alerted() { # <stderr 의 그 줄> -- 그 줄이 대상과 남겨 둔 원본
   [ "$1" = "mutate: 변이된 채 남았을 수 있다: '$T/f' (원본 '$b')" ] || bad "변이된 채 남은 파일을 알리지 않았다: $ERR"
   [ "$(cat "$b")" = "$MUT_ORIG" ] || bad "남겨 둔 원본이 다르다: $(cat "$b")"
 }
-mut_not_saved() { # 원본을 떠 두지 못하면 대상에 쓰기 전에 멈춘다
-  expect_rc 2; expect_out ''; [ "$(tail -n 1 "$T/se")" = 'mutate: 원본을 떠 두지 못했다' ] || bad "이유가 다르다: $ERR"
+mut_not_saved() { # <stderr 전체> -- 원본을 떠 두지 못하면 대상에 쓰기 전에 멈춘다
+  expect_rc 2; expect_out ''; expect_stderr "$1"
   [ "$(cat "$T/f")" = "$MUT_ORIG" ] || bad "대상이 바뀌었다: $(cat "$T/f")"
   mut_no_leftover
 }
 t_mut_save_mktemp() {
-  mut_setup; printf 'echo ran >> "%s/ran"; grep -q limit=3 "%s"\n' "$T" "$T/f" > "$T/u.sh"
-  MUT_TMP=$T/none mut_single -- sh "$T/u.sh"; mut_not_saved
+  local why; mut_setup; printf 'echo ran >> "%s/ran"; grep -q limit=3 "%s"\n' "$T" "$T/f" > "$T/u.sh"
+  why=$(TMPDIR=$T/none mktemp 2>&1)
+  MUT_TMP=$T/none mut_single -- sh "$T/u.sh"; mut_not_saved "$why"$'\n''mutate: 원본을 떠 두지 못했다'
   [ "$(cat "$T/ran")" = ran ] || bad "시험이 변이 없는 실행 말고도 돌았다: $(cat "$T/ran")"
 }
-t_mut_save_cp() { mut_setup; mut_bad_cp 1 ': > "$to"'; PATH="$T/bin:$PATH" mut_single -- sh "$T/t.sh"; mut_not_saved; }
+t_mut_save_cp() { mut_setup; mut_bad_cp 1 ': > "$to"'; PATH="$T/bin:$PATH" mut_single -- sh "$T/t.sh"; mut_not_saved 'mutate: 원본을 떠 두지 못했다'; }
 t_mut_restore_cp() { # 되돌리지 못하면 판정이 없다. 변이가 걸린 동안 온 신호로 끝날 때는 exit code 가 신호의 것이다
   local s MUTL_BIN
   mut_setup; mut_bad_cp 2 :; PATH="$T/bin:$PATH" mut_single -- sh "$T/t.sh"
