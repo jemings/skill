@@ -1,19 +1,48 @@
 #!/usr/bin/env bash
-# mutate.sh -- 변이 하나를 걸고 시험을 돌린 뒤 되돌린다(agent-dispatch 적대적 리뷰, 검수). 던져 둘 사본(temp-tree.sh) 안에서 돌린다.
+# mutate.sh -- 변이를 걸고 시험을 돌린 뒤 되돌린다(agent-dispatch 적대적 리뷰, 검수). 던져 둘 사본(temp-tree.sh) 안에서 돌린다.
 #
 #   mutate.sh --file F --from TEXT --to TEXT [--no-baseline] -- <시험 명령...>
 #   mutate.sh --file F --from-file A --to-file B [--no-baseline] -- <시험 명령...>
+#   mutate.sh --list L --dir T [--dir T2]... [--fail ERE] [--logs DIR] -- <시험 명령...>
 #
+# 변이 하나(--file):
 #   F 안에서 TEXT 가 글자 그대로 정확히 한 번 나와야 한다(0번이나 2번 이상이면 exit 2). 여러 줄이면 --from-file/--to-file.
 #   먼저 변이 없이 시험을 돌려 초록인지 본다(--no-baseline 이면 건너뛴다). 빨강이면 변이가 아무것도 증명하지 못하므로 exit 2.
 #   그다음 변이를 걸어 돌리고, 끝나면(중단돼도) 원래 파일로 되돌린다.
+#   출력(마지막 줄): "KILLED rc=<시험의 exit>" exit 0 / "SURVIVED" exit 1 / 오류는 stderr 에 내고 exit 2.
+#   변이를 건 뒤 INT 나 TERM 으로 중단되면 되돌리고 판정 줄 없이 exit 130(INT) / 143(TERM) 으로 끝난다(중단된 실행의 판정은 증거가 아니다).
+#   시험 출력은 stderr 로 흘린다.
 #
-# 출력(마지막 줄): "KILLED rc=<시험의 exit>" exit 0 / "SURVIVED" exit 1 / 오류는 stderr 에 내고 exit 2.
-# 변이를 건 뒤 INT 나 TERM 으로 중단되면 되돌리고 판정 줄 없이 exit 130(INT) / 143(TERM) 으로 끝난다(중단된 실행의 판정은 증거가 아니다).
-# 시험 출력은 stderr 로 흘린다. 변이가 언어 문법을 깨면 시험이 그 때문에 빨개지니, 변이 뒤의 파일이 유효한지는 부르는 쪽이 본다.
+# 변이 목록(--list):
+#   T 는 부르는 쪽이 만든 사본이다. 변이를 목록 순서대로 T 들에 돌아가며 나누고, 한 T 안에서는 하나씩, T 끼리는 동시에 돈다.
+#   시험이 포트나 이름 같은 것을 나눠 쓰면 T 를 하나만 준다. T 가 저장소의 worktree 면 .git 과 가상환경이 원본을 가리키지 않는 사본이어야 한다(cp -r 말고 temp-tree.sh).
+#   시험 명령은 T 에서(cwd), stdin 없이 돌고 환경의 MUTANT_NAME, MUTANT_FILE 로 변이를 안다(변이가 없는 실행이면 빈 값). 명령에 T 의 절대 경로를 쓰면 exit 2.
+#   L 은 아래 블록을 이어 적은 파일이다. 표시 줄은 줄 전체가 맞아야 하고, from 과 to 의 글은 이스케이프 없이 그대로다(표시 줄과 같은 줄만 쓸 수 없다).
+#   from, to 의 마지막 개행 하나는 뗀다. to 가 비면 지우는 변이다. 블록 사이에는 빈 줄만 둔다.
+#
+#     @@mutant <이름>                 겹치지 않고, '/' 와 탭이 없다
+#     @@file <T 기준 상대 경로>       '..' 와 symlink 를 지나지 않는다
+#     @@from
+#     <글>
+#     @@to
+#     <글>
+#     @@end
+#
+#   목록과 인자가 틀렸거나, 변이 없는 실행이 한 T 에서라도 빨강이면 변이를 걸지 않고 exit 2.
+#   출력은 모두 끝난 뒤 목록 순서로 한 줄씩이고 마지막 줄은 "killed=K survived=S error=E" 다.
+#     <이름><TAB>KILLED rc=N[<TAB><--fail 에 맞는 시험 출력의 앞 3줄, " | " 로 잇는다>]
+#     <이름><TAB>SURVIVED
+#     <이름><TAB>ERROR <이유>       from 이 한 번 나오지 않는다, 판정하지 못한 exit code, 진 exit code 인데 --fail 에 맞는 줄이 없다,
+#                                   끝에 한 번 더 한 변이 없는 실행이 빨갛다(그 T 의 판정이 모두 ERROR)
+#   exit 0 은 모두 KILLED, 1 은 SURVIVED 가 있고 ERROR 는 없음, 2 는 ERROR 가 있거나 돌리지 못함, 129/130/143 은 중단(HUP/INT/TERM, stdout 이 비어 있다).
+#   시험 출력은 --logs(기본 L.logs/)의 <이름>.log 에 있고(앞 실행의 것은 덮어쓴다), 변이 없는 실행은 <몇 번째 T>.before, <몇 번째 T>.after 다. 진행도 거기서 본다.
+#   중단되면 자손을 끝내고(5초를 버티면 KILL) T 의 파일을 되돌린다. 되돌리지 못한 파일이 있으면 그 경로와 원본의 자리를 stderr 에 낸다.
+#
+# 시험의 exit code 124~127 과 128 이상은 진 것이 아니라 판정하지 못한 것이다(끊김, 못 돌림, 신호). --file 은 이유를 stderr 에 내고 exit 2, --list 는 그 변이가 ERROR rc=N 이다.
+#   변이가 언어 문법을 깨면 시험이 그 때문에 빨개진다. 명령에서 문법을 먼저 검사해 exit 125 로 알리거나, 부르는 쪽이 변이 뒤의 파일을 본다.
 # 헤더 규칙: 도움말(-h)은 2행부터 첫 비주석 줄 직전까지 낸다.
 # 시험은 PYTHONDONTWRITEBYTECODE=1 로 돌리고, 대상의 __pycache__/<이름>.*.pyc 를 변이를 쓴 뒤와 되돌린 뒤에 지운다(낡은 .pyc 로 거짓 판정이 나지 않게).
-# 필요한 것: bash, perl.
+# 필요한 것: bash, perl. --list 는 ps, awk 도.
 [ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0" "$@"
 set -uo pipefail
 
@@ -21,32 +50,284 @@ die() { echo "mutate: $*" >&2; exit 2; }
 usage() { awk 'NR >= 2 { if ($0 !~ /^#/) exit; print }' "$0" | sed 's/^# \{0,1\}//'; }
 need_arg() { [ $# -ge 2 ] || die "$1 에 값을 줘라"; }
 
+export PYTHONDONTWRITEBYTECODE=1
+undecided() { [ "$1" -ge 124 ]; } # <exit code> -- 끊김(124), 건너뜀(125), 못 돌림(126, 127), 신호(128 이상)는 시험이 진 것이 아니다
+drop_bytecode() { # <대상>
+  local dir=${1%/*} base=${1##*/}
+  [ "$dir" != "$1" ] || dir=.
+  rm -f "$dir/__pycache__/${base%.*}".*.pyc
+}
+
+# ---- 목록 모드. T 마다 일꾼(제 프로세스 그룹의 셸) 하나가 돈다. 중단하면 $work/stop 을 만든다. 그 밖의 $work 파일: <i>.from, <i>.to, <i>.verdict 는 변이 i 의 것, <k>.backup 은 T k 에 걸려 있는 변이의 원본이다.
+dirs=() names=() files=() cmd=() workers=() past_workers='' work='' keep=0
+
+parse_list() { # <목록> -> $work/names, $work/files(한 줄에 하나), $work/<i>.from, $work/<i>.to
+  perl -e '
+    my ($list, $work) = @ARGV; my ($want, $n, $from, $text, @names, @files, %seen) = ("mutant", 0);
+    sub bad { die "mutate: 목록 $.행: $_[0]\n" }
+    sub put { open my $o, ">", "$work/$_[0]" or die "mutate: $work/$_[0]: $!\n"; print $o $_[1]; close $o or die "mutate: $work/$_[0]: $!\n" }
+    my %then = (
+      mutant => sub { my ($name) = @_; $name =~ /\S/ or bad("이름이 비었다"); $name !~ m{[/\t]} or bad("이름에 \x27/\x27 나 탭을 쓸 수 없다: \x27$name\x27");
+        $seen{$name}++ and bad("같은 이름이 두 번 나온다: \x27$name\x27"); push @names, $name; "file" },
+      file => sub { my ($file) = @_; $file =~ /\S/ or bad("파일이 비었다"); $file !~ m{^/|(?:^|/)\.\.(?:/|\z)} or bad("절대 경로나 \x27..\x27 는 쓸 수 없다: \x27$file\x27"); push @files, $file; "from" },
+      from => sub { $text = ""; "to" },
+      to => sub { $text =~ s/\n\z//; $text ne "" or bad("from 이 비었다"); put("$n.from", $from = $text); $text = ""; "end" },
+      end => sub { $text =~ s/\n\z//; $text ne $from or bad("from 과 to 가 같다"); put("$n.to", $text); $n++; "mutant" },
+    );
+    open my $in, "<", $list or die "mutate: $list: $!\n";
+    while (my $line = <$in>) {
+      (my $mark = $line) =~ s/\n\z//;
+      my ($kind, $value) = $mark =~ /^\@\@(mutant|file)(?: (.*))?\z/s ? ($1, defined $2 ? $2 : "") : $mark =~ /^\@\@(from|to|end)\z/ ? ($1, "") : ("", "");
+      if ($kind eq $want) { $want = $then{$kind}->($value) }
+      elsif ($kind eq "" && ($want eq "to" || $want eq "end")) { $text .= $line }
+      elsif ($want ne "mutant" || $mark =~ /\S/) { bad("\x27\@\@$want\x27 자리다: \x27$mark\x27") }
+    }
+    $want eq "mutant" or bad("\x27\@\@$want\x27 없이 끝났다");
+    $n or die "mutate: 목록이 비었다: \x27$list\x27\n";
+    put("names", join("", map { "$_\n" } @names)); put("files", join("", map { "$_\n" } @files));
+  ' "$1" "$work"
+}
+
+run_test() { # <k> <로그> <변이 이름> <변이 파일>
+  { (
+    ! stopping || exit 143
+    cd "${dirs[$1]}" || exit
+    export MUTANT_NAME=$3 MUTANT_FILE=$4
+    exec "${cmd[@]}"
+  ) } </dev/null >"$2" 2>&1
+}
+
+mutated_text() { # <원본> <변이 i> <쓸 곳> -> from 이 나온 횟수. 한 번일 때만 쓴다
+  perl -0777 -e '
+    my @text = map { open my $in, "<", $_ or die "mutate: $_: $!\n"; my $all = <$in>; defined $all ? $all : "" } @ARGV[0 .. 2];
+    my ($src, $from, $to) = @text; my ($n, $at, $pos) = (0, 0, -1);
+    while (($pos = index($src, $from, $pos + 1)) >= 0) { $n++; $at = $pos }
+    if ($n == 1) {
+      substr($src, $at, length $from) = $to;
+      open my $o, ">", $ARGV[3] or die "mutate: $ARGV[3]: $!\n"; print $o $src; close $o or die "mutate: $ARGV[3]: $!\n";
+    }
+    print $n' "$1" "$work/$2.from" "$work/$2.to" "$3"
+}
+
+verdict() { # <exit code> <로그>
+  local lines
+  if [ "$1" = 0 ]; then echo SURVIVED; return; fi
+  if undecided "$1"; then echo "ERROR rc=$1"; return; fi
+  if [ -z "$fail" ]; then echo "KILLED rc=$1"; return; fi
+  if lines=$(grep -a -m 3 -E -e "$fail" "$2" | tr '\t\r' '  ' | awk '{ printf "%s%s", (NR > 1 ? " | " : ""), $0 }'); then
+    printf 'KILLED rc=%s\t%s\n' "$1" "$lines"
+  else
+    echo "ERROR rc=$1 인데 --fail 에 맞는 줄이 없다"
+  fi
+}
+
+stopping() { [ -e "$work/stop" ]; }
+insist() { "$@" || "$@"; } # <명령...> -- 중단의 TERM 은 그때 돌던 프로세스에만 가므로, 그것에 끊겼어도 두 번째는 끝까지 돈다
+
+judge() { # <k> <i> -> 판정. 파일을 되돌리지 못했으면 1
+  local target=${dirs[$1]}/${files[$2]} backup=$work/$1.backup log=$logs/${names[$2]}.log n rc=''
+  [ -f "$target" ] || { echo "ERROR 대상 파일이 없다"; return; }
+  [ -w "$target" ] || { echo "ERROR 대상 파일을 쓸 수 없다"; return; }
+  n=$(mutated_text "$target" "$2" "$work/$1.mutated") || { echo "ERROR 변이를 만들지 못했다"; return; }
+  [ "$n" = 1 ] || { echo "ERROR from ${n}번"; return; }
+  echo "$target" > "$work/$1.target"
+  cp -p "$target" "$work/$1.copy" && mv "$work/$1.copy" "$backup" || { echo "ERROR 원본을 떠 두지 못했다"; return; }
+  if cat "$work/$1.mutated" > "$target"; then
+    drop_bytecode "$target"
+    run_test "$1" "$log" "${names[$2]}" "${files[$2]}"
+    rc=$?
+  fi
+  insist cp -p "$backup" "$target" && insist cmp -s "$backup" "$target" && insist drop_bytecode "$target" && insist rm -f "$backup" || return 1
+  if [ -n "$rc" ]; then verdict "$rc" "$log"; else echo "ERROR 변이를 쓰지 못했다"; fi
+}
+
+run_before() { run_test "$1" "$logs/$(($1 + 1)).before" '' ''; }  # <k>
+run_mutants() { # <k> -- 제 몫의 변이를 차례로 돌리고 변이 없는 실행으로 끝을 확인한다
+  local i rc
+  for ((i = $1; i < ${#names[@]}; i += ${#dirs[@]})); do
+    ! stopping || return 1
+    judge "$1" "$i" > "$work/$i.verdict" || return 1
+  done
+  run_test "$1" "$logs/$(($1 + 1)).after" '' ''
+  rc=$?
+  [ "$rc" = 0 ] || spoil "$1" "끝의 변이 없는 실행이 빨갛다(exit $rc)"
+}
+spoil() { # <k> <이유> -- 그 사본의 판정을 모두 ERROR 로 바꾼다
+  local i
+  for ((i = $1; i < ${#names[@]}; i += ${#dirs[@]})); do echo "ERROR $2" > "$work/$i.verdict"; done
+}
+worker() { trap : HUP INT TERM; "$@"; } # <함수> <k> -- 신호에 끊기지 않고, 시험이 끝나면 파일을 되돌린 뒤 stopping 을 보고 멈춘다
+start_workers() { # <함수> -- T 마다 하나씩 동시에 띄운다. set -m 은 일꾼을 제 프로세스 그룹에 넣고 SIGINT 를 무시하지 않게 한다
+  local k
+  past_workers="$past_workers ${workers[*]-}" workers=()
+  for ((k = 0; k < ${#dirs[@]}; k++)); do
+    set -m; worker "$1" "$k" 2>"$work/$k.err" & set +m
+    workers[k]=$!
+  done
+}
+
+check_dirs() { # --dir 들을 실제 경로로 풀어 dirs 에 담는다
+  local d real k
+  [ ${#given_dirs[@]} -gt 0 ] || die "--dir 를 줘라"
+  for d in "${given_dirs[@]}"; do
+    [ -n "$d" ] && [ -d "$d" ] && real=$(CDPATH='' cd -- "$d" && pwd -P) || die "--dir 가 없다: '$d'"
+    for ((k = 0; k < ${#dirs[@]}; k++)); do
+      [ "${dirs[k]}" != "$real" ] || die "같은 --dir 가 두 번 나온다: '$d'"
+      case $real/ in "${dirs[k]}"/*) die "--dir 가 다른 --dir 안에 있다: '$d'" ;; esac
+      case ${dirs[k]}/ in "$real"/*) die "--dir 가 다른 --dir 안에 있다: '${given_dirs[k]}'" ;; esac
+    done
+    dirs+=("$real")
+  done
+}
+check_command() {
+  local d path arg
+  for d in "${given_dirs[@]}"; do
+    for path in "$(CDPATH='' cd -- "$d" && pwd -L)" "$(CDPATH='' cd -- "$d" && pwd -P)"; do
+      for arg in "${cmd[@]}"; do
+        case $arg in *"$path"|*"$path"[!A-Za-z0-9._-]*) die "시험 명령에 --dir 의 경로가 있다(명령은 사본마다 그 안에서 돈다): '$arg'" ;; esac
+      done
+    done
+  done
+}
+read_list() {
+  local line d file at rest
+  parse_list "$list" || exit 2
+  while IFS= read -r line; do names+=("$line"); done < "$work/names"
+  while IFS= read -r line; do files+=("$line"); done < "$work/files"
+  for file in "${files[@]}"; do
+    for d in "${dirs[@]}"; do
+      at=$d rest=$file/
+      while [ -n "$rest" ]; do
+        at=$at/${rest%%/*} rest=${rest#*/}
+        [ ! -L "$at" ] || die "대상이 symlink 를 지난다: '$d/$file'"
+      done
+    done
+  done
+}
+open_logs() { # 앞 실행의 로그를 비운다. 변이의 로그는 모두 .log 로 끝나 .before, .after 와 겹치지 않는다
+  local k name
+  for name in "${names[@]}"; do : > "$logs/$name.log" || die "로그를 쓸 수 없다: '$logs/$name.log'"; done
+  for ((k = 1; k <= ${#dirs[@]}; k++)); do : > "$logs/$k.before" && : > "$logs/$k.after" || die "로그를 쓸 수 없다: '$logs/$k.before'"; done
+}
+
+live_descendants() { # <일꾼 pid 들> <이미 본 자손> <TERM 을 받은 것> -> "<worker|restore|test> <pid>" 줄. restore 는 신호 뒤에 일꾼이 새로 띄운 것이다
+  ps -A -o pid=,ppid=,pgid=,stat= | awk -v self="$$" -v workers="$1" -v seen="$2" -v sent="$3" '
+    BEGIN { n = split(workers, w, " "); for (i = 1; i <= n; i++) worker[w[i]] = 1
+      n = split(seen, a, " "); for (i = 1; i <= n; i++) up[a[i]] = 1
+      n = split(sent, a, " "); for (i = 1; i <= n; i++) got[a[i]] = 1 }
+    { pid[NR] = $1; pp[NR] = $2; pg[NR] = $3; st[NR] = $4; if ($1 in worker && $2 != self) reused[$1] = 1 } # 끝난 일꾼의 번호를 받은 남의 프로세스
+    END { for (i in w) if (!(w[i] in reused)) up[w[i]] = ours[w[i]] = 1
+      do { more = 0; for (i = 1; i <= NR; i++) if (!(pid[i] in up) && (pp[i] in up || pg[i] in ours)) more = up[pid[i]] = 1 } while (more)
+      do { more = 0; for (i = 1; i <= NR; i++) if (!(pid[i] in restore) && !(pid[i] in got) && !(pid[i] in ours) && (pp[i] in ours || pp[i] in restore)) more = restore[pid[i]] = 1 } while (more)
+      for (i = 1; i <= NR; i++) if (pid[i] in up && st[i] !~ /^Z/) print (pid[i] in ours ? "worker" : pid[i] in restore ? "restore" : "test"), pid[i] }'
+}
+pids_of() { awk -v roles=" $1 " 'index(roles, " " $1 " ") { printf "%s ", $2 }'; } # <역할들>
+stop_workers() { # 자손이 하나도 없을 때까지 끝낸다. TERM 은 신호가 왔을 때 돌던 것에만 한 번 보낸다(되돌리는 cp 가 받으면 변이된 채 남는다)
+  # 5초를 버틴 시험은 KILL 한다. 되돌리기는 15초까지 기다린다. $! 는 띄웠지만 아직 workers 에 적지 못한 일꾼이다
+  local started=$SECONDS roots live seen='' sent=''
+  : > "$work/stop"
+  set +u; roots="$past_workers ${workers[*]} $!"; set -u
+  while live=$(live_descendants "$roots" "$seen" "$sent"); [ -n "$live" ]; do
+    seen="$seen $(pids_of 'restore test' <<<"$live")"
+    # shellcheck disable=SC2046,SC2086  # pid 목록을 낱낱의 인자로 넘긴다
+    if [ -z "$sent" ]; then sent=" $seen"; kill -TERM $seen
+    elif [ $((SECONDS - started)) -ge 15 ]; then kill -KILL $(pids_of 'worker restore test' <<<"$live")
+    elif [ $((SECONDS - started)) -ge 5 ]; then kill -KILL $(pids_of test <<<"$live")
+    fi
+    sleep 0.05
+  done
+  wait
+}
+interrupted() { # <exit code>
+  trap '' HUP INT TERM
+  [ -z "$work" ] || stop_workers 2>/dev/null
+  report_unrestored
+  exit "$1"
+}
+report_unrestored() {
+  local k
+  for ((k = 0; k < ${#dirs[@]}; k++)); do
+    [ -e "$work/$k.backup" ] || continue
+    keep=1; echo "mutate: 변이된 채 남았을 수 있다: '$(cat "$work/$k.target")' (원본 '$work/$k.backup')" >&2
+  done
+}
+
+run_list() { # <시험 명령...>
+  local k i rc text red=0 killed=0 survived=0 error=0
+  cmd=("$@")
+  for k in HUP:129 INT:130 TERM:143; do
+    # shellcheck disable=SC2064  # exit code 를 지금 펼친다
+    trap "interrupted ${k#*:}" "${k%:*}"
+  done
+  ps -A -o pid=,ppid=,pgid=,stat= >/dev/null 2>&1 || die "ps 를 쓸 수 없다(중단할 때 자손을 찾는다)"
+  check_dirs
+  check_command
+  logs=$(mkdir -p -- "$logs" && CDPATH='' cd -- "$logs" && pwd -P) && work=$(mktemp -d "$logs/.work.XXXXXX") || die "--logs 를 쓸 수 없다: '$logs'"
+  trap '[ "$keep" = 1 ] || rm -rf "$work"' EXIT
+  read_list
+  open_logs
+
+  start_workers run_before
+  for k in "${!workers[@]}"; do
+    wait "${workers[k]}" 2>/dev/null; rc=$?
+    [ "$rc" = 0 ] || { echo "mutate: 변이 없는 실행이 빨갛다(exit $rc) -- 변이가 아무것도 증명하지 못한다: '${dirs[k]}' (로그 '$logs/$((k + 1)).before')" >&2; red=1; }
+  done
+  [ "$red" = 0 ] || exit 2
+  start_workers run_mutants
+  for k in "${!workers[@]}"; do
+    wait "${workers[k]}" 2>/dev/null; rc=$?
+    cat "$work/$k.err" >&2
+    [ "$rc" = 0 ] || spoil "$k" "이 사본을 끝까지 돌리지 못했다(exit $rc)"
+  done
+  trap '' HUP INT TERM
+  report_unrestored
+  for ((i = 0; i < ${#names[@]}; i++)); do
+    text=$(cat "$work/$i.verdict")
+    case $text in KILLED*) killed=$((killed + 1)) ;; SURVIVED) survived=$((survived + 1)) ;; *) error=$((error + 1)) ;; esac
+    printf '%s\t%s\n' "${names[i]}" "$text"
+  done
+  echo "killed=$killed survived=$survived error=$error"
+  [ "$error" = 0 ] || exit 2
+  [ "$survived" = 0 ] || exit 1
+  exit 0
+}
+
 file='' from='' to='' have_from=0 have_to=0 baseline=1
+have_list=0 list='' logs='' fail='' given_dirs=() single_opt='' list_opt=''
 while [ $# -gt 0 ]; do
   case $1 in
-    --file) need_arg "$@"; file=$2; shift 2 ;;
-    --from) need_arg "$@"; from=$2; have_from=1; shift 2 ;;
-    --to) need_arg "$@"; to=$2; have_to=1; shift 2 ;;
-    --from-file) [ -f "${2:-}" ] || die "--from-file 이 없다"; from=$(cat "$2"; printf x); from=${from%x}; have_from=1; shift 2 ;;
-    --to-file) [ -f "${2:-}" ] || die "--to-file 이 없다"; to=$(cat "$2"; printf x); to=${to%x}; have_to=1; shift 2 ;;
-    --no-baseline) baseline=0; shift ;;
+    --file) single_opt=$1; need_arg "$@"; file=$2; shift 2 ;;
+    --from) single_opt=$1; need_arg "$@"; from=$2; have_from=1; shift 2 ;;
+    --to) single_opt=$1; need_arg "$@"; to=$2; have_to=1; shift 2 ;;
+    --from-file) single_opt=$1; [ -f "${2:-}" ] || die "--from-file 이 없다"; from=$(cat "$2"; printf x); from=${from%x}; have_from=1; shift 2 ;;
+    --to-file) single_opt=$1; [ -f "${2:-}" ] || die "--to-file 이 없다"; to=$(cat "$2"; printf x); to=${to%x}; have_to=1; shift 2 ;;
+    --no-baseline) single_opt=$1; baseline=0; shift ;;
+    --list) need_arg "$@"; have_list=1; list=$2; shift 2 ;;
+    --dir) list_opt=$1; need_arg "$@"; given_dirs+=("$2"); shift 2 ;;
+    --logs) list_opt=$1; need_arg "$@"; [ -n "$2" ] || die "--logs 가 빈 값이다"; logs=$2; shift 2 ;;
+    --fail) list_opt=$1; need_arg "$@"; [ -n "$2" ] || die "--fail 이 빈 값이다"; fail=$2; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     --) shift; break ;;
     *) die "모르는 인자: $1" ;;
   esac
 done
+if [ "$have_list" = 1 ]; then
+  [ -z "$single_opt" ] || die "$single_opt 는 --list 와 함께 쓸 수 없다"
+  [ -f "$list" ] || die "--list 가 없다: '$list'"
+  grep -E -e "$fail" /dev/null 2>/dev/null
+  [ $? -lt 2 ] || die "--fail 이 올바른 ERE 가 아니다: '$fail'"
+  [ $# -gt 0 ] || die "-- 뒤에 시험 명령을 줘라"
+  : "${logs:=$list.logs}"
+  run_list "$@"
+fi
+[ -z "$list_opt" ] || die "$list_opt 는 --list 와 함께 쓴다"
+
 case $file in -*) file=./$file ;; esac
 [ -f "$file" ] || die "--file 이 없다: '$file'"
 [ "$have_from" = 1 ] && [ -n "$from" ] || die "--from(또는 --from-file)을 줘라"
 [ "$have_to" = 1 ] || die "--to(또는 --to-file)를 줘라"
 [ "$from" != "$to" ] || die "--from 과 --to 가 같다"
 [ $# -gt 0 ] || die "-- 뒤에 시험 명령을 줘라"
-
-drop_bytecode() {
-  local base; base=$(basename "$file")
-  rm -f "$(dirname "$file")/__pycache__/${base%.*}".*.pyc
-}
-export PYTHONDONTWRITEBYTECODE=1
 
 n=$(FROM=$from perl -0777 -ne '$c = () = /\Q$ENV{FROM}\E/g; print $c' "$file") || die "perl 이 실패했다"
 [ "$n" = 1 ] || die "$file 에서 --from 이 $n 번 나온다(정확히 한 번이어야 한다)"
@@ -57,7 +338,7 @@ fi
 
 restore() {
   cp -p "$backup" "$file"
-  drop_bytecode
+  drop_bytecode "$file"
   rm -f "$backup"
 }
 backup=$(mktemp)
@@ -67,9 +348,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 FROM=$from TO=$to perl -0777 -pe 's/\Q$ENV{FROM}\E/$ENV{TO}/' "$backup" > "$file" || die "변이를 쓰지 못했다"
 cmp -s "$backup" "$file" && die "변이가 파일을 바꾸지 않았다"
-drop_bytecode
+drop_bytecode "$file"
 
 "$@" >&2
 rc=$?
+undecided "$rc" && die "시험이 진 것이 아니라 판정하지 못했다(exit $rc)"
 if [ "$rc" != 0 ]; then echo "KILLED rc=$rc"; exit 0; fi
 echo "SURVIVED"; exit 1
