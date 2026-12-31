@@ -12,6 +12,7 @@
 #   출력(마지막 줄): "KILLED rc=<시험의 exit>" exit 0 / "SURVIVED" exit 1 / 오류는 stderr 에 내고 exit 2.
 #   변이를 건 뒤 INT 나 TERM 으로 중단되면 되돌리고 판정 줄 없이 exit 130(INT) / 143(TERM) 으로 끝난다(중단된 실행의 판정은 증거가 아니다).
 #   대상을 쓸 수 없거나 원본을 떠 두지 못하면 쓰기 전에, 되돌리지 못하면 판정 없이 exit 2 다(후자는 원본을 남기고 그 자리를 알린다. 신호로 끝나는 중이면 exit code 는 신호의 것).
+#   대상이 변이를 쓴 그 파일 그대로가 아니면서(시험이 내용을 고쳤거나 다른 파일이다) 실제 자리가 바뀌었거나(대상이나 윗 디렉터리를 링크로 바꿈 등) 다른 링크가 있으면 쓰지 않고, 되돌리지 못한 것으로 다룬다(목록 모드도 같다).
 #   변이 없는 실행 동안 온 INT 는 그 실행이 끝난 뒤 exit 130 이다. 변이가 걸린 동안의 HUP 은 TERM 처럼 다룬다(exit 129).
 #   시험 출력은 stderr 로 흘린다.
 #
@@ -65,6 +66,17 @@ renew() { # <파일> -- mtime 을 그때까지 쓰인 어떤 파일보다도 뒤
       my $now = ($fine ? Time::HiRes::stat($file) : stat $file)[9]; $first = $now unless defined $first;
       last if $now != $first; select undef, undef, undef, 0.001;
     }' -- "$1"
+}
+file_id() { # <대상> -> 어느 파일인지(장치:inode:내용의 cksum:실제 경로의 hex). hex 는 PERL_UNICODE 가 글자를 바꾸지 못하게 한다. 실제 경로를 구하지 못하면 비운다
+  local sum; sum=$(cksum < "$1") || return
+  SUM=$sum perl -MCwd -e 'my ($file) = @ARGV; print join ":", (stat $file)[0, 1], $ENV{SUM}, unpack "H*", Cwd::realpath($file)' -- "$1"
+}
+in_place() { # <대상> <변이를 쓴 뒤의 file_id, 쓰지 못했으면 빈 값> -- 대상에 써도 다른 곳의 파일이 바뀌지 않는다: 변이를 쓴 그 파일이거나, 같은 자리에 있고 다른 링크가 없는 보통 파일이거나 없다
+  # inode 만으로는 그 파일인지 모른다: 지운 파일의 inode 를 새 파일이 이어받는다. fifo 나 장치를 읽거나 거기 쓰면 끝나지 않는다
+  SUM=$({ [ -f "$1" ] && cksum < "$1"; } 2>/dev/null) perl -MCwd -e '
+    my ($file, $was) = @ARGV; exit 0 if $was eq ""; my ($id, $path) = $was =~ /^([^:]+:[^:]+:[^:]+):([0-9a-f]*)\z/ or exit 1; my @now = stat $file; my $plain = -f _;
+    exit 0 if @now && "$now[0]:$now[1]:$ENV{SUM}" eq $id;
+    my $at = Cwd::realpath($file); exit !(defined $at && unpack("H*", $at) eq $path && (!@now || $plain && $now[3] < 2))' -- "$1" "$2"
 }
 undecided() { [ "$1" -ge 124 ]; } # <exit code> -- 끊김(124), 건너뜀(125), 못 돌림(126, 127), 신호(128 이상)는 시험이 진 것이 아니다
 drop_bytecode() { # <대상>
@@ -150,19 +162,19 @@ stopping() { orphaned || [ ! -d "$work" ] || [ -e "$work/stop" ]; }
 insist() { "$@" || "$@"; } # <명령...> -- 중단의 TERM 은 그때 돌던 프로세스에만 가므로, 그것에 끊겼어도 두 번째는 끝까지 돈다
 
 judge() { # <k> <i> -> 판정. 파일을 되돌리지 못했으면 1
-  local target=${dirs[$1]}/${files[$2]} backup=$work/$1.backup log=$logs/${names[$2]}.log n rc=''
+  local target=${dirs[$1]}/${files[$2]} backup=$work/$1.backup log=$logs/${names[$2]}.log n rc='' id=''
   [ -f "$target" ] || { echo "ERROR 대상 파일이 없다"; return; }
   [ -w "$target" ] || { echo "ERROR 대상 파일을 쓸 수 없다"; return; }
   n=$(mutated_text "$target" "$2" "$work/$1.mutated") || { echo "ERROR 변이를 만들지 못했다"; return; }
   [ "$n" = 1 ] || { echo "ERROR from ${n}번"; return; }
   echo "$target" > "$work/$1.target"
   cp -p "$target" "$work/$1.copy" && mv "$work/$1.copy" "$backup" || { echo "ERROR 원본을 떠 두지 못했다"; return; }
-  if cat "$work/$1.mutated" > "$target" && renew "$target"; then
+  if cat "$work/$1.mutated" > "$target" && id=$(file_id "$target") && renew "$target"; then
     drop_bytecode "$target"
     run_test "$1" "$log" "${names[$2]}" "${files[$2]}"
     rc=$?
   fi
-  insist cp -p "$backup" "$target" && insist renew "$target" && insist cmp -s "$backup" "$target" && insist drop_bytecode "$target" && insist rm -f "$backup" || return 1
+  insist in_place "$target" "$id" && insist cp -p "$backup" "$target" && insist renew "$target" && insist cmp -s "$backup" "$target" && insist drop_bytecode "$target" && insist rm -f "$backup" || return 1
   if [ -n "$rc" ]; then verdict "$rc" "$log"; else echo "ERROR 변이를 쓰지 못했다"; fi
 }
 
@@ -398,10 +410,10 @@ if [ "$baseline" = 1 ]; then
   "$@" >&2 || die "변이 전 시험이 이미 빨갛다(exit $?) -- 변이가 아무것도 증명하지 못한다"
 fi
 
-backup=''
+backup='' id=''
 restore() { # 되돌리지 못하면 원본을 남기고 알린다
   [ -n "$backup" ] || return 0
-  if cp -p "$backup" "$file" && renew "$file" && cmp -s "$backup" "$file"; then
+  if in_place "$file" "$id" && cp -p "$backup" "$file" && renew "$file" && cmp -s "$backup" "$file"; then
     drop_bytecode "$file"; local saved=$backup; backup=''; rm -f "$saved"; return 0
   fi
   echo "mutate: 변이된 채 남았을 수 있다: '$file' (원본 '$backup')" >&2; backup=''; return 1
@@ -414,7 +426,7 @@ trap 'leave 129' HUP # trap 이 없으면 시험이 도는 동안 되돌리고, 
 backup=$saved
 FROM=$from TO=$to perl -0777 -pe 's/\Q$ENV{FROM}\E/$ENV{TO}/' "$backup" > "$file" || die "변이를 쓰지 못했다"
 cmp -s "$backup" "$file" && die "변이가 파일을 바꾸지 않았다"
-renew "$file" || die "변이를 쓰지 못했다"
+id=$(file_id "$file") && renew "$file" || die "변이를 쓰지 못했다"
 drop_bytecode "$file"
 
 "$@" >&2

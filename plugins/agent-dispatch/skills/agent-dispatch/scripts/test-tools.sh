@@ -1515,7 +1515,7 @@ t_mut_int() {
   case $(trap -p INT) in *"''"*) echo "SKIP INT 무시된 환경: $CASE"; return 0 ;; esac
   mut_setup; mut_sig_cmd INT; TMPDIR=$T/tmp RUN_DIR=$T run mutate.sh --no-baseline --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh "$T/sig.sh"; mut_sig_check 130; }
 MUT_ORIG=$'limit=3\nother=1'
-mut_single() { TMPDIR=${MUT_TMP:-$T/tmp} RUN_DIR=$T run mutate.sh --file "$T/f" --from 'limit=3' --to 'limit=4' "$@"; RUN_DIR=''; }
+mut_single() { TMPDIR=${MUT_TMP:-$T/tmp} RUN_DIR=$T run mutate.sh --file "${MUT_FILE:-$T/f}" --from 'limit=3' --to 'limit=4' "$@"; RUN_DIR=''; }
 mut_bad() { # <명령> <몇 번째> <지기 전에 할 일> -- 그 번째 호출만 지는 <명령> 을 $T/bin 에 둔다. 할 일에서 "$to" 는 마지막 인자다
   mkdir "$T/bin"
   printf '#!/bin/sh\nfor to; do :; done\necho x >> %s/%s_n\n[ $(($(wc -l < %s/%s_n))) != %s ] || { %s; exit 1; }\nexec %s "$@"\n' "$T" "$1" "$T" "$1" "$2" "$3" "$(command -v "$1")" > "$T/bin/$1"
@@ -1523,7 +1523,7 @@ mut_bad() { # <명령> <몇 번째> <지기 전에 할 일> -- 그 번째 호출
 }
 mut_alerted() { # <stderr 의 그 줄> -- 그 줄이 대상과 남겨 둔 원본의 자리를 알리고, 원본은 처음 내용이다
   local b; b=$(ls -d "$T"/tmp/*)
-  [ "$1" = "mutate: 변이된 채 남았을 수 있다: '$T/f' (원본 '$b')" ] || bad "변이된 채 남은 파일을 알리지 않았다: $ERR"
+  [ "$1" = "mutate: 변이된 채 남았을 수 있다: '${MUT_FILE:-$T/f}' (원본 '$b')" ] || bad "변이된 채 남은 파일을 알리지 않았다: $ERR"
   [ "$(cat "$b")" = "$MUT_ORIG" ] || bad "남겨 둔 원본이 다르다: $(cat "$b")"
 }
 mut_not_saved() { # <stderr 전체> -- 원본을 떠 두지 못하면 대상에 쓰기 전에 멈춘다
@@ -1559,16 +1559,18 @@ t_mut_restore_second_signal() { # 되돌리는 cp 가 대상을 비운 순간 �
     mut_no_leftover
   done
 }
-t_mut_hup_during_test() { # 변이가 걸린 시험이 도는 동안 mutate.sh 에만 온 HUP
-  local MUTL_BIN=''
-  mut_setup
-  echo 'echo started >> started; i=0; while [ ! -e go ]; do i=$((i + 1)); [ $i -lt 200 ] || exit 124; sleep 0.05; done
+t_mut_hup_during_test() { # 변이가 걸린 시험이 도는 동안 mutate.sh 에만 온 HUP, TERM
+  local s MUTL_BIN='' base=$CASE CASE=$CASE
+  for s in HUP:129 TERM:143; do
+    CASE="$base ${s%:*}"; mut_setup
+    echo 'echo started >> started; i=0; while [ ! -e go ]; do i=$((i + 1)); [ $i -lt 200 ] || exit 124; sleep 0.05; done
 i=0; while grep -q limit=4 f && [ $i -lt 40 ]; do i=$((i + 1)); sleep 0.05; done; head -n 1 f > seen' > "$T/u.sh"
-  mut_spawn --no-baseline --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh u.sh
-  mutl_await "$T/started" 1; kill -HUP "$MUTL_PID"; : > "$T/go"; mutl_wait 2>/dev/null; mutl_await "$T/seen" 1
-  [ "$(cat "$T/seen")" = 'limit=4' ] || bad "시험이 도는데 대상을 되돌렸다: $(cat "$T/seen")"
-  expect_rc 129; expect_out ''; [ "$(cat "$T/f")" = "$MUT_ORIG" ] || bad "대상이 원본이 아니다: $(cat "$T/f")"
-  mut_no_leftover
+    mut_spawn --no-baseline --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh u.sh
+    mutl_await "$T/started" 1; kill -"${s%:*}" "$MUTL_PID"; : > "$T/go"; mutl_wait 2>/dev/null; mutl_await "$T/seen" 1
+    [ "$(cat "$T/seen")" = 'limit=4' ] || bad "$CASE: 시험이 도는데 대상을 되돌렸다: $(cat "$T/seen")"
+    expect_rc "${s#*:}"; expect_out ''; [ "$(cat "$T/f")" = "$MUT_ORIG" ] || bad "$CASE: 대상이 원본이 아니다: $(cat "$T/f")"
+    mut_no_leftover
+  done
 }
 t_mut_readonly() { # 쓸 수 없는 대상은 시험을 돌리기 전에 멈춘다
   [ "$(id -u)" != 0 ] || { echo "SKIP root 는 쓰기 권한에 막히지 않는다: $CASE"; return 0; }
@@ -1576,14 +1578,111 @@ t_mut_readonly() { # 쓸 수 없는 대상은 시험을 돌리기 전에 멈춘�
   mut_single -- sh u.sh
   expect_rc 2; expect_out ''; expect_stderr "mutate: --file 을 쓸 수 없다: '$T/f'"; expect_gone "$T/ran"; mut_no_leftover
 }
-t_mut_restore_renew() { # perl 의 4번째 호출이 되돌린 파일의 renew 다(앞은 --from 세기, 변이 쓰기, 변이의 renew)
-  mut_setup; mut_bad perl 4 :; PATH="$T/bin:$PATH" mut_single -- sh "$T/t.sh"
+t_mut_restore_renew() { # perl 의 6번째 호출이 되돌린 파일의 renew 다(앞은 --from 세기, 변이 쓰기, 어느 파일인지 적기, 변이의 renew, 되돌리기 전의 확인)
+  mut_setup; mut_bad perl 6 :; PATH="$T/bin:$PATH" mut_single -- sh "$T/t.sh"
   expect_rc 2; expect_out ''; mut_alerted "$ERR"
 }
-t_mut_restore_dir() { # cp 는 디렉터리 안에 넣고 성공한다
+t_mut_restore_dir() { # 디렉터리가 된 대상에는 쓰지 않는다(cp 는 그 안에 넣고 성공한다)
   mut_setup; echo 'mv f was; mkdir f; exit 1' > "$T/u.sh"
   mut_single --no-baseline -- sh u.sh
   expect_rc 2; expect_out ''; mut_alerted "$(tail -n 1 "$T/se")"
+}
+mut_link_setup() { # <꼴> -- $T/other 는 변이와 관계없는 파일이다. was*, deep* 는 처음부터 $T/f -> real, par* 는 대상이 $T/s/f 다
+  mut_setup; MUT_FILE=$T/f; echo precious > "$T/other"
+  case $1 in
+    waslink*|atomic|deep*) mv "$T/f" "$T/real"; ln -s real "$T/f" ;;
+    washard*) ln "$T/f" "$T/real" ;;
+    midlink) mv "$T/f" "$T/real"; ln -s real "$T/mid"; ln -s mid "$T/f" ;;
+    par*) mkdir "$T/s" "$T/e"; mv "$T/f" "$T/s/f"; MUT_FILE=$T/s/f; echo precious > "$T/e/f" ;;
+  esac
+}
+t_mut_restore_linked() { # 되돌리며 쓰면 다른 곳의 파일이 바뀌게 된 대상에는 쓰지 않는다. copy 는 내용이 같은 다른 파일이고, washard-edited 는 내용이 바뀌어 변이를 쓴 그 파일인지 모른다
+  local s MUT_FILE other want base=$CASE CASE=$CASE
+  for s in 'sym:ln -sf other f' 'hard:ln -f other f' 'waslink:ln -sf other f' 'deepsym:ln -sf other real' 'deephard:ln -f other real' \
+    'midlink:ln -sf other mid' 'parent:mv s s2; ln -s e s' 'copy:cp f c; ln -sf c f' 'washard-edited:sed s/other/x/ f > n; cat n > f'; do
+    CASE="$base ${s%%:*}"; mut_link_setup "${s%%:*}"; other=$T/other want=precious
+    case ${s%%:*} in parent) other=$T/e/f ;; copy) other=$T/c want=$'limit=4\nother=1' ;; washard-edited) other=$T/real want=$'limit=4\nx=1' ;; esac
+    echo "${s#*:}; exit 1" > "$T/u.sh"
+    mut_single --no-baseline -- sh u.sh
+    expect_rc 2; expect_out ''; mut_alerted "$(tail -n 1 "$T/se")"
+    [ "$(cat "$other")" = "$want" ] || bad "$CASE: 다른 곳의 파일을 덮어썼다: $(cat "$other")"
+  done
+}
+t_mut_restore_followed() { # 거기 써도 다른 곳의 파일이 바뀌지 않는 대상은 되돌리고 판정을 낸다
+  local s MUT_FILE base=$CASE CASE=$CASE
+  for s in 'waslink::' 'washard::' 'atomic:cp real n; mv n real' 'sed:sed "s/other/x/" f > n; cat n > f' 'sedi:sed -i s/other/x/ f' 'gone:mv f was' \
+    'mvln:mv f was; ln -s was f' 'snap:ln f snap' 'waslink-respelled:ln -sf ./real f' 'pargone:mv s s2; mkdir s' 'parnew:mv s s2; mkdir s; cp s2/f s/f' \
+    'parln:mv s s2; ln -s s2 s'; do
+    CASE="$base ${s%%:*}"; mut_link_setup "${s%%:*}"
+    echo "${s#*:}; exit 1" > "$T/u.sh"
+    mut_single --no-baseline -- sh u.sh
+    expect_rc 0; expect_out 'KILLED rc=1'
+    [ "$(cat "$MUT_FILE")" = "$MUT_ORIG" ] || bad "$CASE: 대상이 원본이 아니다: $(cat "$MUT_FILE")"
+    [ "$(cat "$T/other")" = precious ] || bad "$CASE: 관계없는 파일을 덮어썼다"
+    mut_no_leftover
+  done
+}
+MUT_REUSE='ino=$(ls -i f | { read -r n _; echo "$n"; }); rm f
+i=0; while :; do i=$((i + 1)); echo precious > v$i; [ "$(ls -i v$i | { read -r n _; echo "$n"; })" != "$ino" ] && [ $i -lt 100 ] || break; done'
+mut_expect_precious() { local v; for v in "$1"/v*; do [ "$(cat "$v")" = precious ] || bad "$CASE: 관계없는 파일 ${v##*/} 를 덮어썼다: $(cat "$v")"; done; }
+t_mut_restore_reused_inode() { # 지운 대상의 inode 를 새 파일이 받아도 그 파일에 쓰지 않는다. 대개 받는다. inode 를 곧바로 다시 쓰지 않는 파일 시스템(tmpfs)에서는 inode 만 견주어도 지지 않는다
+  local s base=$CASE CASE=$CASE
+  for s in 'sym:ln -s' 'hard:ln'; do
+    CASE="$base ${s%%:*}"; mut_setup; printf '%s\n%s v$i f; exit 1\n' "$MUT_REUSE" "${s#*:}" > "$T/u.sh"
+    mut_single --no-baseline -- sh u.sh
+    expect_rc 2; expect_out ''; mut_alerted "$(tail -n 1 "$T/se")"; mut_expect_precious "$T"
+  done
+}
+t_mut_restore_unicode() { # PERL_UNICODE 가 있고 경로에 한글이 있어도, 새 파일로 갈아 끼운 대상을 되돌리고 판정한다
+  local MUT_FILE; mut_setup; mkdir "$T/한글"; mv "$T/f" "$T/한글/f"; MUT_FILE=$T/한글/f
+  echo 'cp 한글/f n; mv n 한글/f; exit 1' > "$T/u.sh"
+  PERL_UNICODE=S mut_single --no-baseline -- sh u.sh
+  expect_rc 0; expect_out 'KILLED rc=1'; [ "$(cat "$MUT_FILE")" = "$MUT_ORIG" ] || bad "대상이 원본이 아니다: $(cat "$MUT_FILE")"
+  mut_no_leftover
+}
+t_mut_restore_cmp() { # 되돌리는 cp 가 성공하고도 내용이 다르면 알린다
+  mut_setup; mut_bad cp 2 'exit 0'; PATH="$T/bin:$PATH" mut_single --no-baseline -- sh "$T/t.sh"
+  expect_rc 2; expect_out ''; mut_alerted "$(tail -n 1 "$T/se")"
+}
+t_mut_file_id_fails() { # 어느 파일인지 적지 못하면 변이를 쓰지 못한 것이다. perl 의 3번째, cksum 의 첫 호출이 적기다
+  local s base=$CASE CASE=$CASE
+  for s in 'perl 3' 'cksum 1'; do
+    CASE="$base ${s% *}"; mut_setup; mut_bad "${s% *}" "${s#* }" :; PATH="$T/bin:$PATH" mut_single --no-baseline -- sh "$T/t.sh"
+    expect_rc 2; expect_out ''; expect_stderr 'mutate: 변이를 쓰지 못했다'; [ "$(cat "$T/f")" = "$MUT_ORIG" ] || bad "대상이 원본이 아니다: $(cat "$T/f")"; mut_no_leftover
+  done
+}
+t_mut_file_id_garbled() { # 적어 둔 값을 읽지 못하면 되돌리기 전의 확인이 쓰지 않는다
+  mut_setup; mut_bad perl 3 'echo junk; exit 0'; PATH="$T/bin:$PATH" mut_single --no-baseline -- sh "$T/t.sh"
+  expect_rc 2; expect_out ''; mut_alerted "$(tail -n 1 "$T/se")"
+}
+t_mut_restore_check_fails() { # 되돌리기 전의 확인(perl 의 5번째 호출)이 쓰지 말라는 답(exit 1)이 아니라 돌다가 죽어도 쓰지 않는다
+  mut_setup; mut_bad perl 5 'exit 2'; PATH="$T/bin:$PATH" mut_single -- sh "$T/t.sh"
+  expect_rc 2; expect_out ''; mut_alerted "$ERR"; [ "$(cat "$T/f")" = $'limit=4\nother=1' ] || bad "확인하지 못했는데 썼다: $(cat "$T/f")"
+}
+mut_in_time() { # <fifo> -- mut_spawn 으로 띄운 것이 10초 안에 끝나지 않으면 자손까지 끝내고 진 것으로 센다. fifo 를 열다 멈춘 자손은 양쪽을 열어 놓아준다
+  local i CASE_NOTE=$CASE
+  for ((i = 0; i < 200; i++)); do kill -0 "$MUTL_PID" 2>/dev/null || break; sleep 0.05; done
+  [ $i -lt 200 ] || { bad "10초 안에 끝나지 않았다"; kill -KILL -- "-$MUTL_PID"; mutl_none_left; : <> "$1"; }
+  mutl_wait 2>/dev/null
+}
+t_mut_restore_fifo() { # fifo 는 읽지도 쓰지도 않는다: 상대가 없으면 끝나지 않는다
+  local s MUTL_BIN='' base=$CASE CASE=$CASE
+  for s in 'sym:mkfifo p; ln -sf p f' 'hard:mkfifo p; ln -f p f' 'place:rm f; mkfifo f'; do
+    CASE="$base ${s%%:*}"; mut_setup; echo "${s#*:}; exit 1" > "$T/u.sh"
+    mut_spawn --no-baseline --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh u.sh; mut_in_time "$T/f"
+    expect_rc 2; expect_out ''; mut_alerted "$(tail -n 1 "$T/se")"
+  done
+}
+mut_no_realpath() { mkdir "$T/lib"; echo 'package Cwd; sub realpath { undef } 1;' > "$T/lib/Cwd.pm"; } # PERL5LIB=$T/lib 이면 실제 경로를 구하지 못한다
+t_mut_restore_unresolved() { # 실제 경로를 구하지 못해도 변이를 쓴 그 파일이면 되돌리고 판정한다
+  local s base=$CASE CASE=$CASE
+  for s in stub denied; do
+    CASE="$base $s"; mut_setup; mut_no_realpath; mkdir -p "$T/a/b"; mv "$T/f" "$T/a/b/f"; echo '! grep -q limit=4 f' > "$T/u.sh"
+    if [ $s = stub ]; then ( cd "$T/a/b" && PERL5LIB=$T/lib TMPDIR=$T/tmp bash "$SCRIPTS/mutate.sh" --file f --from limit=3 --to limit=4 -- sh "$T/u.sh" ) > "$T/so" 2> "$T/se"
+    else ( cd "$T/a/b" && chmod 600 "$T/a" && TMPDIR=$T/tmp bash "$SCRIPTS/mutate.sh" --file f --from limit=3 --to limit=4 -- sh "$T/u.sh" ) > "$T/so" 2> "$T/se"; fi
+    RC=$?; chmod 700 "$T/a"; OUT=$(cat "$T/so"); ERR=$(cat "$T/se")
+    expect_rc 0; expect_out 'KILLED rc=1'; [ "$(cat "$T/a/b/f")" = "$MUT_ORIG" ] || bad "대상이 원본이 아니다: $(cat "$T/a/b/f")"; mut_no_leftover
+  done
 }
 t_mut_int_baseline() { # 변이 없는 실행을 기다리는 동안 mutate.sh 에만 온 INT
   local MUTL_BIN=''
@@ -1925,6 +2024,83 @@ t_mutl_target_state() { # 쓸 수 없는 대상은 그 변이만 ERROR 다. 시�
   expect_has $'gone\tKILLED rc=1\nlast\tKILLED rc=1\nkilled=2 survived=0'
   : > "$T/l"; mutl_add dir f limit=3 limit=4; mutl --dir "$T/d1" -- sh t.sh
   expect_rc 2; mutl_unrestored; expect_out $'dir\tERROR 이 사본을 끝까지 돌리지 못했다(exit 1)\nkilled=0 survived=0 error=1'
+}
+mutl_linked_setup() { # <변이가 걸렸을 때 시험이 지기 전에 하는 일>
+  mutl_setup; echo precious > "$T/d1/other"; mutl_test "[ -n \"\$MUTANT_NAME\" ] || exit 0; $1; exit 1"; mutl_add a f limit=3 limit=4
+}
+mutl_expect_other() { [ "$(cat "$T/d1/other")" = precious ] || bad "$CASE: 관계없는 파일을 덮어썼다: $(cat "$T/d1/other")"; }
+mutl_expect_kept() { # 되돌리지 않고 알린다
+  expect_rc 2; expect_out $'a\tERROR 이 사본을 끝까지 돌리지 못했다(exit 1)\nkilled=0 survived=0 error=1'; mutl_unrestored; mutl_expect_other
+}
+t_mutl_restore_linked() { # 시험이 제 대상을 링크로 바꾸면 쓰지 않는다. 대상의 하드링크를 남기는 것은 그대로 판정한다
+  local s base=$CASE CASE=$CASE
+  for s in 'sym:ln -sf other f' 'hard:ln -f other f'; do
+    CASE="$base ${s%%:*}"; mutl_linked_setup "${s#*:}"; mutl --dir "$T/d1" -- sh t.sh; mutl_expect_kept
+  done
+  CASE="$base snap"; mutl_linked_setup 'ln -f f snap'; mutl_add b f limit=3 limit=5; mutl --dir "$T/d1" -- sh t.sh
+  expect_rc 0; expect_stderr ''; expect_out $'a\tKILLED rc=1\nb\tKILLED rc=1\nkilled=2 survived=0 error=0'; mutl_expect_other; mutl_restored
+}
+t_mutl_restore_reused_inode() { # 목록 모드도 지운 대상의 inode 를 받은 파일에 쓰지 않는다(tmpfs 에서는 inode 만 견주어도 지지 않는다)
+  local s base=$CASE CASE=$CASE
+  for s in 'sym:ln -s' 'hard:ln'; do
+    CASE="$base ${s%%:*}"; mutl_linked_setup "$MUT_REUSE
+${s#*:} v\$i f"; mutl --dir "$T/d1" -- sh t.sh; mutl_expect_kept; mut_expect_precious "$T/d1"
+  done
+}
+t_mutl_restore_unicode() {
+  mutl_setup; mv "$T/d1" "$T/한글"; printf '#!/bin/sh\n[ -n "$MUTANT_NAME" ] || exit 0; cp f n; mv n f; exit 1\n' > "$T/한글/t.sh"; mutl_add a f limit=3 limit=4
+  PERL_UNICODE=S mutl --dir "$T/한글" -- sh t.sh
+  expect_rc 0; expect_stderr ''; expect_out $'a\tKILLED rc=1\nkilled=1 survived=0 error=0'
+  [ "$(cat "$T/한글/f")" = $'limit=3\nother=1\ntwice\ntwice' ] || bad "대상이 원본이 아니다: $(cat "$T/한글/f")"
+  mut_no_leftover
+}
+t_mutl_restore_cmp() { # 되돌리는 cp 가 성공하고도 내용이 다르면 알린다
+  mutl_setup; mutl_add a f limit=3 limit=4; mut_bad cp 2 'exit 0'
+  PATH="$T/bin:$PATH" mutl --dir "$T/d1" -- sh t.sh
+  expect_rc 2; mutl_unrestored; expect_out $'a\tERROR 이 사본을 끝까지 돌리지 못했다(exit 1)\nkilled=0 survived=0 error=1'
+}
+t_mutl_file_id_fails() { # perl 의 3번째, cksum 의 첫 호출이 적기다(perl 의 앞 둘은 목록 읽기, 변이 만들기)
+  local s base=$CASE CASE=$CASE
+  for s in 'perl 3' 'cksum 1'; do
+    CASE="$base ${s% *}"; mutl_setup; mutl_add a f limit=3 limit=4; mut_bad "${s% *}" "${s#* }" :
+    PATH="$T/bin:$PATH" mutl --dir "$T/d1" -- sh t.sh
+    expect_rc 2; expect_stderr ''; expect_out $'a\tERROR 변이를 쓰지 못했다\nkilled=0 survived=0 error=1'; mutl_restored
+  done
+}
+t_mutl_file_id_garbled() {
+  mutl_setup; mutl_add a f limit=3 limit=4; mut_bad perl 3 'echo junk; exit 0'
+  PATH="$T/bin:$PATH" mutl --dir "$T/d1" -- sh t.sh
+  expect_rc 2; mutl_unrestored; expect_out $'a\tERROR 이 사본을 끝까지 돌리지 못했다(exit 1)\nkilled=0 survived=0 error=1'
+}
+t_mutl_restore_unresolved() {
+  mutl_setup; mut_no_realpath; mutl_add a f limit=3 limit=4; mutl_add b f limit=3 limit=5
+  PERL5LIB=$T/lib mutl --dir "$T/d1" -- sh t.sh
+  expect_rc 0; expect_stderr ''; expect_out $'a\tKILLED rc=1\nb\tKILLED rc=1\nkilled=2 survived=0 error=0'; mutl_restored
+}
+t_mut_restore_unresolved_linked() { # 실제 경로를 구하지 못하면 변이를 쓴 그 파일이 아닌 것에는 쓰지 않는다
+  mut_setup; mut_no_realpath; echo precious > "$T/other"; echo 'ln -sf other f; exit 1' > "$T/u.sh"
+  PERL5LIB=$T/lib mut_single --no-baseline -- sh u.sh
+  expect_rc 2; expect_out ''; mut_alerted "$(tail -n 1 "$T/se")"; [ "$(cat "$T/other")" = precious ] || bad "$CASE: 다른 곳의 파일을 덮어썼다: $(cat "$T/other")"
+}
+t_mutl_restore_check_fails() { # 확인이 두 번 다 돌다가 죽어도(exit 2) 쓰지 않는다
+  local MUTL_BIN=''; mutl_linked_setup 'ln -sf other f'; mkdir "$T/bin"
+  printf '#!/bin/sh\ncase "$*" in *\047($file, $was)\047*) exit 2 ;; esac\nexec %s "$@"\n' "$(command -v perl)" > "$T/bin/perl"; chmod +x "$T/bin/perl"
+  PATH="$T/bin:$PATH" mutl --dir "$T/d1" -- sh t.sh
+  mutl_expect_kept
+}
+t_mutl_restore_fifo() { local MUTL_BIN=''; mutl_linked_setup 'mkfifo p; ln -sf p f'; mutl_start --dir "$T/d1"; mut_in_time "$T/d1/p"; mutl_expect_kept; }
+mutl_term_check() { # 되돌리기 전의 확인을 하는 perl 만 한 번 TERM 을 받게 한다. 받으면 $T/termed 가 생긴다
+  mkdir "$T/bin"; MUTL_BIN=$T/bin
+  printf '#!/bin/sh\ncase "$*" in *\047($file, $was)\047*) [ -e %s/termed ] || { : > %s/termed; kill -TERM $$; } ;; esac\nexec %s "$@"\n' "$T" "$T" "$(command -v perl)" > "$T/bin/perl"
+  chmod +x "$T/bin/perl"
+}
+t_mutl_signal_in_check() { # 되돌리기 직전의 확인이 TERM 에 끊겨도, 링크가 된 대상에는 쓰지 않고 성한 대상은 되돌린다
+  local MUTL_BIN='' CASE_NOTE='확인 중의 TERM' base=$CASE CASE=$CASE
+  CASE="$base linked"; mutl_linked_setup 'ln -sf other f'; mutl_term_check; mutl_start --dir "$T/d1"; mutl_wait
+  [ -e "$T/termed" ] || bad "$CASE: 확인하는 perl 에 신호가 가지 않았다"; mutl_expect_kept
+  CASE="$base plain"; mutl_linked_setup :; mutl_term_check; mutl_start --dir "$T/d1"; mutl_wait
+  [ -e "$T/termed" ] || bad "$CASE: 확인하는 perl 에 신호가 가지 않았다"; expect_rc 0; expect_out $'a\tKILLED rc=1\nkilled=1 survived=0 error=0'; mutl_restored
+  case $ERR in *'변이된 채'*) bad "$CASE: 되돌린 대상을 알렸다: $ERR" ;; esac # bash 는 TERM 에 죽은 perl 을 stderr 에 적는다
 }
 t_mutl_signal_before_test() { # 신호가 온 뒤에는 시험을 새로 띄우지 않는다: 일꾼이 변이를 걸고 시험을 띄우기 직전에 신호가 온다
   CASE_NOTE='시험 직전'
@@ -2879,8 +3055,8 @@ check_revert_pair_ok check_revert_pair_differs check_revert_pair_unusable
 check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses tree_many_worktrees
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
-mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path mut_save_mktemp mut_save_cp mut_restore_cp mut_restore_dir mut_int_baseline mut_restore_second_signal mut_hup_during_test mut_readonly mut_restore_renew
-mutl_verdicts mutl_logs mutl_literal mutl_bad_list mutl_symlink mutl_bad_args mutl_log_unwritable mutl_baseline_red mutl_after_red mutl_undecided mut_undecided mutl_fail_lines mutl_parallel mutl_signals mutl_signal_baseline mutl_signal_early mutl_signal_late_child mutl_signal_orphan mutl_signal_slow_restore mutl_signal_in_cp mutl_signal_stubborn mutl_restore_hangs mutl_restore_fails mutl_worker_killed mutl_signal_leftover mutl_target_state mutl_signal_before_test mutl_signal_rest
+mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path mut_save_mktemp mut_save_cp mut_restore_cp mut_restore_dir mut_restore_linked mut_restore_followed mut_restore_reused_inode mut_restore_unicode mut_restore_cmp mut_file_id_fails mut_file_id_garbled mut_restore_unresolved mut_restore_fifo mut_restore_check_fails mut_restore_unresolved_linked mutl_restore_check_fails mut_int_baseline mut_restore_second_signal mut_hup_during_test mut_readonly mut_restore_renew
+mutl_verdicts mutl_logs mutl_literal mutl_bad_list mutl_symlink mutl_bad_args mutl_log_unwritable mutl_baseline_red mutl_after_red mutl_undecided mut_undecided mutl_fail_lines mutl_parallel mutl_signals mutl_signal_baseline mutl_signal_early mutl_signal_late_child mutl_signal_orphan mutl_signal_slow_restore mutl_signal_in_cp mutl_signal_stubborn mutl_restore_hangs mutl_restore_fails mutl_worker_killed mutl_signal_leftover mutl_target_state mutl_restore_linked mutl_restore_reused_inode mutl_restore_unicode mutl_restore_cmp mutl_file_id_fails mutl_file_id_garbled mutl_restore_unresolved mutl_restore_fifo mutl_signal_in_check mutl_signal_before_test mutl_signal_rest
 mutl_mtime mutl_mtime_newest mut_mtime mut_mtime_newest mut_no_hires mutl_signal_in_args mutl_path_guards mutl_pyc mutl_stdin mutl_path_aliases mutl_logs_inside mutl_work_gone mutl_hardlink mutl_nul mutl_reports mutl_signal_detached mutl_signal_stopped mutl_parent_killed mutl_signal_any_time mutl_signal_at_mkdir
 frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_label_read_failure preflight_unreadable_repo preflight_named_labels preflight_query_boundaries preflight_map_fails_before_pipeline
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
