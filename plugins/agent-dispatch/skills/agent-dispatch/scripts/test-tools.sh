@@ -2077,6 +2077,17 @@ t_mutl_restore_unresolved() {
   PERL5LIB=$T/lib mutl --dir "$T/d1" -- sh t.sh
   expect_rc 0; expect_stderr ''; expect_out $'a\tKILLED rc=1\nb\tKILLED rc=1\nkilled=2 survived=0 error=0'; mutl_restored
 }
+t_mut_restore_unresolved_linked() { # 실제 경로를 구하지 못하면 변이를 쓴 그 파일이 아닌 것에는 쓰지 않는다
+  mut_setup; mut_no_realpath; echo precious > "$T/other"; echo 'ln -sf other f; exit 1' > "$T/u.sh"
+  PERL5LIB=$T/lib mut_single --no-baseline -- sh u.sh
+  expect_rc 2; expect_out ''; mut_alerted "$(tail -n 1 "$T/se")"; [ "$(cat "$T/other")" = precious ] || bad "$CASE: 다른 곳의 파일을 덮어썼다: $(cat "$T/other")"
+}
+t_mutl_restore_check_fails() { # 확인이 두 번 다 돌다가 죽어도(exit 2) 쓰지 않는다
+  local MUTL_BIN=''; mutl_linked_setup 'ln -sf other f'; mkdir "$T/bin"
+  printf '#!/bin/sh\ncase "$*" in *\047($file, $was)\047*) exit 2 ;; esac\nexec %s "$@"\n' "$(command -v perl)" > "$T/bin/perl"; chmod +x "$T/bin/perl"
+  PATH="$T/bin:$PATH" mutl --dir "$T/d1" -- sh t.sh
+  mutl_expect_kept
+}
 t_mutl_restore_fifo() { local MUTL_BIN=''; mutl_linked_setup 'mkfifo p; ln -sf p f'; mutl_start --dir "$T/d1"; mut_in_time "$T/d1/p"; mutl_expect_kept; }
 mutl_term_check() { # 되돌리기 전의 확인을 하는 perl 만 한 번 TERM 을 받게 한다. 받으면 $T/termed 가 생긴다
   mkdir "$T/bin"; MUTL_BIN=$T/bin
@@ -3044,7 +3055,7 @@ check_revert_pair_ok check_revert_pair_differs check_revert_pair_unusable
 check_history_kept check_history_rewritten check_history_args check_trailer_ok check_trailer_missing check_trailer_merge check_trailer_args tree_roundtrip tree_refuses tree_many_worktrees
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
-mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path mut_save_mktemp mut_save_cp mut_restore_cp mut_restore_dir mut_restore_linked mut_restore_followed mut_restore_reused_inode mut_restore_unicode mut_restore_cmp mut_file_id_fails mut_file_id_garbled mut_restore_unresolved mut_restore_fifo mut_restore_check_fails mut_int_baseline mut_restore_second_signal mut_hup_during_test mut_readonly mut_restore_renew
+mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path mut_save_mktemp mut_save_cp mut_restore_cp mut_restore_dir mut_restore_linked mut_restore_followed mut_restore_reused_inode mut_restore_unicode mut_restore_cmp mut_file_id_fails mut_file_id_garbled mut_restore_unresolved mut_restore_fifo mut_restore_check_fails mut_restore_unresolved_linked mutl_restore_check_fails mut_int_baseline mut_restore_second_signal mut_hup_during_test mut_readonly mut_restore_renew
 mutl_verdicts mutl_logs mutl_literal mutl_bad_list mutl_symlink mutl_bad_args mutl_log_unwritable mutl_baseline_red mutl_after_red mutl_undecided mut_undecided mutl_fail_lines mutl_parallel mutl_signals mutl_signal_baseline mutl_signal_early mutl_signal_late_child mutl_signal_orphan mutl_signal_slow_restore mutl_signal_in_cp mutl_signal_stubborn mutl_restore_hangs mutl_restore_fails mutl_worker_killed mutl_signal_leftover mutl_target_state mutl_restore_linked mutl_restore_reused_inode mutl_restore_unicode mutl_restore_cmp mutl_file_id_fails mutl_file_id_garbled mutl_restore_unresolved mutl_restore_fifo mutl_signal_in_check mutl_signal_before_test mutl_signal_rest
 mutl_mtime mutl_mtime_newest mut_mtime mut_mtime_newest mut_no_hires mutl_signal_in_args mutl_path_guards mutl_pyc mutl_stdin mutl_path_aliases mutl_logs_inside mutl_work_gone mutl_hardlink mutl_nul mutl_reports mutl_signal_detached mutl_signal_stopped mutl_parent_killed mutl_signal_any_time mutl_signal_at_mkdir
 frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_label_read_failure preflight_unreadable_repo preflight_named_labels preflight_query_boundaries preflight_map_fails_before_pipeline
