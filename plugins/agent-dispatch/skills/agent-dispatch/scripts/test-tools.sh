@@ -4,6 +4,7 @@
 #
 #   bash plugins/agent-dispatch/skills/agent-dispatch/scripts/test-tools.sh
 #   ONLY='land' bash .../test-tools.sh       라벨이 ERE 에 맞는 경우만 돈다(맞는 것이 없으면 exit 1)
+#   JOBS=8 bash .../test-tools.sh            경우를 8개 프로세스로 나눠 동시에 돈다(1 이상의 정수, 기본 1). ONLY 와 함께 쓴다
 #
 # 경우를 더하는 법: t_<이름>() 를 쓰고 CASES 에 이름을 적는다. 안에서 setup_repo 로 저장소를 만들고,
 # run <스크립트> [인자...] 로 돌린 뒤 expect_* 로 대조한다. gh 상태는 pr <N> <필드>=<값>... 으로 둔다.
@@ -13,6 +14,14 @@ set -uo pipefail
 SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(mktemp -d)
 trap 'rm -rf "$ROOT"' EXIT
+JOBS_N=${JOBS:-1}
+case $JOBS_N in *[!0-9]*) JOBS_N=0 ;; esac
+JOBS_N=$((10#$JOBS_N))
+[ "$JOBS_N" -ge 1 ] || { echo "JOBS 는 1 이상의 정수여야 한다: '$JOBS'" >&2; exit 2; }
+SHARD_I='' SHARD_N=1 SHARD_TALLY='' SHARD_SEQ=0 SHARD_PIDS=()
+# 조각 번호는 띄운 부모가 적은 것만 읽는다(밖에서 새어 든 값이면 합계 없이 끝나 거짓 초록이 된다)
+case ${HARNESS_SHARD:-} in "$PPID "*) read -r _ SHARD_I SHARD_N SHARD_TALLY <<<"$HARNESS_SHARD" ;; esac
+unset HARNESS_SHARD
 BIN=$ROOT/bin; mkdir -p "$BIN"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_NOSYSTEM=1 HOME=$ROOT
 git config --global init.defaultBranch main
@@ -794,7 +803,7 @@ t_check_history_rewritten() { # amend, rebase 로 리뷰한 SHA 가 HEAD 의 조
 }
 t_check_history_args() { # --no-rewrite 는 --carry 와 같이 7~40자 소문자 16진수 커밋만 받는다
   setup_repo; local a
-  for a in HEAD "${HEAD_SHA:0:6}" "$(printf %s "${HEAD_SHA:0:9}" | tr a-f A-F)" deadbeef; do
+  for a in HEAD "${HEAD_SHA:0:6}" "$(printf %s "$HEAD_SHA" | tr a-f A-F)" deadbeef; do
     run pr-check.sh --repo o/r --pr 7 --worktree "$T/wt" --no-rewrite "$a"
     expect_rc 2; expect_err "--no-rewrite"; expect_not "SHAPE"
   done
@@ -1732,8 +1741,151 @@ t_land_loop_term_in_merge() { # 병합 호출 중에 TERM 을 받아도 병합�
 t_missing_case_fn() {
   local cp=$ROOT/self.sh
   sed -e "s|^SCRIPTS=.*|SCRIPTS=$SCRIPTS|" -e "s|^CASES='|CASES='no_such_case |" "${BASH_SOURCE[0]}" > "$cp"
-  OUT=$(ONLY='^no such case$' bash "$cp" 2>&1); RC=$?
+  OUT=$(env -u JOBS -u HARNESS_SHARD ONLY='^no such case$' bash "$cp" 2>&1); RC=$?
   expect_rc 1; expect_has 'FAIL no such case: t_no_such_case 함수가 없다'; expect_not 'PASS no such case'; expect_has 'pass 0 fail 1'
+}
+
+# ---- 하네스 자신: JOBS
+CHEAP='^(mut killed|mut survived|mut not unique)$'
+PROBE='^(probe a|mut killed|mut survived)$'
+# 하네스를 다시 돌려 OUT/ERR/RC 를 채운다. SELF_JOBS 를 주면 그 JOBS 로, SELF_HARNESS 를 주면 그 사본을 돈다.
+self_run() { # <ONLY>
+  OUT='' ERR='' RC=0
+  if [ -n "${HARNESS_INNER:-}" ]; then bad "안쪽 실행에서 하네스 자신을 다시 불렀다"; return; fi
+  local -a e=(-u ONLY -u JOBS -u HARNESS_SHARD HARNESS_INNER=1 "ONLY=$1")
+  [ -z "${SELF_JOBS+x}" ] || e+=("JOBS=$SELF_JOBS")
+  env "${e[@]}" bash "${SELF_HARNESS:-${BASH_SOURCE[0]}}" >"$ROOT/self_so" 2>"$ROOT/self_se" || RC=$?
+  OUT=$(cat "$ROOT/self_so"); ERR=$(cat "$ROOT/self_se")
+}
+verdict_set() { printf '%s\n' "$OUT" | grep -E '^(PASS|FAIL|SKIP) ' | sort; }
+expect_no_total() { case $OUT in *'pass '[0-9]*' fail '*) bad "합계 줄이 없어야 한다: $OUT" ;; esac; }
+# 원본 하네스의 사본에 <본문> 을 도는 경우 'probe a', 'probe b' 를 CASES 맨 앞에 끼운다. 사본의 경로는 PROBE_CP 다.
+probe_harness() { # <본문>
+  PROBE_CP=$ROOT/probe-harness.sh
+  B=$1 S=$SCRIPTS awk -v q="'" '/^SCRIPTS=/ { print "SCRIPTS=" ENVIRON["S"]; next }
+    index($0, "CASES=" q) == 1 { print "t_probe_a() { " ENVIRON["B"] "; }"; print "t_probe_b() { t_probe_a; }"; sub("^CASES=" q, "CASES=" q "probe_a probe_b ") }
+    { print }' "${BASH_SOURCE[0]}" > "$PROBE_CP"
+}
+# 하네스를 뒤에서(SIGINT 를 무시한 채) JOBS=2 로 띄운다. 출력은 <디렉터리>/out, 임시 파일은 <디렉터리>/tmp 다.
+jobs_start() { # <디렉터리> <ONLY> <하네스>
+  mkdir -p "$1/tmp"
+  env -u HARNESS_SHARD HARNESS_INNER=1 ONLY="$2" JOBS=2 TMPDIR="$1/tmp" bash "$3" >"$1/out" 2>&1 &
+}
+t_harness_jobs_same() { # PASS 라벨 집합, 마지막 줄, 줄 수가 JOBS 없는 실행과 같다
+  local set last lines
+  self_run "$CHEAP"; expect_rc 0
+  set=$(verdict_set) lines=$(printf '%s\n' "$OUT" | wc -l); last=$(printf '%s\n' "$OUT" | tail -1)
+  SELF_JOBS=3 self_run "$CHEAP"; expect_rc 0; [ -z "$ERR" ] || bad "stderr: $ERR"
+  [ "$(verdict_set)" = "$set" ] || bad "라벨 집합이 '$set' 이어야 하는데 '$(verdict_set)'"
+  expect_last "$last"
+  [ "$(printf '%s\n' "$OUT" | wc -l)" = "$lines" ] || bad "줄 수가 $lines 여야 한다: $OUT"
+}
+t_harness_jobs_values() { # 0, 글자, 음수는 exit 2 와 이유, 빈 값은 1 과 같다
+  local v
+  for v in 0 x -1; do
+    SELF_JOBS=$v self_run "$CHEAP"; expect_rc 2
+    [ -z "$OUT" ] || bad "stdout 이 비어야 한다: $OUT"
+    [ "$ERR" = "JOBS 는 1 이상의 정수여야 한다: '$v'" ] || bad "JOBS='$v' 의 stderr: $ERR"
+  done
+  SELF_JOBS='' self_run "$CHEAP"; expect_rc 0; expect_last "pass 3 fail 0"
+}
+t_harness_jobs_more_than_cases() { # 빈 조각이 있어도 통과한다
+  SELF_JOBS=5 self_run '^mut (killed|survived)$'; expect_rc 0; [ -z "$ERR" ] || bad "stderr: $ERR"; expect_last "pass 2 fail 0"
+}
+t_harness_jobs_only_errors() { # 맞는 것이 없거나 ONLY 가 틀리면 차례 실행과 같은 exit code, stderr 다
+  local only rc err
+  for only in '^맞는-경우-없음$' '('; do
+    self_run "$only"; rc=$RC err=$ERR; expect_rc 1
+    SELF_JOBS=2 self_run "$only"
+    expect_rc "$rc"; [ -z "$OUT" ] || bad "stdout 이 비어야 한다: $OUT"
+    [ "$ERR" = "$err" ] || bad "stderr 가 차례 실행과 다르다: $(printf '%s\n' "$ERR" | tail -2)"
+  done
+}
+expect_broken_shards() { # <stderr 에 있어야 할 글> -- probe 사본이 0 이 아닌 값과 이유로 끝난다
+  mkdir -p "$ROOT/broken-tmp"
+  TMPDIR=$ROOT/broken-tmp SELF_HARNESS=$PROBE_CP SELF_JOBS=2 self_run "$PROBE"
+  expect_rc 1; expect_no_total; expect_err "$1"
+  rm -rf "$ROOT/broken-tmp"
+}
+t_harness_jobs_dead_shard() { probe_harness 'kill -9 $$'; expect_broken_shards 'JOBS: 조각 0 이 끝까지 돌지 못했다(exit 137)'; }
+t_harness_jobs_missed_case() { probe_harness 'SHARD_N=1000000'; expect_broken_shards 'JOBS: 고른 경우 3 개 가운데 2 개만 돌았다'; }
+t_harness_jobs_term() { # 부모가 TERM 을 받으면 조각과 그 자손이 끝나고 임시 디렉터리가 남지 않는다
+  local d=$ROOT/term p i pid procs
+  probe_harness "timeout 30 sh -c 'echo \$\$ >> $d/pids; exec sleep 30'"
+  rm -rf "$d"; jobs_start "$d" '^probe' "$PROBE_CP"; p=$!
+  for i in $(seq 200); do [ "$(cat "$d/pids" 2>/dev/null | wc -l)" -ge 2 ] && break; sleep 0.05; done
+  [ "$(cat "$d/pids" 2>/dev/null | wc -l)" = 2 ] || bad "두 조각이 probe 에 닿지 않았다: $(cat "$d/out")"
+  kill -TERM "$p"; wait "$p"; RC=$?
+  expect_rc 143
+  for pid in $(cat "$d/pids" 2>/dev/null); do
+    for i in $(seq 40); do kill -0 "$pid" 2>/dev/null || break; sleep 0.05; done
+    ! kill -0 "$pid" 2>/dev/null || { bad "조각의 자손 $pid 이 남았다"; kill "$pid" 2>/dev/null; }
+  done
+  procs=$(ps -A -o args=)
+  case $procs in *"$PROBE_CP"*) bad "조각이 남았다" ;; esac
+  [ -z "$(ls -A "$d/tmp")" ] || bad "임시 디렉터리가 남았다: $(ls -A "$d/tmp")"
+}
+# <디렉터리> <probe 본문> <신호> <대상: parent|group> <exit code> [again] -- JOBS=2 로 띄우고 두 조각이 probe 에 닿으면 신호를 보낸다(again 이면 정리하는 동안에도 거듭 보낸다). 끝났을 때 자손도 임시 디렉터리도 없다
+signal_probe() {
+  local d=$1 p i t rc
+  probe_harness "$2"
+  rm -rf "$d"; mkdir -p "$d/tmp"
+  env -u MUTATE HARNESS_INNER=1 ONLY='^probe' JOBS=2 TMPDIR="$d/tmp" perl -e 'setpgrp(0, 0); $SIG{$_} = "DEFAULT" for qw(HUP INT); exec @ARGV' bash "$PROBE_CP" >"$d/out" 2>&1 & p=$!
+  for i in $(seq 600); do [ "$(cat "$d/pids" 2>/dev/null | wc -l)" -ge 2 ] && break; sleep 0.05; done
+  [ "$(cat "$d/pids" 2>/dev/null | wc -l)" -ge 2 ] || bad "$3 $4: 두 조각이 probe 에 닿지 않았다: $(cat "$d/out")"
+  t=$p; [ "$4" = parent ] || t=-$p
+  kill -"$3" -- "$t"
+  [ -z "${6:-}" ] || for i in 1 2 3 4 5 6 7 8; do sleep 0.05; kill -"$3" -- "$t" 2>/dev/null; done
+  wait "$p"; rc=$?
+  [ $rc = "$5" ] || bad "$3 $4: exit $5 이어야 하는데 $rc"
+  for i in $(cat "$d/pids"); do ! kill -0 "$i" 2>/dev/null || { bad "$3 $4: 자손 $i 이 남았다"; kill "$i"; }; done
+  sleep 1   # 늦게 쓰는 자손이 있으면 디렉터리가 되살아난다
+  [ -z "$(ls -A "$d/tmp")" ] || bad "$3 $4: 임시 디렉터리가 남았다: $(ls -A "$d/tmp" | tr '\n' ' ')"
+}
+t_harness_jobs_signals() { # 터미널의 Ctrl-C(그룹), timeout(그룹 TERM), 부모만
+  local d=$ROOT/sig big
+  big='mkdir "$ROOT/big" && (cd "$ROOT/big" && seq 20000 | xargs touch); '
+  signal_probe "$d" "$big echo \$\$ >> $d/pids; timeout 30 sleep 30" INT group 130
+  signal_probe "$d" "$big echo \$\$ >> $d/pids; timeout 30 sleep 30" TERM group 143
+  signal_probe "$d" "$big echo \$\$ >> $d/pids; timeout 30 sleep 30" INT group 130 again
+  signal_probe "$d" "echo \$\$ >> $d/pids; timeout 30 sleep 30" INT parent 130
+  signal_probe "$d" "echo \$\$ >> $d/pids; timeout 30 sleep 30" HUP parent 129
+}
+t_harness_jobs_early_signal() { # 조각을 띄운 직후, 그 pid 를 적기 전에 신호가 와도 그 조각을 끝낸다
+  local s=$SECONDS
+  probe_harness 'sleep 30'
+  sed 's/^    SHARD_PIDS\[i\]=\$!$/    [ $i = 0 ] || kill -TERM $$\n&/' "$PROBE_CP" > "$PROBE_CP.early"
+  SELF_HARNESS=$PROBE_CP.early SELF_JOBS=2 self_run '^probe'
+  expect_rc 143
+  [ $((SECONDS - s)) -lt 20 ] || bad "조각이 끝까지 돌 때까지 기다렸다: $((SECONDS - s))초"
+}
+t_harness_jobs_late_writer() { # TERM 을 받고 정리하며 파일을 쓰는 자손에게 TERM 을 거듭 보내지 않는다
+  local d=$ROOT/late
+  signal_probe "$d" "R=\$ROOT timeout 30 sh -c 'trap \"sleep 0.3; mkdir -p \\\$R/late; echo >> $d/done; exit\" TERM; echo \$\$ >> $d/pids; sleep 30 & wait'" TERM parent 143
+  [ "$(cat "$d/done" 2>/dev/null | wc -l)" = 2 ] || bad "자손이 정리를 마치지 못했다"
+}
+t_harness_jobs_orphan() { # 부모가 먼저 죽어 ppid 로는 닿지 않는 자손도 끝낸다
+  local d=$ROOT/orphan; signal_probe "$d" "( sh -c 'echo \$\$ >> $d/pids; exec sleep 30' & ); sleep 30" TERM parent 143
+}
+t_harness_jobs_stubborn() { # TERM 을 무시하는 자손은 KILL 로 끝낸다. 30초를 다 기다리지 않는다
+  local d=$ROOT/stubborn s=$SECONDS; signal_probe "$d" "sh -c 'trap \"\" TERM; echo \$\$ >> $d/pids; sleep 30; :'" TERM parent 143
+  [ $((SECONDS - s)) -lt 25 ] || bad "KILL 하지 않고 기다렸다: $((SECONDS - s))초"
+}
+t_harness_jobs_fail_counted() { # 조각의 FAIL, stderr 가 부모의 판정, 출력에 든다
+  probe_harness 'echo probe-err >&2; bad probe'
+  SELF_HARNESS=$PROBE_CP SELF_JOBS=2 self_run '^probe a$|^mut killed$'
+  expect_rc 1; expect_has 'FAIL probe a: probe'; expect_last "pass 1 fail 1"; expect_err probe-err
+}
+t_harness_jobs_int() { # 뒤에서 띄운 실행도 조각은 SIGINT 를 받아 mut int 를 건너뛰지 않는다
+  local d=$ROOT/bg
+  rm -rf "$d"; jobs_start "$d" '^mut int$' "${BASH_SOURCE[0]}"
+  wait $!; RC=$?; OUT=$(cat "$d/out")
+  expect_rc 0; expect_has 'PASS mut int'; expect_not 'SKIP INT'
+}
+t_harness_jobs_inner_env() { # 바깥의 JOBS, 조각 번호는 안쪽 실행에 새지 않는다
+  JOBS=x self_run '^mut killed$'; expect_rc 0; expect_last "pass 1 fail 0"
+  probe_harness 'bad probe'; OUT=$(env -u JOBS HARNESS_INNER=1 HARNESS_SHARD="9 0 1 /dev/null" ONLY='^probe a$' bash "$PROBE_CP"; echo "rc=$?"); expect_last 'rc=1'; expect_has 'pass 0 fail 1'
+  JOBS=x t_missing_case_fn
 }
 
 # ---- 옵션 값
@@ -1785,15 +1937,76 @@ tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_or
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_label_read_failure preflight_unreadable_repo preflight_named_labels preflight_query_boundaries preflight_map_fails_before_pipeline
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
-frontier_body_others_skip frontier_body_resolved frontier_body_fail value_missing value_empty missing_case_fn'
-ran=0
+frontier_body_others_skip frontier_body_resolved frontier_body_fail value_missing value_empty missing_case_fn
+harness_jobs_same harness_jobs_values harness_jobs_more_than_cases harness_jobs_only_errors harness_jobs_dead_shard harness_jobs_missed_case harness_jobs_term harness_jobs_signals harness_jobs_early_signal harness_jobs_late_writer harness_jobs_orphan harness_jobs_stubborn harness_jobs_fail_counted harness_jobs_int harness_jobs_inner_env'
+shard_takes() { [ -z "$SHARD_I" ] || [ $((SHARD_SEQ++ % SHARD_N)) = "$SHARD_I" ]; }  # 고른 경우마다 한 번 부른다
+shards_kill() { # 조각과 그 자손이 하나도 없을 때까지 끝낸다. 조각은 제 프로세스 그룹의 우두머리라, 부모가 먼저 죽은 자손도 그룹으로 찾는다.
+  # TERM 은 프로세스마다 한 번만 보낸다(거듭 보내면 자손의 trap 이 끝없이 다시 돈다). 5초 넘게 버티면 KILL
+  # $! 는 띄웠지만 아직 SHARD_PIDS 에 적지 못한 조각이다
+  local seen="${SHARD_PIDS[*]-} ${!-}" sent=" " live new p n=0
+  while [ -n "$seen" ]; do
+    live=$(ps -A -o pid=,ppid=,pgid=,stat= | awk -v p="$seen" 'BEGIN { split(p, a, " "); for (i in a) up[a[i]] = 1 }
+      { pid[NR] = $1; pp[NR] = $2; pg[NR] = $3; st[NR] = $4 }
+      END { do { more = 0; for (i = 1; i <= NR; i++) if (!(pid[i] in up) && (pp[i] in up || pg[i] in up)) more = up[pid[i]] = 1 } while (more)
+        for (i = 1; i <= NR; i++) if (pid[i] in up && st[i] !~ /^Z/) printf "%s ", pid[i] }')
+    [ -n "$live" ] || break
+    new=''; for p in $live; do case $sent in *" $p "*) ;; *) new="$new $p" ;; esac; done
+    seen="$seen $live" sent="$sent$new " n=$((n + 1))
+    # shellcheck disable=SC2086  # pid 목록을 낱낱의 인자로 넘긴다
+    if [ $n -ge 100 ]; then kill -KILL $live 2>/dev/null; elif [ -n "$new" ]; then kill -TERM $new 2>/dev/null; fi
+    sleep 0.05
+  done
+  wait
+}
+# 조각의 임시 디렉터리는 부모의 것 안에 두어 부모가 한 번에 지운다. 뒤에서 띄운 셸은 SIGINT, SIGQUIT 를 무시한 채 시작하고 bash 는 그것을 되살리지 못한다. 그래서 perl 이 되살리고 bash 로 바뀐다.
+run_shards() {
+  local i s
+  # 정리하는 동안 온 신호는 무시한다(rm 도 물려받는다). 조각은 다른 그룹이라 터미널이 닫힐 때의 HUP 도 부모가 전한다
+  # shellcheck disable=SC2064  # s 는 지금 펼친다
+  for s in HUP:129 INT:130 TERM:143; do trap "trap '' HUP INT TERM; shards_kill; exit ${s#*:}" "${s%:*}"; done
+  for ((i = 0; i < JOBS_N; i++)); do
+    mkdir "$ROOT/shard_$i"
+    env -u JOBS HARNESS_SHARD="$$ $i $JOBS_N $ROOT/shard_$i.tally" TMPDIR="$ROOT/shard_$i" perl -e 'setpgrp(0, 0); $SIG{INT}="DEFAULT"; $SIG{QUIT}="DEFAULT"; exec @ARGV' \
+      "$BASH" "${BASH_SOURCE[0]}" >"$ROOT/shard_$i.out" 2>"$ROOT/shard_$i.err" &
+    SHARD_PIDS[i]=$!
+  done
+}
+collect_shards() { # <고른 경우 수> -- 조각의 출력을 조각 순서로 내고 PASS, FAIL 을 더한다. 조각이 죽었거나 돈 수가 모자라면 1
+  local i rc ran p f total=0 broken=0
+  for ((i = 0; i < JOBS_N; i++)); do
+    wait "${SHARD_PIDS[i]}"; rc=$?
+    unset "SHARD_PIDS[i]"
+    cat "$ROOT/shard_$i.out"; cat "$ROOT/shard_$i.err" >&2
+    if [ $rc = 0 ] && [ -f "$ROOT/shard_$i.tally" ]; then
+      read -r ran p f < "$ROOT/shard_$i.tally"
+      total=$((total + ran)) PASS=$((PASS + p)) FAIL=$((FAIL + f))
+    else
+      echo "JOBS: 조각 $i 이 끝까지 돌지 못했다(exit $rc)" >&2; broken=1
+    fi
+  done
+  [ "$total" = "$1" ] || { echo "JOBS: 고른 경우 $1 개 가운데 $total 개만 돌았다" >&2; broken=1; }
+  [ $broken = 0 ]
+}
+
+selected=()
 for c in $CASES; do
-  label=${c//_/ }
-  if [ -n "${ONLY:-}" ] && ! printf '%s\n' "$label" | grep -E -- "$ONLY" >/dev/null; then continue; fi
-  CASE=$label BAD=0 ran=$((ran + 1))
-  if declare -F "t_$c" >/dev/null; then "t_$c"; else bad "t_$c 함수가 없다"; fi
-  if [ $BAD = 0 ]; then PASS=$((PASS + 1)); echo "PASS $label"; else FAIL=$((FAIL + 1)); fi
+  if [ -n "${ONLY:-}" ] && ! printf '%s\n' "${c//_/ }" | grep -E -- "$ONLY" >/dev/null; then continue; fi
+  selected+=("$c")
 done
-[ $ran -gt 0 ] || { echo "ONLY='${ONLY:-}' 에 맞는 경우가 없다" >&2; exit 1; }
+[ ${#selected[@]} -gt 0 ] || { echo "ONLY='${ONLY:-}' 에 맞는 경우가 없다" >&2; exit 1; }
+if [ -z "$SHARD_I" ] && [ "$JOBS_N" -gt 1 ]; then
+  run_shards
+  collect_shards ${#selected[@]} || exit 1
+else
+  ran=0
+  for c in "${selected[@]}"; do
+    shard_takes || continue
+    label=${c//_/ }
+    CASE=$label BAD=0 ran=$((ran + 1))
+    if declare -F "t_$c" >/dev/null; then "t_$c"; else bad "t_$c 함수가 없다"; fi
+    if [ $BAD = 0 ]; then PASS=$((PASS + 1)); echo "PASS $label"; else FAIL=$((FAIL + 1)); fi
+  done
+  if [ -n "$SHARD_I" ]; then echo "$ran $PASS $FAIL" > "$SHARD_TALLY"; exit 0; fi
+fi
 echo "pass $PASS fail $FAIL"
 [ $FAIL = 0 ]

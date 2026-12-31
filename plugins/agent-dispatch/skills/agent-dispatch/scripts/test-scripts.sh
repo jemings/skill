@@ -11,6 +11,7 @@
 #                                                        MUTANT KILLED(exit 0), 없으면 MUTANT SURVIVED(exit 1), 변이 오류, 무변경, 돈 경우 없음은 exit 2
 #                                                        대상은 wait-prs.sh, in-flight.sh, opencode-state.py, omp-state.py, preflight.sh 와 정적 검사가 읽는 문서
 #                                                        (SKILL.md, references/<이름>.md)다. 식은 줄마다 걸린다
+#   JOBS=8 bash .../test-scripts.sh                      경우를 8개 프로세스로 나눠 동시에 돈다(1 이상의 정수, 기본 1). ONLY, MUTATE 와 함께 쓴다
 #
 # 경우를 더하는 법:
 #   1. case_<이름>() 함수를 쓴다. 안에서 run_script 로 스크립트를 돌리고 OUT/ERR/RC 를 expect_* 로 대조한다.
@@ -37,6 +38,15 @@ trap 'kill ${PEER_PIDS[@]+"${PEER_PIDS[@]}"} 2>/dev/null; rm -rf "$TMP"' EXIT
 STUB_BIN=$TMP/bin
 STUB_DATA=$TMP/data
 mkdir -p "$STUB_BIN" "$STUB_DATA"
+
+JOBS_N=${JOBS:-1}
+case $JOBS_N in *[!0-9]*) JOBS_N=0 ;; esac
+JOBS_N=$((10#$JOBS_N))
+[ "$JOBS_N" -ge 1 ] || { echo "JOBS 는 1 이상의 정수여야 한다: '$JOBS'" >&2; exit 2; }
+SHARD_I='' SHARD_N=1 SHARD_TALLY='' SHARD_SEQ=0 SHARD_RAN=0 SHARD_PIDS=()
+# 조각 번호는 띄운 부모가 적은 것만 읽는다(밖에서 새어 든 값이면 합계 없이 끝나 거짓 초록이 된다)
+case ${HARNESS_SHARD:-} in "$PPID "*) read -r _ SHARD_I SHARD_N SHARD_TALLY <<<"$HARNESS_SHARD" ;; esac
+unset HARNESS_SHARD
 
 # MUTATE='<스크립트 이름>:<perl 식>' -- 스크립트와 문서를 $TMP 로 복사하고 대상 사본에만 perl 식을 건다. 원본은 건드리지 않는다.
 # 정적 검사와 docker 경로도 WAIT/FLIGHT 를 거치므로 사본을 본다($TMP 는 컨테이너에 마운트된다).
@@ -3709,13 +3719,14 @@ STUB
 }
 # HARNESS_INNER 는 안쪽 실행의 표시다: 안쪽에서 이 절의 경우가 돌면 끝없이 불러 대지 않고 바로 실패한다.
 run_self() { # <ONLY|빈 문자열> [<MUTATE>]
-  local -a e=(-u ONLY -u MUTATE HARNESS_INNER=1)
+  local -a e=(-u ONLY -u MUTATE -u JOBS -u HARNESS_SHARD HARNESS_INNER=1)
   OUT='' ERR='' RC=0
   if [ -n "${HARNESS_INNER:-}" ]; then bad "안쪽 실행에서 하네스 자신을 다시 불렀다(ONLY 가 이 절의 경우를 거르지 못했다)"; return; fi
   [ -z "${SELF_DOCKER:-}" ] || { make_docker_stub "$SELF_DOCKER"; e+=("PATH=$TMP/dstub_$SELF_DOCKER:$PATH"); }
   [ -n "$1" ] && e+=("ONLY=$1")
   [ -n "${2:-}" ] && e+=("MUTATE=$2")
-  env "${e[@]}" timeout 600 bash "$SCRIPTS/test-scripts.sh" >"$TMP/self_so" 2>"$TMP/self_se" || RC=$?
+  [ -z "${SELF_JOBS+x}" ] || e+=("JOBS=$SELF_JOBS")
+  env "${e[@]}" timeout 600 bash "${SELF_HARNESS:-$SCRIPTS/test-scripts.sh}" >"$TMP/self_so" 2>"$TMP/self_se" || RC=$?
   OUT=$(cat "$TMP/self_so"); ERR=$(cat "$TMP/self_se")
 }
 count_lines() { printf '%s\n' "$OUT" | grep -c "$1" || true; }  # OUT 에서 정규식(BRE)에 맞는 줄 수
@@ -3837,10 +3848,168 @@ case_mutate_meta_inherit() { # 하네스 자신의 안쪽 실행은 바깥 MUTAT
   expect_out_has '1 passed, 0 failed, 0 skipped'
 }
 
+# ---- 하네스 자신: JOBS
+THREE='^(bash:3\.2 )?wait-prs 7 -> (CONFLICTING|MERGED|CLOSED) 7$'   # 네이티브 셋과 bash:3.2 하나
+PROBE='^probe$|^wait-prs 7 -> (MERGED|CLOSED) 7$'
+WAIT_KILL='wait-prs.sh:s/events\+=\("CONFLICTING \$n"\)/events+=("XCONFLICTING \$n")/'
+verdict_set() { printf '%s\n' "$OUT" | grep -E '^(PASS|FAIL|SKIP) ' | sort; }
+last_line() { printf '%s\n' "$OUT" | tail -n 1; }
+expect_no_verdict_line() { case $OUT in *MUTANT*|*' passed, '*) bad "판정, 합계 줄이 없어야 한다: '$OUT'" ;; esac; }
+# 원본 하네스의 사본에 <본문> 을 도는 경우 'probe', 'probe 2' 를 CASES 맨 앞에 끼운다. 사본의 경로는 PROBE_CP 다.
+probe_harness() { # <본문>
+  PROBE_CP=$TMP/probe-harness.sh
+  B=$1 S=$SCRIPTS awk '/^SCRIPTS=/ { print "SCRIPTS=" ENVIRON["S"]; next }
+    /^CASES=\($/ { print "case_probe() { " ENVIRON["B"] "; }"; print; print "  '\''probe:case_probe'\''"; print "  '\''probe 2:case_probe'\''"; next } { print }' "${BASH_SOURCE[0]}" > "$PROBE_CP"
+}
+# 사본을 뒤에서(SIGINT 를 무시한 채) 띄운다. 출력은 <디렉터리>/out, 임시 파일은 <디렉터리>/tmp 다.
+probe_start() { # <디렉터리> <ONLY>
+  mkdir -p "$1/tmp"
+  env -u MUTATE -u HARNESS_SHARD HARNESS_INNER=1 ONLY="$2" JOBS=2 TMPDIR="$1/tmp" bash "$PROBE_CP" >"$1/out" 2>&1 &
+}
+
+case_jobs_same_as_sequential() { # PASS/SKIP 라벨 집합, 마지막 줄, 줄 수가 JOBS 없는 실행과 같고 SKIP 줄은 한 번이다
+  local d set last lines
+  for d in fake none; do
+    SELF_DOCKER=$d run_self "$THREE"; expect_rc 0
+    set=$(verdict_set) last=$(last_line) lines=$(count_lines '')
+    SELF_JOBS=3 SELF_DOCKER=$d run_self "$THREE"; expect_rc 0; expect_err_empty
+    [ "$(verdict_set)" = "$set" ] || bad "$d: 라벨 집합이 '$set' 이어야 하는데 '$(verdict_set)'"
+    [ "$(last_line)" = "$last" ] || bad "$d: 마지막 줄이 '$last' 여야 하는데 '$(last_line)'"
+    [ "$(count_lines '')" = "$lines" ] || bad "$d: 줄 수가 $lines 여야 한다: '$OUT'"
+  done
+}
+case_jobs_values() { # 0, 글자, 음수는 exit 2 와 이유, 빈 값은 1 과 같다
+  local v
+  for v in 0 x -1; do
+    SELF_JOBS=$v run_self "$ONE"
+    expect_rc 2; expect_out_empty
+    [ "$ERR" = "JOBS 는 1 이상의 정수여야 한다: '$v'" ] || bad "JOBS='$v' 의 stderr: '$ERR'"
+  done
+  SELF_JOBS='' run_self "$ONE"; expect_rc 0; expect_err_empty; expect_out_has '1 passed, 0 failed, 0 skipped'
+}
+case_jobs_more_than_cases() { # 빈 조각이 있어도 통과한다
+  SELF_JOBS=5 run_self '^wait-prs 7 -> (MERGED|CLOSED) 7$'
+  expect_rc 0; expect_err_empty; expect_out_has '2 passed, 0 failed, 0 skipped'
+}
+case_jobs_validation_errors() { # ONLY, MUTATE 의 오류는 조각을 띄우기 전에 차례 실행과 같은 exit code, stderr 로 한 번 난다
+  local c only m rc err
+  for c in '(|' "$ONE|in-flight.sh" "$ONE|in-flight.sh:s/(/x/" "$ONE|in-flight.sh:s/이_글은_스크립트에_없다/x/" '^맞는-경우-없음$|' '^맞는-경우-없음$|in-flight.sh:s/FREE/XFREE/'; do
+    case $c in "$ONE|"*) only=$ONE m=${c#"$ONE|"} ;; *) only=${c%%|*} m=${c#*|} ;; esac
+    run_self "$only" "$m"; rc=$RC err=$ERR
+    [ "$rc" != 0 ] && [ -n "$err" ] || bad "차례 실행이 오류가 아니다($c): exit $rc"
+    SELF_JOBS=2 run_self "$only" "$m"
+    [ "$RC" = "$rc" ] || bad "$c: exit $rc 여야 하는데 $RC"
+    [ "$ERR" = "$err" ] || bad "$c: stderr 가 '$err' 여야 하는데 '$ERR'"
+    expect_out_empty
+  done
+}
+case_jobs_mutant_verdict() { # MUTANT 판정은 부모가 한 번 낸다
+  local pat='^wait-prs 7 -> (CONFLICTING|MERGED|CLOSED) 7$'
+  SELF_JOBS=2 run_self "$pat" "$WAIT_KILL"
+  expect_rc 0; [ "$(count_lines '^MUTANT KILLED')" = 1 ] && [ "$(count_lines 'MUTANT')" = 1 ] || bad "MUTANT KILLED 가 한 번이어야 한다: '$OUT'"
+  expect_out_has '2 passed, 1 failed, 0 skipped'
+  SELF_JOBS=2 run_self "$pat" 'in-flight.sh:s/$/ x/ if $. == 2'
+  expect_rc 1; [ "$(count_lines '^MUTANT SURVIVED')" = 1 ] && [ "$(count_lines 'MUTANT')" = 1 ] || bad "MUTANT SURVIVED 가 한 번이어야 한다: '$OUT'"
+  expect_out_has '3 passed, 0 failed, 0 skipped'
+}
+expect_broken_shards() { # <stderr 에 있어야 할 글> -- probe 사본이 0 이 아닌 값과 이유로 끝나고, MUTATE 면 exit 2 다
+  mkdir -p "$TMP/broken-tmp"
+  TMPDIR=$TMP/broken-tmp SELF_HARNESS=$PROBE_CP SELF_JOBS=2 run_self "$PROBE"
+  expect_rc 1; expect_no_verdict_line
+  case $ERR in *"$1"*) ;; *) bad "stderr 에 '$1' 이 없다: '$ERR'" ;; esac
+  TMPDIR=$TMP/broken-tmp SELF_HARNESS=$PROBE_CP SELF_JOBS=2 run_self "$PROBE|^wait-prs 7 -> CONFLICTING 7$" "$WAIT_KILL"
+  expect_rc 2; expect_no_verdict_line
+  rm -rf "$TMP/broken-tmp"
+}
+case_jobs_dead_shard() { probe_harness 'kill -9 $$'; expect_broken_shards 'JOBS: 조각 0 이 끝까지 돌지 못했다(exit 137)'; }
+case_jobs_missed_case() { probe_harness 'SHARD_N=1000000'; expect_broken_shards '개만 돌았다'; }
+case_jobs_term() { # 부모가 TERM 을 받으면 조각과 그 자손이 끝나고 임시 디렉터리가 남지 않는다
+  local d=$TMP/term p i pid
+  probe_harness "timeout 30 sh -c 'echo \$\$ >> $d/pids; exec sleep 30'"
+  rm -rf "$d"; probe_start "$d" '^probe'; p=$!
+  for i in $(seq 200); do [ "$(cat "$d/pids" 2>/dev/null | wc -l)" -ge 2 ] && break; sleep 0.05; done
+  [ "$(cat "$d/pids" 2>/dev/null | wc -l)" = 2 ] || bad "두 조각이 probe 에 닿지 않았다: $(cat "$d/out")"
+  kill -TERM "$p"; wait "$p"; RC=$?
+  [ "$RC" = 143 ] || bad "exit 143 이어야 하는데 $RC"
+  for pid in $(cat "$d/pids" 2>/dev/null); do
+    for i in $(seq 40); do kill -0 "$pid" 2>/dev/null || break; sleep 0.05; done
+    ! kill -0 "$pid" 2>/dev/null || { bad "조각의 자손 $pid 이 남았다"; kill "$pid" 2>/dev/null; }
+  done
+  local procs; procs=$(ps -A -o args=)
+  case $procs in *"$PROBE_CP"*) bad "조각이 남았다" ;; esac
+  [ -z "$(ls -A "$d/tmp")" ] || bad "임시 디렉터리가 남았다: $(ls -A "$d/tmp")"
+}
+# <디렉터리> <probe 본문> <신호> <대상: parent|group> <exit code> [again] -- JOBS=2 로 띄우고 두 조각이 probe 에 닿으면 신호를 보낸다(again 이면 정리하는 동안에도 거듭 보낸다). 끝났을 때 자손도 임시 디렉터리도 없다
+signal_probe() {
+  local d=$1 p i t rc
+  probe_harness "$2"
+  rm -rf "$d"; mkdir -p "$d/tmp"
+  env -u MUTATE HARNESS_INNER=1 ONLY='^probe' JOBS=2 TMPDIR="$d/tmp" perl -e 'setpgrp(0, 0); $SIG{$_} = "DEFAULT" for qw(HUP INT); exec @ARGV' bash "$PROBE_CP" >"$d/out" 2>&1 & p=$!
+  for i in $(seq 600); do [ "$(cat "$d/pids" 2>/dev/null | wc -l)" -ge 2 ] && break; sleep 0.05; done
+  [ "$(cat "$d/pids" 2>/dev/null | wc -l)" -ge 2 ] || bad "$3 $4: 두 조각이 probe 에 닿지 않았다: $(cat "$d/out")"
+  t=$p; [ "$4" = parent ] || t=-$p
+  kill -"$3" -- "$t"
+  [ -z "${6:-}" ] || for i in 1 2 3 4 5 6 7 8; do sleep 0.05; kill -"$3" -- "$t" 2>/dev/null; done
+  wait "$p"; rc=$?
+  [ $rc = "$5" ] || bad "$3 $4: exit $5 이어야 하는데 $rc"
+  for i in $(cat "$d/pids"); do ! kill -0 "$i" 2>/dev/null || { bad "$3 $4: 자손 $i 이 남았다"; kill "$i"; }; done
+  sleep 1   # 늦게 쓰는 자손이 있으면 디렉터리가 되살아난다
+  [ -z "$(ls -A "$d/tmp")" ] || bad "$3 $4: 임시 디렉터리가 남았다: $(ls -A "$d/tmp" | tr '\n' ' ')"
+}
+case_jobs_signals() { # 터미널의 Ctrl-C(그룹), timeout(그룹 TERM), 부모만
+  local d=$TMP/sig big
+  big='mkdir "$TMP/big" && (cd "$TMP/big" && seq 20000 | xargs touch); '
+  signal_probe "$d" "$big echo \$\$ >> $d/pids; timeout 30 sleep 30" INT group 130
+  signal_probe "$d" "$big echo \$\$ >> $d/pids; timeout 30 sleep 30" TERM group 143
+  signal_probe "$d" "$big echo \$\$ >> $d/pids; timeout 30 sleep 30" INT group 130 again
+  signal_probe "$d" "echo \$\$ >> $d/pids; timeout 30 sleep 30" INT parent 130
+  signal_probe "$d" "echo \$\$ >> $d/pids; timeout 30 sleep 30" HUP parent 129
+}
+case_jobs_early_signal() { # 조각을 띄운 직후, 그 pid 를 적기 전에 신호가 와도 그 조각을 끝낸다
+  local s=$SECONDS
+  probe_harness 'sleep 30'
+  sed 's/^    SHARD_PIDS\[i\]=\$!$/    [ $i = 0 ] || kill -TERM $$\n&/' "$PROBE_CP" > "$PROBE_CP.early"
+  SELF_HARNESS=$PROBE_CP.early SELF_JOBS=2 run_self '^probe'
+  expect_rc 143
+  [ $((SECONDS - s)) -lt 20 ] || bad "조각이 끝까지 돌 때까지 기다렸다: $((SECONDS - s))초"
+}
+case_jobs_late_writer() { # TERM 을 받고 정리하며 파일을 쓰는 자손에게 TERM 을 거듭 보내지 않는다
+  local d=$TMP/late
+  signal_probe "$d" "R=\$TMP timeout 30 sh -c 'trap \"sleep 0.3; mkdir -p \\\$R/late; echo >> $d/done; exit\" TERM; echo \$\$ >> $d/pids; sleep 30 & wait'" TERM parent 143
+  [ "$(cat "$d/done" 2>/dev/null | wc -l)" = 2 ] || bad "자손이 정리를 마치지 못했다"
+}
+case_jobs_orphan() { # 부모가 먼저 죽어 ppid 로는 닿지 않는 자손도 끝낸다
+  local d=$TMP/orphan; signal_probe "$d" "( sh -c 'echo \$\$ >> $d/pids; exec sleep 30' & ); sleep 30" TERM parent 143
+}
+case_jobs_stubborn() { # TERM 을 무시하는 자손은 KILL 로 끝낸다. 30초를 다 기다리지 않는다
+  local d=$TMP/stubborn s=$SECONDS; signal_probe "$d" "sh -c 'trap \"\" TERM; echo \$\$ >> $d/pids; sleep 30; :'" TERM parent 143
+  [ $((SECONDS - s)) -lt 25 ] || bad "KILL 하지 않고 기다렸다: $((SECONDS - s))초"
+}
+case_jobs_skip_counted() { # 조각의 SKIP, stderr 가 부모의 합계, 출력에 든다
+  probe_harness 'echo probe-err >&2; SKIP=$((SKIP + 1)); printf "SKIP probe: %s\n" "$CASE"'
+  SELF_HARNESS=$PROBE_CP SELF_JOBS=2 run_self '^probe'
+  expect_rc 0; expect_out_has '0 passed, 0 failed, 2 skipped'
+  case $ERR in *probe-err*) ;; *) bad "조각의 stderr 가 없다: '$ERR'" ;; esac
+}
+case_jobs_background_int() { # 뒤에서 띄운 실행도 조각은 SIGINT 를 받는다
+  local d=$TMP/bg
+  probe_harness "case \$(trap -p INT) in *\"''\"*) bad 'INT 가 무시된 채다' ;; esac"
+  rm -rf "$d"; probe_start "$d" '^probe$'
+  wait $!; RC=$?; OUT=$(cat "$d/out")
+  expect_rc 0; expect_out_has 'PASS probe'
+}
+case_jobs_inner_env() { # 바깥의 JOBS, 조각 번호는 안쪽 실행에 새지 않는다
+  JOBS=x run_self "$ONE"
+  expect_rc 0; expect_out_has '1 passed, 0 failed, 0 skipped'
+  JOBS=x case_missing_case_fn
+  probe_harness 'bad probe'; OUT=$(env -u JOBS -u MUTATE HARNESS_INNER=1 HARNESS_SHARD="9 0 1 /dev/null" ONLY='^probe$' bash "$PROBE_CP"; echo "rc=$?")
+  expect_out_has '0 passed, 1 failed, 0 skipped'; expect_out_has 'rc=1'
+}
+
 # ---- 실행 ----
 run_case() { # <표시 이름> <함수> [인자...] -- 경우가 SKIP 을 올리면(그 줄은 경우가 낸다) PASS 로 세지 않는다
   local label=$1 skipped=$SKIP; shift
-  CASE=$label BAD=0
+  CASE=$label BAD=0 SHARD_RAN=$((SHARD_RAN + 1))
   rm -rf "$STUB_DATA"; mkdir -p "$STUB_DATA"   # 앞 경우의 fixture 가 남지 않게
   if declare -F "$1" >/dev/null; then "$@"; else bad "$1 함수가 없다"; fi
   if [ $BAD != 0 ]; then FAIL=$((FAIL + 1)); elif [ "$SKIP" = "$skipped" ]; then PASS=$((PASS + 1)); printf 'PASS %s\n' "$label"; fi
@@ -3850,7 +4019,7 @@ run_case() { # <표시 이름> <함수> [인자...] -- 경우가 SKIP 을 올리
 case_missing_case_fn() {
   local cp=$STUB_DATA/../self.sh
   sed -e "s|^SCRIPTS=.*|SCRIPTS=$SCRIPTS|" -e "s|^CASES=(\$|&\n  'no such case:case_no_such_fn native'|" "${BASH_SOURCE[0]}" > "$cp"
-  run_nested=$(env -u MUTATE -u HARNESS_INNER ONLY='^no such case$' bash "$cp" 2>&1); local rc=$?
+  run_nested=$(env -u MUTATE -u JOBS -u HARNESS_SHARD -u HARNESS_INNER ONLY='^no such case$' bash "$cp" 2>&1); local rc=$?
   [ "$rc" = 1 ] || bad "exit 1 이어야 하는데 $rc ($run_nested)"
   case $run_nested in *'FAIL no such case: case_no_such_fn 함수가 없다'*) ;; *) bad "FAIL 줄이 없다: $run_nested" ;; esac
   case $run_nested in *'PASS no such case'*) bad "PASS 로 셌다: $run_nested" ;; esac
@@ -4113,6 +4282,22 @@ CASES=(
   'MUTATE 일 때 ONLY 에 맞는 것이 없으면 exit 2:case_mutate_no_match'
   'MUTATE 가 하네스 자신의 안쪽 실행에 새지 않는다:case_mutate_meta_inherit'
   'ONLY 가 올바른 ERE 가 아니면 exit 2 와 이유:case_only_bad_ere'
+  'JOBS 는 차례로 돈 것과 라벨 집합, 마지막 줄이 같다:case_jobs_same_as_sequential'
+  'JOBS 가 0, 글자면 exit 2, 빈 값은 1 과 같다:case_jobs_values'
+  'JOBS 가 고른 경우보다 커도 통과한다:case_jobs_more_than_cases'
+  'JOBS 로 돌려도 ONLY, MUTATE 의 오류는 같고 한 번이다:case_jobs_validation_errors'
+  'JOBS 로 돌려도 MUTANT 판정은 한 번이다:case_jobs_mutant_verdict'
+  'JOBS 조각이 죽으면 판정하지 않는다:case_jobs_dead_shard'
+  'JOBS 조각이 경우를 빠뜨리면 판정하지 않는다:case_jobs_missed_case'
+  'JOBS 부모가 TERM 을 받으면 남는 것이 없다:case_jobs_term'
+  'JOBS 부모나 그룹이 HUP, INT, TERM 을 받아도 남는 것이 없다:case_jobs_signals'
+  'JOBS 조각을 띄우자마자 신호가 와도 그 조각을 끝낸다:case_jobs_early_signal'
+  'JOBS 늦게 쓰는 자손을 기다려 지운다:case_jobs_late_writer'
+  'JOBS 부모를 잃은 자손도 끝낸다:case_jobs_orphan'
+  'JOBS TERM 을 무시하는 자손은 KILL 로 끝낸다:case_jobs_stubborn'
+  'JOBS 조각의 SKIP 을 센다:case_jobs_skip_counted'
+  'JOBS 조각은 뒤에서 띄워도 SIGINT 를 받는다:case_jobs_background_int'
+  '바깥의 JOBS 가 하네스 자신의 안쪽 실행에 새지 않는다:case_jobs_inner_env'
 )
 # bash:3.2 컨테이너에서 같은 경우를 돌린다(3.2 의 빈 배열 동작은 4.0~4.3 과 같다)
 CASES_32=(
@@ -4124,32 +4309,88 @@ CASES_32=(
 
 # ONLY=<ERE> -- 라벨(PASS/FAIL 줄에 찍히는 글)이 맞는 경우만 돈다. 배열은 그대로 두고 루프에서 거른다.
 selected() { [ -z "${ONLY:-}" ] || [[ $1 =~ $ONLY ]]; }
+shard_takes() { [ -z "$SHARD_I" ] || [ $((SHARD_SEQ++ % SHARD_N)) = "$SHARD_I" ]; }  # 고른 경우마다 한 번 부른다
+shards_kill() { # 조각과 그 자손이 하나도 없을 때까지 끝낸다. 조각은 제 프로세스 그룹의 우두머리라, 부모가 먼저 죽은 자손도 그룹으로 찾는다.
+  # TERM 은 프로세스마다 한 번만 보낸다(거듭 보내면 자손의 trap 이 끝없이 다시 돈다). 5초 넘게 버티면 KILL
+  # $! 는 띄웠지만 아직 SHARD_PIDS 에 적지 못한 조각이다
+  local seen="${SHARD_PIDS[*]-} ${!-}" sent=" " live new p n=0
+  while [ -n "$seen" ]; do
+    live=$(ps -A -o pid=,ppid=,pgid=,stat= | awk -v p="$seen" 'BEGIN { split(p, a, " "); for (i in a) up[a[i]] = 1 }
+      { pid[NR] = $1; pp[NR] = $2; pg[NR] = $3; st[NR] = $4 }
+      END { do { more = 0; for (i = 1; i <= NR; i++) if (!(pid[i] in up) && (pp[i] in up || pg[i] in up)) more = up[pid[i]] = 1 } while (more)
+        for (i = 1; i <= NR; i++) if (pid[i] in up && st[i] !~ /^Z/) printf "%s ", pid[i] }')
+    [ -n "$live" ] || break
+    new=''; for p in $live; do case $sent in *" $p "*) ;; *) new="$new $p" ;; esac; done
+    seen="$seen $live" sent="$sent$new " n=$((n + 1))
+    # shellcheck disable=SC2086  # pid 목록을 낱낱의 인자로 넘긴다
+    if [ $n -ge 100 ]; then kill -KILL $live 2>/dev/null; elif [ -n "$new" ]; then kill -TERM $new 2>/dev/null; fi
+    sleep 0.05
+  done
+  wait
+}
+# 조각의 임시 디렉터리는 부모의 것 안에 두어 부모가 한 번에 지운다. 뒤에서 띄운 셸은 SIGINT, SIGQUIT 를 무시한 채 시작하고 bash 는 그것을 되살리지 못한다. 그래서 perl 이 되살리고 bash 로 바뀐다.
+run_shards() {
+  local i s
+  # 정리하는 동안 온 신호는 무시한다(rm 도 물려받는다). 조각은 다른 그룹이라 터미널이 닫힐 때의 HUP 도 부모가 전한다
+  # shellcheck disable=SC2064  # s 는 지금 펼친다
+  for s in HUP:129 INT:130 TERM:143; do trap "trap '' HUP INT TERM; shards_kill; exit ${s#*:}" "${s%:*}"; done
+  for ((i = 0; i < JOBS_N; i++)); do
+    mkdir "$TMP/shard_$i"
+    env -u JOBS HARNESS_SHARD="$$ $i $JOBS_N $TMP/shard_$i.tally" TMPDIR="$TMP/shard_$i" perl -e 'setpgrp(0, 0); $SIG{INT}="DEFAULT"; $SIG{QUIT}="DEFAULT"; exec @ARGV' \
+      "$BASH" "${BASH_SOURCE[0]}" >"$TMP/shard_$i.out" 2>"$TMP/shard_$i.err" &
+    SHARD_PIDS[i]=$!
+  done
+}
+collect_shards() { # <고른 경우 수> -- 조각의 출력을 조각 순서로 내고 PASS, FAIL, SKIP 을 더한다. 조각이 죽었거나 돈 수가 모자라면 1
+  local i rc ran p f s total=0 broken=0
+  for ((i = 0; i < JOBS_N; i++)); do
+    wait "${SHARD_PIDS[i]}"; rc=$?
+    unset "SHARD_PIDS[i]"
+    cat "$TMP/shard_$i.out"; cat "$TMP/shard_$i.err" >&2
+    if [ $rc = 0 ] && [ -f "$TMP/shard_$i.tally" ]; then
+      read -r ran p f s < "$TMP/shard_$i.tally"
+      total=$((total + ran)) PASS=$((PASS + p)) FAIL=$((FAIL + f)) SKIP=$((SKIP + s))
+    else
+      echo "JOBS: 조각 $i 이 끝까지 돌지 못했다(exit $rc)" >&2; broken=1
+    fi
+  done
+  [ "$total" = "$1" ] || { echo "JOBS: 고른 경우 $1 개 가운데 $total 개만 돌았다" >&2; broken=1; }
+  [ $broken = 0 ]
+}
+
 n_sel=0 n_sel32=0
 if [ -n "${ONLY:-}" ]; then
   [[ x =~ $ONLY ]]; [ $? != 2 ] || { echo "ONLY 가 올바른 정규식이 아니다: '$ONLY'" >&2; exit 2; }
-  for c in "${CASES[@]}"; do selected "${c%%:case_*}" && n_sel=$((n_sel + 1)); done
-  for c in "${CASES_32[@]}"; do selected "bash:3.2 ${c%%:case_*}" && n_sel32=$((n_sel32 + 1)); done
-  if [ $((n_sel + n_sel32)) = 0 ]; then echo "ONLY 에 맞는 경우가 없다: '$ONLY'" >&2; [ -z "${MUTATE:-}" ] && exit 1; exit 2; fi
+fi
+for c in "${CASES[@]}"; do selected "${c%%:case_*}" && n_sel=$((n_sel + 1)); done
+for c in "${CASES_32[@]}"; do selected "bash:3.2 ${c%%:case_*}" && n_sel32=$((n_sel32 + 1)); done
+if [ $((n_sel + n_sel32)) = 0 ]; then echo "ONLY 에 맞는 경우가 없다: '${ONLY:-}'" >&2; [ -z "${MUTATE:-}" ] && exit 1; exit 2; fi
+want32=0 has32=0
+if [ -z "${ONLY:-}" ] || [ "$n_sel32" -gt 0 ]; then
+  want32=1
+  docker image inspect bash:3.2 >/dev/null 2>&1 && has32=1
 fi
 
-for c in "${CASES[@]}"; do
-  label=${c%%:case_*}; rest=case_${c#*:case_}
-  selected "$label" || continue
-  # shellcheck disable=SC2086
-  run_case "$label" $rest
-done
-
-if [ -z "${ONLY:-}" ] || [ "$n_sel32" -gt 0 ]; then
-  if docker image inspect bash:3.2 >/dev/null 2>&1; then
+if [ -z "$SHARD_I" ] && [ "$JOBS_N" -gt 1 ]; then
+  run_shards
+  collect_shards $((n_sel + has32 * n_sel32)) || { [ -z "${MUTATE:-}" ] && exit 1; exit 2; }
+else
+  for c in "${CASES[@]}"; do
+    label=${c%%:case_*}; rest=case_${c#*:case_}
+    selected "$label" && shard_takes || continue
+    # shellcheck disable=SC2086
+    run_case "$label" $rest
+  done
+  if [ $has32 = 1 ]; then
     for c in "${CASES_32[@]}"; do
       label=${c%%:case_*}; rest=case_${c#*:case_}
-      selected "bash:3.2 $label" || continue
+      selected "bash:3.2 $label" && shard_takes || continue
       run_case "bash:3.2 $label" "$rest" docker
     done
-  else
-    SKIP=$((SKIP + 1)); echo 'SKIP bash:3.2 (이미지 없음)'
   fi
 fi
+if [ -n "$SHARD_I" ]; then echo "$SHARD_RAN $PASS $FAIL $SKIP" > "$SHARD_TALLY"; exit 0; fi
+if [ $want32 = 1 ] && [ $has32 = 0 ]; then SKIP=$((SKIP + 1)); echo 'SKIP bash:3.2 (이미지 없음)'; fi
 
 printf '\n%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 if [ -n "${MUTATE:-}" ]; then
