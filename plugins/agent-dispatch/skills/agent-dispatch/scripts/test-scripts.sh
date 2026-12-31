@@ -3521,6 +3521,25 @@ case_static_empty_array() {
     done <<<"$(find_unguarded "$f")"
   done
 }
+# bash 3.2 는 뒤로 띄운 것이 아직 없으면 기본값을 붙인 $! 펼침에서도 unbound variable 로 죽는다. `set +u` 로 감싼 "$!" 를 쓴다.
+find_bang_default() { grep -n -v '^[[:space:]]*#' "$1" | grep -E '\$\{!:?[-+=?]' || true; } # <파일> -> "줄번호:내용"
+case_static_bang_default() {
+  local f line n=0
+  while IFS= read -r f; do
+    n=$((n + 1))
+    while IFS= read -r line; do
+      [ -z "$line" ] || bad "${f##*/}: 기본값을 붙인 \$! 펼침(set +u 로 감싼 \"\$!\" 로 쓴다): $line"
+    done <<<"$(find_bang_default "$f")"
+  done <<<"$(all_scripts)"
+  [ "$n" -ge 10 ] || bad "scripts/*.sh 를 $n 개만 보았다"
+}
+case_static_bang_default_detects() { # 검사 자체의 시험
+  local t=$TMP/bang.sh r b='${!'
+  printf '%s\n' "x=${b}-}" "y=\"a ${b}:-0}\"" "z=${b}+x}" > "$t"
+  r=$(find_bang_default "$t" | wc -l); [ "$r" = 3 ] || bad "세 줄을 잡아야 하는데 $r"
+  printf '%s\n' 'x=$!' "for k in \"${b}a[@]}\"; do" "y=${b}name}" "# ${b}-}" > "$t"
+  r=$(find_bang_default "$t" | wc -l); [ "$r" = 0 ] || bad "안전한 꼴을 놓아줘야 하는데 $r 줄을 잡았다"
+}
 case_static_detects() { # 검사 자체의 시험: 실제 검사(find_unguarded)가 풀어 쓴 꼴은 잡고 안전한 꼴은 놓아준다
   local t=$TMP/probe.sh r
   printf '%s\n' 'x=("${a[@]}")' 'y=${b[*]}' 'z=${c[@]:1}' > "$t"
@@ -4273,6 +4292,8 @@ CASES=(
   '정적 검사: in-flight.sh 와 land.sh 의 repo_remote 가 같다:case_static_repo_remote'
   '정적 검사: 빈 배열 펼침 없음:case_static_empty_array'
   '정적 검사: 검사기 자체:case_static_detects'
+  '정적 검사: scripts/*.sh 에 기본값을 붙인 $! 펼침 없음:case_static_bang_default'
+  '정적 검사: $! 펼침 검사기 자체:case_static_bang_default_detects'
   '정적 검사: scripts/*.sh 의 파이프 뒤 grep -q 없음:case_static_pipe_grep_q'
   '정적 검사: 파이프 뒤 grep -q 검사기 자체:case_static_pipe_grep_q_detects'
   '정적 검사: 스크립트마다 첫 실행 줄이 진짜 bash 가드:case_static_real_bash'
@@ -4331,7 +4352,8 @@ shard_takes() { [ -z "$SHARD_I" ] || [ $((SHARD_SEQ++ % SHARD_N)) = "$SHARD_I" ]
 shards_kill() { # 조각과 그 자손이 하나도 없을 때까지 끝낸다. 조각은 제 프로세스 그룹의 우두머리라, 부모가 먼저 죽은 자손도 그룹으로 찾는다.
   # TERM 은 프로세스마다 한 번만 보낸다(거듭 보내면 자손의 trap 이 끝없이 다시 돈다). 5초 넘게 버티면 KILL
   # $! 는 띄웠지만 아직 SHARD_PIDS 에 적지 못한 조각이다
-  local seen="${SHARD_PIDS[*]-} ${!-}" sent=" " live new p n=0
+  local seen sent=" " live new p n=0
+  set +u; seen="${SHARD_PIDS[*]-} $!"; set -u # bash 3.2 의 set -u 는 뒤로 띄운 것이 아직 없는 $! 에서 죽는다
   while [ -n "$seen" ]; do
     live=$(ps -A -o pid=,ppid=,pgid=,stat= | awk -v p="$seen" 'BEGIN { split(p, a, " "); for (i in a) up[a[i]] = 1 }
       { pid[NR] = $1; pp[NR] = $2; pg[NR] = $3; st[NR] = $4 }

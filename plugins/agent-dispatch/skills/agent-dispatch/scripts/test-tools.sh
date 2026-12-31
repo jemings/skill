@@ -2769,7 +2769,8 @@ shard_takes() { [ -z "$SHARD_I" ] || [ $((SHARD_SEQ++ % SHARD_N)) = "$SHARD_I" ]
 shards_kill() { # 조각과 그 자손이 하나도 없을 때까지 끝낸다. 조각은 제 프로세스 그룹의 우두머리라, 부모가 먼저 죽은 자손도 그룹으로 찾는다.
   # TERM 은 프로세스마다 한 번만 보낸다(거듭 보내면 자손의 trap 이 끝없이 다시 돈다). 5초 넘게 버티면 KILL
   # $! 는 띄웠지만 아직 SHARD_PIDS 에 적지 못한 조각이다
-  local seen="${SHARD_PIDS[*]-} ${!-}" sent=" " live new p n=0
+  local seen sent=" " live new p n=0
+  set +u; seen="${SHARD_PIDS[*]-} $!"; set -u # bash 3.2 의 set -u 는 뒤로 띄운 것이 아직 없는 $! 에서 죽는다
   while [ -n "$seen" ]; do
     live=$(ps -A -o pid=,ppid=,pgid=,stat= | awk -v p="$seen" 'BEGIN { split(p, a, " "); for (i in a) up[a[i]] = 1 }
       { pid[NR] = $1; pp[NR] = $2; pg[NR] = $3; st[NR] = $4 }
