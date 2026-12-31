@@ -44,7 +44,9 @@ case $JOBS_N in *[!0-9]*) JOBS_N=0 ;; esac
 JOBS_N=$((10#$JOBS_N))
 [ "$JOBS_N" -ge 1 ] || { echo "JOBS 는 1 이상의 정수여야 한다: '$JOBS'" >&2; exit 2; }
 SHARD_I='' SHARD_N=1 SHARD_TALLY='' SHARD_SEQ=0 SHARD_RAN=0 SHARD_PIDS=()
-[ -z "${HARNESS_SHARD:-}" ] || read -r SHARD_I SHARD_N SHARD_TALLY <<<"$HARNESS_SHARD"
+# 조각 번호는 띄운 부모가 적은 것만 읽는다(밖에서 새어 든 값이면 합계 없이 끝나 거짓 초록이 된다)
+case ${HARNESS_SHARD:-} in "$PPID "*) read -r _ SHARD_I SHARD_N SHARD_TALLY <<<"$HARNESS_SHARD" ;; esac
+unset HARNESS_SHARD
 
 # MUTATE='<스크립트 이름>:<perl 식>' -- 스크립트와 문서를 $TMP 로 복사하고 대상 사본에만 perl 식을 건다. 원본은 건드리지 않는다.
 # 정적 검사와 docker 경로도 WAIT/FLIGHT 를 거치므로 사본을 본다($TMP 는 컨테이너에 마운트된다).
@@ -3937,6 +3939,48 @@ case_jobs_term() { # 부모가 TERM 을 받으면 조각과 그 자손이 끝나
   case $procs in *"$PROBE_CP"*) bad "조각이 남았다" ;; esac
   [ -z "$(ls -A "$d/tmp")" ] || bad "임시 디렉터리가 남았다: $(ls -A "$d/tmp")"
 }
+# <디렉터리> <probe 본문> <신호> <대상: parent|group> <exit code> [again] -- JOBS=2 로 띄우고 두 조각이 probe 에 닿으면 신호를 보낸다(again 이면 정리하는 동안에도 거듭 보낸다). 끝났을 때 자손도 임시 디렉터리도 없다
+signal_probe() {
+  local d=$1 p i t rc
+  probe_harness "$2"
+  rm -rf "$d"; mkdir -p "$d/tmp"
+  env -u MUTATE HARNESS_INNER=1 ONLY='^probe' JOBS=2 TMPDIR="$d/tmp" perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV' bash "$PROBE_CP" >"$d/out" 2>&1 & p=$!
+  for i in $(seq 600); do [ "$(cat "$d/pids" 2>/dev/null | wc -l)" -ge 2 ] && break; sleep 0.05; done
+  t=$p; [ "$4" = parent ] || t=-$p
+  kill -"$3" -- "$t"
+  [ -z "${6:-}" ] || for i in 1 2 3 4 5 6 7 8; do sleep 0.05; kill -"$3" -- "$t" 2>/dev/null; done
+  wait "$p"; rc=$?
+  [ $rc = "$5" ] || bad "$3 $4: exit $5 이어야 하는데 $rc"
+  for i in $(cat "$d/pids"); do ! kill -0 "$i" 2>/dev/null || { bad "$3 $4: 자손 $i 이 남았다"; kill "$i"; }; done
+  sleep 1   # 늦게 쓰는 자손이 있으면 디렉터리가 되살아난다
+  [ -z "$(ls -A "$d/tmp")" ] || bad "$3 $4: 임시 디렉터리가 남았다: $(ls -A "$d/tmp" | tr '\n' ' ')"
+}
+case_jobs_signals() { # 터미널의 Ctrl-C(그룹), timeout(그룹 TERM), 부모만
+  local d=$TMP/sig big
+  big='mkdir "$TMP/big" && (cd "$TMP/big" && seq 20000 | xargs touch); '
+  signal_probe "$d" "$big echo \$\$ >> $d/pids; timeout 30 sleep 30" INT group 130
+  signal_probe "$d" "$big echo \$\$ >> $d/pids; timeout 30 sleep 30" TERM group 143
+  signal_probe "$d" "$big echo \$\$ >> $d/pids; timeout 30 sleep 30" INT group 130 again
+  signal_probe "$d" "echo \$\$ >> $d/pids; timeout 30 sleep 30" INT parent 130
+}
+case_jobs_late_writer() { # TERM 을 받고 정리하며 파일을 쓰는 자손(mutate.sh 꼴)은 정리를 마치게 둔다
+  local d=$TMP/late
+  signal_probe "$d" "R=\$TMP timeout 30 sh -c 'trap \"sleep 0.3; mkdir -p \\\$R/late; echo >> $d/done; exit\" TERM; echo \$\$ >> $d/pids; sleep 30 & wait'" TERM parent 143
+  [ "$(cat "$d/done" 2>/dev/null | wc -l)" = 2 ] || bad "자손이 정리를 마치지 못했다"
+}
+case_jobs_orphan() { # 부모가 먼저 죽어 ppid 로는 닿지 않는 자손도 끝낸다
+  local d=$TMP/orphan; signal_probe "$d" "( sh -c 'echo \$\$ >> $d/pids; exec sleep 30' & ); sleep 30" TERM parent 143
+}
+case_jobs_stubborn() { # TERM 을 무시하는 자손은 KILL 로 끝낸다. 30초를 다 기다리지 않는다
+  local d=$TMP/stubborn s=$SECONDS; signal_probe "$d" "sh -c 'trap \"\" TERM; echo \$\$ >> $d/pids; sleep 30; :'" TERM parent 143
+  [ $((SECONDS - s)) -lt 25 ] || bad "KILL 하지 않고 기다렸다: $((SECONDS - s))초"
+}
+case_jobs_skip_counted() { # 조각의 SKIP, stderr 가 부모의 합계, 출력에 든다
+  probe_harness 'echo probe-err >&2; SKIP=$((SKIP + 1)); printf "SKIP probe: %s\n" "$CASE"'
+  SELF_HARNESS=$PROBE_CP SELF_JOBS=2 run_self '^probe'
+  expect_rc 0; expect_out_has '0 passed, 0 failed, 2 skipped'
+  case $ERR in *probe-err*) ;; *) bad "조각의 stderr 가 없다: '$ERR'" ;; esac
+}
 case_jobs_background_int() { # 뒤에서 띄운 실행도 조각은 SIGINT 를 받는다
   local d=$TMP/bg
   probe_harness "case \$(trap -p INT) in *\"''\"*) bad 'INT 가 무시된 채다' ;; esac"
@@ -3945,9 +3989,11 @@ case_jobs_background_int() { # 뒤에서 띄운 실행도 조각은 SIGINT 를 �
   expect_rc 0; expect_out_has 'PASS probe'
 }
 case_jobs_inner_env() { # 바깥의 JOBS, 조각 번호는 안쪽 실행에 새지 않는다
-  JOBS=x HARNESS_SHARD='0 1 /dev/null' run_self "$ONE"
+  JOBS=x run_self "$ONE"
   expect_rc 0; expect_out_has '1 passed, 0 failed, 0 skipped'
-  JOBS=x HARNESS_SHARD='0 1 /dev/null' case_missing_case_fn
+  JOBS=x case_missing_case_fn
+  probe_harness 'bad probe'; OUT=$(env -u JOBS -u MUTATE HARNESS_INNER=1 HARNESS_SHARD="9 0 1 /dev/null" ONLY='^probe$' bash "$PROBE_CP"; echo "rc=$?")
+  expect_out_has '0 passed, 1 failed, 0 skipped'; expect_out_has 'rc=1'
 }
 
 # ---- 실행 ----
@@ -4234,6 +4280,11 @@ CASES=(
   'JOBS 조각이 죽으면 판정하지 않는다:case_jobs_dead_shard'
   'JOBS 조각이 경우를 빠뜨리면 판정하지 않는다:case_jobs_missed_case'
   'JOBS 부모가 TERM 을 받으면 남는 것이 없다:case_jobs_term'
+  'JOBS 부모나 그룹이 INT, TERM 을 받아도 남는 것이 없다:case_jobs_signals'
+  'JOBS 늦게 쓰는 자손을 기다려 지운다:case_jobs_late_writer'
+  'JOBS 부모를 잃은 자손도 끝낸다:case_jobs_orphan'
+  'JOBS TERM 을 무시하는 자손은 KILL 로 끝낸다:case_jobs_stubborn'
+  'JOBS 조각의 SKIP 을 센다:case_jobs_skip_counted'
   'JOBS 조각은 뒤에서 띄워도 SIGINT 를 받는다:case_jobs_background_int'
   '바깥의 JOBS 가 하네스 자신의 안쪽 실행에 새지 않는다:case_jobs_inner_env'
 )
@@ -4248,23 +4299,31 @@ CASES_32=(
 # ONLY=<ERE> -- 라벨(PASS/FAIL 줄에 찍히는 글)이 맞는 경우만 돈다. 배열은 그대로 두고 루프에서 거른다.
 selected() { [ -z "${ONLY:-}" ] || [[ $1 =~ $ONLY ]]; }
 shard_takes() { [ -z "$SHARD_I" ] || [ $((SHARD_SEQ++ % SHARD_N)) = "$SHARD_I" ]; }  # 고른 경우마다 한 번 부른다
-shards_kill() { # 조각과 그 자손을 모두 끝내고 조각을 기다린다
-  local all='' next="${SHARD_PIDS[*]-}"
-  while [ -n "$next" ]; do
-    all="$all $next"
-    next=$(ps -A -o pid=,ppid= | awk -v p="$next" 'BEGIN { split(p, a, " "); for (i in a) up[a[i]] = 1 } $2 in up { print $1 }' | tr '\n' ' ')
+shards_kill() { # 조각과 그 자손이 하나도 없을 때까지 끝낸다. 조각은 제 프로세스 그룹의 우두머리라, 부모가 먼저 죽은 자손도 그룹으로 찾는다.
+  # TERM 은 프로세스마다 한 번만 보낸다(거듭 보내면 자손의 정리가 끊긴다). 5초 넘게 버티면 KILL
+  local seen="${SHARD_PIDS[*]-}" sent=" " live new p n=0
+  while [ -n "$seen" ]; do
+    live=$(ps -A -o pid=,ppid=,pgid=,stat= | awk -v p="$seen" 'BEGIN { split(p, a, " "); for (i in a) up[a[i]] = 1 }
+      { pid[NR] = $1; pp[NR] = $2; pg[NR] = $3; st[NR] = $4 }
+      END { do { more = 0; for (i = 1; i <= NR; i++) if (!(pid[i] in up) && (pp[i] in up || pg[i] in up)) more = up[pid[i]] = 1 } while (more)
+        for (i = 1; i <= NR; i++) if (pid[i] in up && st[i] !~ /^Z/) printf "%s ", pid[i] }')
+    [ -n "$live" ] || break
+    new=''; for p in $live; do case $sent in *" $p "*) ;; *) new="$new $p" ;; esac; done
+    seen="$seen $live" sent="$sent$new " n=$((n + 1))
+    # shellcheck disable=SC2086  # pid 목록을 낱낱의 인자로 넘긴다
+    if [ $n -ge 100 ]; then kill -KILL $live 2>/dev/null; elif [ -n "$new" ]; then kill -TERM $new 2>/dev/null; fi
+    sleep 0.05
   done
-  # shellcheck disable=SC2086  # pid 목록을 낱낱의 인자로 넘긴다
-  [ -z "$all" ] || kill -TERM $all 2>/dev/null
   wait
 }
-# 뒤에서 띄운 셸은 SIGINT, SIGQUIT 를 무시한 채 시작하고 bash 는 그것을 되살리지 못한다. 그래서 perl 이 되살리고 bash 로 바뀐다.
+# 조각의 임시 디렉터리는 부모의 것 안에 두어 부모가 한 번에 지운다. 뒤에서 띄운 셸은 SIGINT, SIGQUIT 를 무시한 채 시작하고 bash 는 그것을 되살리지 못한다. 그래서 perl 이 되살리고 bash 로 바뀐다.
 run_shards() {
   local i
-  trap 'shards_kill; exit 130' INT
-  trap 'shards_kill; exit 143' TERM
+  trap 'trap "" INT TERM; shards_kill; exit 130' INT   # 정리하는 동안 온 신호는 무시한다(rm 도 물려받는다)
+  trap 'trap "" INT TERM; shards_kill; exit 143' TERM
   for ((i = 0; i < JOBS_N; i++)); do
-    env -u JOBS HARNESS_SHARD="$i $JOBS_N $TMP/shard_$i.tally" perl -e '$SIG{INT}="DEFAULT"; $SIG{QUIT}="DEFAULT"; exec @ARGV' \
+    mkdir "$TMP/shard_$i"
+    env -u JOBS HARNESS_SHARD="$$ $i $JOBS_N $TMP/shard_$i.tally" TMPDIR="$TMP/shard_$i" perl -e 'setpgrp(0, 0); $SIG{INT}="DEFAULT"; $SIG{QUIT}="DEFAULT"; exec @ARGV' \
       "$BASH" "${BASH_SOURCE[0]}" >"$TMP/shard_$i.out" 2>"$TMP/shard_$i.err" &
     SHARD_PIDS[i]=$!
   done
