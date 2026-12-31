@@ -44,7 +44,7 @@ emit() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
 setf() { local f=$st/pr_$1.json t; t=$(mktemp); jq "$2" "$f" > "$t" && mv "$t" "$f"; }
 field() { jq -r ".$2" "$st/pr_$1.json"; }
 bare() { git --git-dir="$(cat "$st/live_head")" "$@"; }
-live() { [ ! -f "$st/live_head" ] || setf "$1" ".headRefOid=\"$(bare rev-parse "refs/heads/$(field "$1" headRefName)")\""; }
+live() { [ ! -f "$st/live_head" ] || [ "$(field "$1" state)" = MERGED ] || setf "$1" ".headRefOid=\"$(bare rev-parse "refs/heads/$(field "$1" headRefName)")\""; }
 on_merge() {
   local f=$st/on_merge_$1 ev msg b old
   [ -s "$f" ] || return 0
@@ -279,7 +279,7 @@ t_land_via_not_merged() { # 착륙 명령이 0 으로 끝나도 MERGED 가 아�
 t_land_stack() { # 마지막 층의 대상을 base 로 바꾸고, 앞 층을 닫고 그 브랜치도 정리한다
   setup_repo
   ( cd "$T/repo" && git worktree add -q "$T/wt0" -b low main && cd "$T/wt0" && echo c > c && git add c && git commit -qm low && git push -q -u origin low ) >/dev/null 2>&1
-  pr 6 state=OPEN isDraft=false headRefOid=x headRefName=low baseRefName=main mergeable=MERGEABLE
+  pr 6 state=OPEN isDraft=false headRefOid="$(git -C "$T/wt0" rev-parse HEAD)" headRefName=low baseRefName=main mergeable=MERGEABLE
   pr 7 baseRefName=low
   run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA" --base main --close-stack 6
   expect_rc 0; expect_called "api -X PATCH repos/o/r/pulls/7 -f base=main"; expect_called "pr close 6 --repo o/r --comment #7 로 들어갔다"
@@ -371,6 +371,227 @@ t_land_repo_mismatch_upstream() { # fork 의 origin 말고 upstream 이 맞으�
   [ -z "$(git -C "$T/repo" ls-remote --heads upstream feat)" ] || bad "upstream 의 브랜치가 남았다"
   [ -n "$(git -C "$T/repo" ls-remote --heads origin feat)" ] || bad "origin 의 브랜치가 지워졌다"
 }
+
+# ---- land.sh 뒷정리: 이름이 아니라 커밋으로 가른다
+TIDY='land.sh --cleanup --repo o/r --pr 7'
+FAKE=0123456789012345678901234567890123456789
+s12() { git -C "$1" rev-parse --short=12 "$2"; }                      # <트리> <rev>
+rtip() { git --git-dir="$T/o/r.git" rev-parse -q --verify --short=12 "refs/heads/$1"; }
+quietly() { "$@" >/dev/null 2>&1; }
+commit_in() { echo "$2" > "$1/$2"; quietly git -C "$1" add "$2"; quietly git -C "$1" commit -qm "$2"; }   # <트리> <파일이자 제목>
+expect_kept() { # L:<로컬 브랜치> | R:<원격 브랜치> | <경로> ...
+  local x; for x; do case $x in
+    L:*) git -C "$T/repo" show-ref --verify -q "refs/heads/${x#L:}" || bad "로컬 ${x#L:} 가 지워졌다" ;;
+    R:*) rtip "${x#R:}" >/dev/null || bad "원격 ${x#R:} 가 지워졌다" ;;
+    *) expect_path "$x" ;; esac; done
+}
+expect_tidied() {
+  local x; for x; do case $x in
+    L:*) ! git -C "$T/repo" show-ref --verify -q "refs/heads/${x#L:}" || bad "로컬 ${x#L:} 가 남았다" ;;
+    R:*) ! rtip "${x#R:}" >/dev/null || bad "원격 ${x#R:} 가 남았다" ;;
+    *) expect_gone "$x" ;; esac; done
+}
+expect_land_lines() { # <줄>... -- stderr 의 "land: " 줄이 이것뿐이다
+  local want='' got; [ $# = 0 ] || want=$(printf '%s\n' "$@"); got=$(printf '%s\n' "$ERR" | grep '^land: ')
+  [ "$got" = "$want" ] || bad "land: 줄이 '$want' 이어야 하는데 '$got'"
+}
+MORE='쓸 커밋이면 새 브랜치로 옮기고, 버릴 것이면 손으로 지운다'
+LATE='병합 뒤 올라온 커밋이면 새 PR 로 넣고, 버릴 것이면 손으로 지운다'
+t_land_tidy_fork_unrelated() { # fork 에서 온 PR: 같은 이름의 무관한 브랜치는 로컬도 원격도 남는다
+  setup_repo; pr 7 state=MERGED isCrossRepository=true headRefOid=$FAKE; run $TIDY
+  expect_rc 0; expect_last "CLEANED #7"; expect_kept L:feat R:feat "$T/wt"
+  expect_land_lines "land: #7 로컬 브랜치 feat(${HEAD_SHA:0:12}), worktree $T/wt 를 남긴다: fork 에서 온 PR 이고 이 브랜치의 끝은 PR HEAD ${FAKE:0:12} 이 아니다" \
+    "land: #7 원격 브랜치 feat(${HEAD_SHA:0:12}) 를 남긴다: fork 에서 온 PR 이라 그 PR 의 브랜치가 아니다"
+}
+t_land_tidy_fork_same_tip() { # gh pr checkout 으로 받은 fork PR 의 로컬 브랜치는 지우고, 원격은 끝이 같아도 fork 의 것이 아니니 남긴다
+  setup_repo; pr 7 state=MERGED isCrossRepository=true; run $TIDY
+  expect_last "CLEANED #7"; expect_tidied L:feat "$T/wt"; expect_kept R:feat
+  expect_land_lines "land: #7 원격 브랜치 feat(${HEAD_SHA:0:12}) 를 남긴다: fork 에서 온 PR 이라 그 PR 의 브랜치가 아니다"
+}
+t_land_tidy_fork_base_name() { # fork 의 main 에서 온 PR 이 fast-forward 로 들어가면 여기의 main 도 끝이 PR HEAD 와 같다. base 는 말없이 둔다
+  setup_repo; git --git-dir="$T/o/r.git" symbolic-ref HEAD refs/heads/other; quietly git -C "$T/wt" push origin feat:main; quietly git -C "$T/repo" checkout --detach; quietly git -C "$T/repo" branch -f main feat
+  pr 7 state=MERGED isCrossRepository=true headRefName=main; run $TIDY
+  expect_last "CLEANED #7"; expect_kept R:main L:main; expect_land_lines
+}
+t_land_tidy_fork_behind() { # 뒤처진 로컬 develop 은 PR HEAD 에 없는 커밋이 없지만 fork PR 의 것이 아니다
+  setup_repo; quietly git -C "$T/repo" worktree add "$T/dev" -b develop main; echo wip > "$T/dev/wip"; pr 7 state=MERGED isCrossRepository=true headRefName=develop; run $TIDY
+  expect_last "CLEANED #7"; expect_kept L:develop "$T/dev/wip"
+  expect_land_lines "land: #7 로컬 브랜치 develop($(s12 "$T/repo" develop)), worktree $T/dev 를 남긴다: fork 에서 온 PR 이고 이 브랜치의 끝은 PR HEAD ${HEAD_SHA:0:12} 이 아니다"
+}
+t_land_tidy_late_commits() { # 병합 뒤 올린 커밋과 올리지 않은 커밋
+  setup_repo; pr 7 state=MERGED; commit_in "$T/wt" late; quietly git -C "$T/wt" push origin feat; commit_in "$T/wt" later; run $TIDY
+  expect_rc 0; expect_last "CLEANED #7"; expect_kept L:feat R:feat "$T/wt/later"
+  expect_land_lines "land: #7 로컬 브랜치 feat($(s12 "$T/wt" HEAD)), worktree $T/wt 를 남긴다: PR HEAD ${HEAD_SHA:0:12} 에 없는 커밋이 있다. $MORE" \
+    "land: #7 원격 브랜치 feat($(s12 "$T/wt" HEAD~1)) 를 남긴다: 끝이 PR HEAD ${HEAD_SHA:0:12} 이 아니다. $LATE"
+}
+t_land_tidy_local_merge() { # 올리지 않은 merge 커밋도 PR HEAD 에 없는 커밋이다
+  setup_repo; pr 7 state=MERGED; commit_in "$T/repo" c; quietly git -C "$T/repo" push origin main; quietly git -C "$T/wt" merge --no-edit main; run $TIDY
+  expect_kept L:feat "$T/wt"; expect_tidied R:feat
+}
+t_land_tidy_empty_commit() { # 같은 패치의 커밋과 빈 커밋: 빈 커밋은 패치가 없어 패치만 세면 놓친다
+  setup_repo; pr 7 state=MERGED; quietly git -C "$T/wt" commit --amend -m same; quietly git -C "$T/wt" commit --allow-empty -m empty; run $TIDY
+  expect_kept L:feat "$T/wt"; expect_tidied R:feat
+}
+t_land_tidy_pushurl() { # push URL 이 다른 저장소면 그 저장소의 같은 커밋도 지우지 않는다
+  setup_repo; pr 7 state=MERGED; mkdir "$T/me"; git init -q --bare "$T/me/other.git"; quietly git -C "$T/repo" push "$T/me/other.git" feat; git -C "$T/repo" remote set-url --push origin "$T/me/other.git"; run $TIDY
+  expect_last "CLEANED #7"; expect_tidied L:feat "$T/wt"; expect_kept R:feat
+  git --git-dir="$T/me/other.git" show-ref --verify -q refs/heads/feat || bad "me/other 의 feat 이 지워졌다"
+  expect_land_lines "land: #7 원격 브랜치 feat(${HEAD_SHA:0:12}) 를 남긴다: origin 의 push URL 이 다른 저장소다. 맞는 저장소에서 손으로 지운다"
+}
+t_land_tidy_loop_rebase() { loop_setup; base_commit c c; run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA" --pre-merge "$PRE"; expect_rc 0; expect_tidied L:feat R:feat "$T/wt"; case $ERR in *남긴다*|*"떠 두었다"*) bad "남기거나 떠 둔 것이 없어야 한다: $ERR" ;; esac; }
+t_land_tidy_loop_squash() { loop_setup; base_commit c c; run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA" --method squash --pre-merge "$PRE"; expect_rc 0; expect_tidied L:feat R:feat "$T/wt"; case $ERR in *남긴다*|*"떠 두었다"*) bad "남기거나 떠 둔 것이 없어야 한다: $ERR" ;; esac; }
+t_land_tidy_human_then_cleanup() { # 고리가 rebase 한 tip 을 올린 뒤 사람이 넣고 --cleanup: 로컬은 검수한 SHA 다. base 가 문맥 줄을 바꿔도 같은 패치라, 떠 두고 치운다
+  patch_setup; base_edit 3s/3/three/; echo "At least 1 approving review is required" > "$ST/merge_err"
+  run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA" --check true; expect_rc 3; pr 7 state=MERGED; local oid; oid=$(git --git-dir="$T/o/r.git" rev-parse refs/heads/feat); run $TIDY
+  expect_last "CLEANED #7"; expect_tidied L:feat R:feat "$T/wt"; expect_saved "$HEAD_SHA" "$oid"
+}
+t_land_tidy_via_rewrites() { # 착륙 명령이 PR 브랜치를 고쳐 올린다: 병합 뒤의 PR HEAD 로 가른다
+  loop_setup; run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA" --via "git commit -q --amend -m x && git push -q -f origin feat && touch $ST/merge_on_view_7"
+  expect_rc 0; expect_tidied L:feat R:feat "$T/wt"; expect_land_lines
+}
+t_land_tidy_push_in_merge() { # 병합하는 사이에 다른 clone 이 PR 브랜치에 올린다
+  setup_repo; quietly git clone "$T/o/r.git" "$T/other"; quietly git -C "$T/other" checkout feat
+  printf 'cd %s/other && git commit -q --allow-empty -m z && git push -q origin feat\n' "$T" > "$ST/merge_hook"; run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA"
+  expect_rc 0; expect_has "LANDED #7"; expect_kept R:feat; expect_tidied L:feat "$T/wt"
+  expect_land_lines "land: #7 원격 브랜치 feat($(rtip feat)) 를 남긴다: 끝이 PR HEAD ${HEAD_SHA:0:12} 이 아니다. $LATE"
+}
+t_land_tidy_behind_missing() { # 다른 clone 이 올린 커밋이 PR HEAD 고 여기에는 그 객체가 없다: 받아서 가른다
+  setup_repo; quietly git clone "$T/o/r.git" "$T/other"; quietly git -C "$T/other" checkout feat; commit_in "$T/other" upd; quietly git -C "$T/other" push origin feat
+  pr 7 state=MERGED headRefOid="$(git -C "$T/other" rev-parse HEAD)"; run $TIDY; expect_tidied L:feat R:feat "$T/wt"; expect_land_lines
+}
+t_land_tidy_head_unfetchable() { # PR HEAD 를 받지 못하면 로컬을 남긴다
+  setup_repo; quietly git -C "$T/wt" push origin :refs/heads/feat; pr 7 state=MERGED headRefOid=$FAKE; run $TIDY
+  expect_last "CLEANED #7"; expect_kept L:feat "$T/wt"
+  expect_land_lines "land: #7 로컬 브랜치 feat(${HEAD_SHA:0:12}), worktree $T/wt 를 남긴다: PR HEAD ${FAKE:0:12} 을 받지 못해 견주지 못했다. land.sh --cleanup 으로 다시 부른다"
+}
+t_land_tidy_remote_gone() { setup_repo; pr 7 state=MERGED; quietly git -C "$T/wt" push origin :refs/heads/feat; run $TIDY; expect_tidied L:feat "$T/wt"; expect_land_lines; }
+t_land_tidy_suffix_ref() { # x/feat 은 feat 이 아니다
+  setup_repo; pr 7 state=MERGED; quietly git -C "$T/wt" push origin feat:refs/heads/x/feat :refs/heads/feat; run $TIDY; expect_kept R:x/feat; expect_land_lines
+}
+t_land_tidy_reused_name() { # 정리한 이름으로 다음 PR 을 연 뒤 앞 PR 의 --cleanup 을 다시 부른다
+  setup_repo; pr 7 state=MERGED; quietly git -C "$T/wt" reset --hard main; commit_in "$T/wt" next; quietly git -C "$T/wt" push -f origin feat; run $TIDY; expect_kept L:feat R:feat "$T/wt/next"
+}
+t_land_tidy_stack_low_ahead() { # 스택의 앞 층도 그 PR 의 HEAD 로 가른다
+  setup_repo; quietly git -C "$T/repo" worktree add "$T/wt0" -b low main; commit_in "$T/wt0" c; quietly git -C "$T/wt0" push origin low
+  pr 6 state=OPEN isDraft=false headRefOid="$(git -C "$T/wt0" rev-parse HEAD)" headRefName=low baseRefName=main mergeable=MERGEABLE; pr 7 baseRefName=low; commit_in "$T/wt0" extra
+  run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA" --base main --close-stack 6; expect_rc 0; expect_kept L:low "$T/wt0"; expect_tidied R:low L:feat R:feat
+  expect_land_lines "land: #6 로컬 브랜치 low($(s12 "$T/wt0" HEAD)), worktree $T/wt0 를 남긴다: PR HEAD $(s12 "$T/wt0" HEAD~1) 에 없는 커밋이 있다. $MORE"
+}
+t_land_tidy_dirty_saved() { # 커밋하지 않은 변경은 떠 두고 치운다. 되살리면 내용이 같다
+  setup_repo; pr 7 state=MERGED; echo wip > "$T/wt/새 파일"; echo staged > "$T/wt/s"; git -C "$T/wt" add s; echo more >> "$T/wt/s"; echo edit >> "$T/wt/$(git -C "$T/wt" ls-files | grep -vx s | head -1)"
+  local f; f=$(git -C "$T/wt" diff --name-only | grep -vx s); cp "$T/wt/$f" "$T/want"
+  git -C "$T/repo" config user.useConfigOnly true; printf '#!/bin/sh\nexit 1\n' > "$T/repo/.git/hooks/pre-commit"; chmod +x "$T/repo/.git/hooks/pre-commit"
+  unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL   # 신원이 없는 환경
+  run $TIDY; export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  expect_rc 0; expect_last "CLEANED #7"; expect_tidied L:feat R:feat "$T/wt"
+  local ref; ref=$(git -C "$T/repo" for-each-ref --format='%(refname)' refs/land); case $ref in refs/land/7/????????????) ;; *) bad "refs/land/7/<SHA 12자> 하나여야 한다: '$ref'"; return ;; esac
+  expect_land_lines "land: #7 worktree $T/wt 의 커밋하지 않은 변경을 $ref 에 떠 두었다. 쓸 것이면 git switch -c <새 브랜치> $ref 로 되살린다. 스테이지에만 있던 내용은 $ref^2 에 있다"
+  [ "$(git -C "$T/repo" show "$ref^2:s")" = staged ] || bad "스테이지에만 있던 내용이 없다"
+  quietly git -C "$T/repo" worktree add --detach "$T/back"; quietly git -C "$T/back" switch -c again "$ref" || bad "git switch -c 로 되살리지 못한다"
+  [ "$(cat "$T/back/새 파일")" = wip ] && [ "$(cat "$T/back/s")" = $'staged\nmore' ] && cmp -s "$T/want" "$T/back/$f" || bad "되살린 내용이 다르다"
+  [ "$(git -C "$T/repo" rev-parse again~1)" = "$HEAD_SHA" ] || bad "떠 둔 커밋의 부모가 PR HEAD 가 아니다"
+}
+t_land_tidy_dirty_ignored() { # 무시된 파일은 변경이 아니다
+  setup_repo; pr 7 state=MERGED; echo '*.log' > "$T/repo/.git/info/exclude"; echo l > "$T/wt/a.log"; run $TIDY
+  expect_tidied L:feat "$T/wt"; expect_land_lines; [ -z "$(git -C "$T/repo" for-each-ref refs/land)" ] || bad "떠 둘 것이 없다"
+}
+t_land_tidy_dirty_nested_repo() { # 안쪽 저장소의 내용은 커밋에 담기지 않으니 worktree 를 남긴다
+  setup_repo; pr 7 state=MERGED; git init -q "$T/wt/sub"; commit_in "$T/wt/sub" k; run $TIDY
+  expect_last "CLEANED #7"; expect_kept L:feat "$T/wt/sub/k"; expect_tidied R:feat; [ "$(git -C "$T/wt" status --porcelain)" = "?? sub/" ] || bad "남긴 worktree 의 스테이지가 바뀌었다"; [ -z "$(git -C "$T/repo" for-each-ref refs/land)" ] || bad "ref 가 생겼다"
+  expect_land_lines "land: #7 로컬 브랜치 feat(${HEAD_SHA:0:12}), worktree $T/wt 를 남긴다: 커밋하지 않은 변경을 다 떠 두지 못했다(안쪽 저장소, submodule, 읽을 수 없는 파일, 풀지 않은 충돌). 손으로 옮긴 뒤 지운다"
+}
+t_land_tidy_dirty_submodule() { # submodule 안의 변경도 담기지 않는다
+  setup_repo; git init -q "$T/lib"; commit_in "$T/lib" v; quietly git -C "$T/wt" -c protocol.file.allow=always submodule add "$T/lib" lib; quietly git -C "$T/wt" commit -m sub; quietly git -C "$T/wt" push origin feat
+  pr 7 state=MERGED headRefOid="$(git -C "$T/wt" rev-parse HEAD)"; echo dirty > "$T/wt/lib/v"; local was; was=$(staged_entries); run $TIDY; expect_last "CLEANED #7"; expect_kept L:feat "$T/wt/lib/v"; expect_left "$was"
+}
+t_land_tidy_dirty_unreadable() { # 담지 못한 파일이 있으면 남긴다
+  setup_repo; pr 7 state=MERGED; echo k > "$T/wt/k"; chmod 000 "$T/wt/k"; local was; was=$(staged_entries); run $TIDY; chmod 600 "$T/wt/k"
+  if [ "$(id -u)" = 0 ]; then return; fi
+  expect_kept L:feat "$T/wt/k"; expect_left "$was"
+}
+t_land_tidy_dirty_broken_index() { # git status 가 실패하면 깨끗한 것으로 보지 않는다
+  setup_repo; pr 7 state=MERGED; echo wip > "$T/wt/wip"; local ix; ix=$(cd "$T/wt" && git rev-parse --path-format=absolute --git-path index); echo x > "$ix"; run $TIDY
+  expect_last "CLEANED #7"; expect_kept L:feat "$T/wt/wip"; expect_tidied R:feat; [ -z "$(saved_ref)" ] && [ "$(cat "$ix")" = x ] || bad "ref 가 생겼거나 index 를 고쳤다"
+  expect_land_lines "land: #7 로컬 브랜치 feat(${HEAD_SHA:0:12}), worktree $T/wt 를 남긴다: worktree 의 상태를 읽지 못했다. 손으로 본 뒤 지운다"
+}
+t_land_tidy_gone_dir() { # 디렉터리가 이미 없는 worktree 는 떠 둘 것이 없다. 등록과 브랜치를 지운다
+  setup_repo; pr 7 state=MERGED; mv "$T/wt" "$T/moved"; run $TIDY; expect_tidied L:feat R:feat; expect_land_lines
+  case $(git -C "$T/repo" worktree list) in *"$T/wt"*) bad "worktree 등록이 남았다" ;; esac
+}
+t_land_tidy_dirty_keep() { # --keep 이면 떠 두지도 않는다
+  setup_repo; echo wip > "$T/wt/wip"; run land.sh --repo o/r --pr 7 --sha "$HEAD_SHA" --keep; expect_rc 0; expect_kept L:feat "$T/wt/wip"; expect_tidied R:feat; expect_land_lines
+  [ -z "$(git -C "$T/repo" for-each-ref refs/land)" ] || bad "ref 가 생겼다"
+}
+expect_saved() { # <로컬 끝> <PR HEAD> -- 그 커밋이 refs/land/7/ 에 있고, 알림이 그 한 줄뿐이다
+  [ "$(git -C "$T/repo" for-each-ref --format='%(refname) %(objectname)' refs/land)" = "refs/land/7/${1:0:12} $1" ] || bad "refs/land/7/${1:0:12} 하나가 $1 이어야 한다: $(git -C "$T/repo" for-each-ref refs/land)"
+  expect_land_lines "land: #7 로컬 브랜치 feat(${1:0:12}) 의 커밋을(PR HEAD ${2:0:12} 에는 패치만 같은 것이 있다) refs/land/7/${1:0:12} 에 떠 두었다. 쓸 것이면 git switch -c <새 브랜치> refs/land/7/${1:0:12} 로 되살린다"
+}
+rewritten() { # [<p 의 새 내용> <git commit 인자>...] -- PR HEAD 는 커밋 X 를 다시 쓴 것이고, 로컬은 X 에서 p 를 더 고쳐 커밋했다. OID=PR HEAD, TIP=로컬 끝
+  setup_repo; local W=$T/wt
+  printf 'a1\na2\na3\na4\n' > "$W/p"; git -C "$W" add p; quietly git -C "$W" commit -qm base2; printf 'a1\nNEW\na2\na3\na4\n' > "$W/p"; quietly git -C "$W" commit -qam X
+  OID=$(git -C "$W" commit-tree -p HEAD~ -m again 'HEAD^{tree}'); quietly git -C "$W" push -f origin "$OID:refs/heads/feat"
+  [ $# = 0 ] || { printf "$1" > "$W/p"; shift; quietly git -C "$W" commit -qa "$@"; }; TIP=$(git -C "$W" rev-parse HEAD); pr 7 state=MERGED headRefOid="$OID"
+}
+t_land_tidy_same_patch_indent() { # patch-id 는 공백을 세지 않는다: 들여쓰기만 고친 커밋도 잃지 않는다
+  rewritten 'a1\n    NEW\na2\na3\na4\n' --amend -m X; run $TIDY; expect_tidied L:feat R:feat "$T/wt"; expect_saved "$TIP" "$OID"
+}
+t_land_tidy_same_patch_moved() { # patch-id 는 줄 번호를 세지 않는다: 같은 줄을 다른 자리에 넣은 커밋도 잃지 않는다
+  rewritten 'a1\na2\na3\nNEW\na4\n' --amend -m X; run $TIDY; expect_tidied L:feat R:feat "$T/wt"; expect_saved "$TIP" "$OID"
+}
+t_land_tidy_same_patch_twice() { # 같은 패치가 PR HEAD 에 하나인데 로컬에 둘이면 하나는 새 커밋이다
+  rewritten 'a1\nNEW\na2\na3\nNEW\na4\n' -m Y; run $TIDY; expect_kept L:feat "$T/wt"; expect_tidied R:feat
+  expect_land_lines "land: #7 로컬 브랜치 feat(${TIP:0:12}), worktree $T/wt 를 남긴다: PR HEAD ${OID:0:12} 에 없는 커밋이 있다. $MORE"
+}
+t_land_tidy_same_patch_unsaved() { # 떠 둘 ref 를 만들지 못하면 남긴다
+  rewritten; git -C "$T/repo" update-ref refs/land HEAD; run $TIDY; expect_kept L:feat "$T/wt"; expect_tidied R:feat; expect_rc 0; expect_last "CLEANED #7"
+}
+t_land_tidy_same_patch_dirty() { # 커밋하지 않은 변경까지 있으면 떠 둔 커밋 하나가 둘을 모두 담는다
+  rewritten; echo wip > "$T/wt/w"; run $TIDY; expect_tidied L:feat R:feat "$T/wt"; local ref; ref=$(git -C "$T/repo" for-each-ref --format='%(refname)' refs/land)
+  [ "$(git -C "$T/repo" rev-parse "$ref~1")" = "$TIP" ] && [ "$(git -C "$T/repo" show "$ref:w")" = wip ] || bad "떠 둔 커밋이 로컬 끝과 변경을 함께 담지 않는다: '$ref'"
+}
+t_land_tidy_dirty_racy() { # git 이 index 를 다시 쓰지 못할 때 같은 크기, 같은 mtime 으로 고친 파일도 떠 둔다
+  setup_repo; pr 7 state=MERGED; git -C "$T/repo" config core.trustctime false
+  local t0=202601010000 ix ref; ix=$(cd "$T/wt" && git rev-parse --path-format=absolute --git-path index)
+  touch -t $t0 "$T/wt/b"; git -C "$T/wt" update-index -q --refresh; echo c > "$T/wt/b"; touch -t $t0 "$T/wt/b" "$ix"
+  GIT_OPTIONAL_LOCKS=0 run $TIDY; expect_tidied L:feat "$T/wt"
+  ref=$(git -C "$T/repo" for-each-ref --format='%(refname)' refs/land); [ "$(git -C "$T/repo" show "$ref:b")" = c ] || bad "떠 둔 커밋에 고친 내용이 없다: '$ref'"
+}
+saved_ref() { git -C "$T/repo" for-each-ref --format='%(refname)' refs/land; }
+staged_entries() { git -C "$T/wt" ls-files --stage; }
+expect_left() { [ -z "$(saved_ref)" ] || bad "ref 가 생겼다"; [ "$(staged_entries)" = "$1" ] || bad "남긴 worktree 의 스테이지가 바뀌었다"; }   # <돌리기 전 스테이지>
+t_land_tidy_dirty_staged_only() { # 스테이지에만 있는 내용: 새 파일을 add 한 뒤 지웠다(AD), 고쳐 add 한 뒤 되돌렸다(MM)
+  setup_repo; pr 7 state=MERGED; echo only > "$T/wt/g"; echo two > "$T/wt/b"; git -C "$T/wt" add g b; rm "$T/wt/g"; echo b > "$T/wt/b"; run $TIDY; expect_tidied L:feat "$T/wt"
+  local ref; ref=$(saved_ref); [ "$(git -C "$T/repo" show "$ref^2:g")$(git -C "$T/repo" show "$ref^2:b")" = onlytwo ] || bad "스테이지에만 있던 내용이 없다: '$ref'"
+}
+t_land_tidy_dirty_all_staged() { # 스테이지와 worktree 가 같으면 두 번째 부모를 두지 않는다
+  setup_repo; pr 7 state=MERGED; echo n > "$T/wt/n"; git -C "$T/wt" add n; run $TIDY; expect_tidied L:feat "$T/wt"; local ref; ref=$(saved_ref)
+  ! git -C "$T/repo" rev-parse -q --verify "$ref^2" >/dev/null || bad "두 번째 부모가 있다"
+  expect_land_lines "land: #7 worktree $T/wt 의 커밋하지 않은 변경을 $ref 에 떠 두었다. 쓸 것이면 git switch -c <새 브랜치> $ref 로 되살린다"
+}
+t_land_tidy_dirty_conflict() { # 풀지 않은 충돌은 커밋으로 담을 수 없다
+  setup_repo; pr 7 state=MERGED; quietly git -C "$T/wt" switch -c other HEAD~; echo x > "$T/wt/b"; quietly git -C "$T/wt" add b; quietly git -C "$T/wt" commit -m x; quietly git -C "$T/wt" switch feat
+  quietly git -C "$T/wt" merge other; [ -n "$(git -C "$T/wt" ls-files -u)" ] || bad "충돌이 나지 않았다"; local was; was=$(staged_entries); run $TIDY; expect_kept L:feat "$T/wt"; expect_left "$was"
+}
+hidden_submodule() { # .gitmodules 의 ignore=all 이 변경을 숨기는 submodule
+  setup_repo; git init -q "$T/lib"; commit_in "$T/lib" v; quietly git -C "$T/wt" -c protocol.file.allow=always submodule add "$T/lib" lib; git -C "$T/wt" config -f .gitmodules submodule.lib.ignore all
+  quietly git -C "$T/wt" commit -am sub; quietly git -C "$T/wt" push origin feat; pr 7 state=MERGED headRefOid="$(git -C "$T/wt" rev-parse HEAD)"
+}
+t_land_tidy_hidden_submodule() { hidden_submodule; echo dirty > "$T/wt/lib/v"; run $TIDY; expect_kept L:feat "$T/wt/lib/v"; [ -z "$(saved_ref)" ] || bad "ref 가 생겼다"; }
+t_land_tidy_hidden_submodule_dirty() { hidden_submodule; echo dirty > "$T/wt/lib/v"; echo w > "$T/wt/w"; run $TIDY; expect_kept L:feat "$T/wt/lib/v" "$T/wt/w"; [ -z "$(saved_ref)" ] || bad "ref 가 생겼다"; }
+t_land_tidy_hidden_submodule_commit() { hidden_submodule; commit_in "$T/wt/lib" more; run $TIDY; expect_kept L:feat "$T/wt/lib/more"; [ -z "$(saved_ref)" ] || bad "ref 가 생겼다"; }
+t_land_tidy_clean_submodule() { hidden_submodule; run $TIDY; expect_tidied L:feat R:feat "$T/wt"; expect_land_lines; }
+t_land_tidy_unpushed_submodule() { # submodule 안에서 커밋하고 PR 에 그 gitlink 까지 넣었지만 submodule 은 올리지 않았다: 상태는 깨끗해도 그 커밋은 worktree 와 함께 사라진다
+  hidden_submodule; quietly git -C "$T/wt/lib" switch --detach; commit_in "$T/wt/lib" more; quietly git -C "$T/wt" add -f lib; quietly git -C "$T/wt" commit -m bump; quietly git -C "$T/wt" push origin feat; local h; h=$(git -C "$T/wt" rev-parse HEAD)
+  pr 7 state=MERGED headRefOid="$h"; run $TIDY; expect_kept L:feat "$T/wt/lib/more"; expect_tidied R:feat
+  expect_land_lines "land: #7 로컬 브랜치 feat(${h:0:12}), worktree $T/wt 를 남긴다: submodule 에 올리지 않은 커밋이 있거나 submodule 을 읽지 못했다. submodule 을 올린 뒤 land.sh --cleanup 으로 다시 부른다"
+}
+t_land_tidy_submodule_side_commits() { # submodule 의 다른 브랜치나 stash 에만 있는 커밋도 센다. 태그에 있는 커밋은 원본에 있는 것이다
+  hidden_submodule; local L=$T/wt/lib; quietly git -C "$L" switch -c side; commit_in "$L" s; quietly git -C "$L" switch --detach HEAD~; run $TIDY; expect_kept "$L/v" L:feat
+  hidden_submodule; L=$T/wt/lib; echo st > "$L/v"; quietly git -C "$L" stash; run $TIDY; expect_kept "$L/v" L:feat
+  hidden_submodule; L=$T/wt/lib; quietly git -C "$T/lib" switch --detach; commit_in "$T/lib" rel; quietly git -C "$T/lib" tag v1; quietly git -C "$L" fetch --tags; quietly git -C "$L" switch --detach v1
+  quietly git -C "$T/wt" add -f lib; quietly git -C "$T/wt" commit -m pin; quietly git -C "$T/wt" push origin feat; pr 7 state=MERGED headRefOid="$(git -C "$T/wt" rev-parse HEAD)"; run $TIDY; expect_tidied L:feat "$T/wt"
+}
+t_land_tidy_hidden_untracked() { setup_repo; pr 7 state=MERGED; git -C "$T/repo" config status.showUntrackedFiles no; echo w > "$T/wt/w"; run $TIDY; expect_tidied L:feat "$T/wt"; [ "$(git -C "$T/repo" show "$(saved_ref):w")" = w ] || bad "추적되지 않는 파일이 사라졌다"; }
 
 # ---- pr-check.sh
 t_check_ok() {
@@ -1917,6 +2138,7 @@ t_value_empty() { # 명시한 빈 값은 값이다: mutate --to '' 는 지우는
   setup_repo; run frontier.sh --repo o/r --map '' --query '' --me ''; expect_rc 2; expect_err "--map 과 --query"
 }
 CASES='land_gh land_head_moved land_conflict land_unknown_then_ok land_needs_human land_needs_human_base_policy land_not_mergeable_conflict land_merge_fail land_gh_transient land_gh_transient_limit land_gh_retry_mergeable land_gh_rounds_arg land_gh_head_modified land_loop_head_modified land_method_squash land_method_explicit land_method_disallowed land_method_merge land_method_unreadable
+land_tidy_fork_unrelated land_tidy_fork_same_tip land_tidy_fork_base_name land_tidy_fork_behind land_tidy_late_commits land_tidy_local_merge land_tidy_empty_commit land_tidy_pushurl land_tidy_loop_rebase land_tidy_loop_squash land_tidy_human_then_cleanup land_tidy_via_rewrites land_tidy_push_in_merge land_tidy_behind_missing land_tidy_head_unfetchable land_tidy_remote_gone land_tidy_suffix_ref land_tidy_reused_name land_tidy_stack_low_ahead land_tidy_dirty_saved land_tidy_dirty_ignored land_tidy_dirty_nested_repo land_tidy_dirty_submodule land_tidy_dirty_unreadable land_tidy_dirty_broken_index land_tidy_gone_dir land_tidy_dirty_keep land_tidy_same_patch_indent land_tidy_same_patch_moved land_tidy_same_patch_twice land_tidy_same_patch_unsaved land_tidy_same_patch_dirty land_tidy_dirty_racy land_tidy_dirty_staged_only land_tidy_dirty_all_staged land_tidy_dirty_conflict land_tidy_hidden_submodule land_tidy_hidden_submodule_dirty land_tidy_hidden_submodule_commit land_tidy_clean_submodule land_tidy_unpushed_submodule land_tidy_submodule_side_commits land_tidy_hidden_untracked
 land_via land_via_fails land_via_not_merged land_stack land_keep land_cleanup land_args
 land_repo_mismatch_cleanup land_repo_mismatch_landing land_repo_mismatch_renamed land_repo_mismatch_upstream land_repo_mismatch_fork_renamed land_repo_mismatch_gh_fails land_repo_mismatch_remote_gh_fails land_repo_mismatch_upper_host
 land_loop_retry land_loop_transient land_loop_check_fails land_loop_conflict land_loop_rebase_fails land_loop_base_fail_hook_error land_loop_base_fail_first_error land_loop_base_fail_no_cause land_loop_patch land_loop_rounds land_loop_push_env land_loop_needs_human land_loop_args land_loop_lease land_loop_merged_keeps_tip land_loop_transient_counts land_loop_delete_no_env land_loop_merge_commit land_loop_premerge_bad land_loop_rounds_arg land_loop_env land_loop_conflicting land_loop_term_on_push land_loop_term_on_poll land_loop_term_in_merge
