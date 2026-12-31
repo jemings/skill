@@ -1830,8 +1830,9 @@ signal_probe() {
   local d=$1 p i t rc
   probe_harness "$2"
   rm -rf "$d"; mkdir -p "$d/tmp"
-  env -u MUTATE HARNESS_INNER=1 ONLY='^probe' JOBS=2 TMPDIR="$d/tmp" perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV' bash "$PROBE_CP" >"$d/out" 2>&1 & p=$!
+  env -u MUTATE HARNESS_INNER=1 ONLY='^probe' JOBS=2 TMPDIR="$d/tmp" perl -e 'setpgrp(0, 0); $SIG{$_} = "DEFAULT" for qw(HUP INT); exec @ARGV' bash "$PROBE_CP" >"$d/out" 2>&1 & p=$!
   for i in $(seq 600); do [ "$(cat "$d/pids" 2>/dev/null | wc -l)" -ge 2 ] && break; sleep 0.05; done
+  [ "$(cat "$d/pids" 2>/dev/null | wc -l)" -ge 2 ] || bad "$3 $4: 두 조각이 probe 에 닿지 않았다: $(cat "$d/out")"
   t=$p; [ "$4" = parent ] || t=-$p
   kill -"$3" -- "$t"
   [ -z "${6:-}" ] || for i in 1 2 3 4 5 6 7 8; do sleep 0.05; kill -"$3" -- "$t" 2>/dev/null; done
@@ -1848,8 +1849,17 @@ t_harness_jobs_signals() { # 터미널의 Ctrl-C(그룹), timeout(그룹 TERM), 
   signal_probe "$d" "$big echo \$\$ >> $d/pids; timeout 30 sleep 30" TERM group 143
   signal_probe "$d" "$big echo \$\$ >> $d/pids; timeout 30 sleep 30" INT group 130 again
   signal_probe "$d" "echo \$\$ >> $d/pids; timeout 30 sleep 30" INT parent 130
+  signal_probe "$d" "echo \$\$ >> $d/pids; timeout 30 sleep 30" HUP parent 129
 }
-t_harness_jobs_late_writer() { # TERM 을 받고 정리하며 파일을 쓰는 자손(mutate.sh 꼴)은 정리를 마치게 둔다
+t_harness_jobs_early_signal() { # 조각을 띄운 직후, 그 pid 를 적기 전에 신호가 와도 그 조각을 끝낸다
+  local s=$SECONDS
+  probe_harness 'sleep 30'
+  sed 's/^    SHARD_PIDS\[i\]=\$!$/    [ $i = 0 ] || kill -TERM $$\n&/' "$PROBE_CP" > "$PROBE_CP.early"
+  SELF_HARNESS=$PROBE_CP.early SELF_JOBS=2 self_run '^probe'
+  expect_rc 143
+  [ $((SECONDS - s)) -lt 20 ] || bad "조각이 끝까지 돌 때까지 기다렸다: $((SECONDS - s))초"
+}
+t_harness_jobs_late_writer() { # TERM 을 받고 정리하며 파일을 쓰는 자손에게 TERM 을 거듭 보내지 않는다
   local d=$ROOT/late
   signal_probe "$d" "R=\$ROOT timeout 30 sh -c 'trap \"sleep 0.3; mkdir -p \\\$R/late; echo >> $d/done; exit\" TERM; echo \$\$ >> $d/pids; sleep 30 & wait'" TERM parent 143
   [ "$(cat "$d/done" 2>/dev/null | wc -l)" = 2 ] || bad "자손이 정리를 마치지 못했다"
@@ -1928,11 +1938,12 @@ tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_label_read_failure preflight_unreadable_repo preflight_named_labels preflight_query_boundaries preflight_map_fails_before_pipeline
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_resolved frontier_body_fail value_missing value_empty missing_case_fn
-harness_jobs_same harness_jobs_values harness_jobs_more_than_cases harness_jobs_only_errors harness_jobs_dead_shard harness_jobs_missed_case harness_jobs_term harness_jobs_signals harness_jobs_late_writer harness_jobs_orphan harness_jobs_stubborn harness_jobs_fail_counted harness_jobs_int harness_jobs_inner_env'
+harness_jobs_same harness_jobs_values harness_jobs_more_than_cases harness_jobs_only_errors harness_jobs_dead_shard harness_jobs_missed_case harness_jobs_term harness_jobs_signals harness_jobs_early_signal harness_jobs_late_writer harness_jobs_orphan harness_jobs_stubborn harness_jobs_fail_counted harness_jobs_int harness_jobs_inner_env'
 shard_takes() { [ -z "$SHARD_I" ] || [ $((SHARD_SEQ++ % SHARD_N)) = "$SHARD_I" ]; }  # 고른 경우마다 한 번 부른다
 shards_kill() { # 조각과 그 자손이 하나도 없을 때까지 끝낸다. 조각은 제 프로세스 그룹의 우두머리라, 부모가 먼저 죽은 자손도 그룹으로 찾는다.
-  # TERM 은 프로세스마다 한 번만 보낸다(거듭 보내면 자손의 정리가 끊긴다). 5초 넘게 버티면 KILL
-  local seen="${SHARD_PIDS[*]-}" sent=" " live new p n=0
+  # TERM 은 프로세스마다 한 번만 보낸다(거듭 보내면 자손의 trap 이 끝없이 다시 돈다). 5초 넘게 버티면 KILL
+  # $! 는 띄웠지만 아직 SHARD_PIDS 에 적지 못한 조각이다
+  local seen="${SHARD_PIDS[*]-} ${!-}" sent=" " live new p n=0
   while [ -n "$seen" ]; do
     live=$(ps -A -o pid=,ppid=,pgid=,stat= | awk -v p="$seen" 'BEGIN { split(p, a, " "); for (i in a) up[a[i]] = 1 }
       { pid[NR] = $1; pp[NR] = $2; pg[NR] = $3; st[NR] = $4 }
@@ -1949,9 +1960,10 @@ shards_kill() { # 조각과 그 자손이 하나도 없을 때까지 끝낸다. 
 }
 # 조각의 임시 디렉터리는 부모의 것 안에 두어 부모가 한 번에 지운다. 뒤에서 띄운 셸은 SIGINT, SIGQUIT 를 무시한 채 시작하고 bash 는 그것을 되살리지 못한다. 그래서 perl 이 되살리고 bash 로 바뀐다.
 run_shards() {
-  local i
-  trap 'trap "" INT TERM; shards_kill; exit 130' INT   # 정리하는 동안 온 신호는 무시한다(rm 도 물려받는다)
-  trap 'trap "" INT TERM; shards_kill; exit 143' TERM
+  local i s
+  # 정리하는 동안 온 신호는 무시한다(rm 도 물려받는다). 조각은 다른 그룹이라 터미널이 닫힐 때의 HUP 도 부모가 전한다
+  # shellcheck disable=SC2064  # s 는 지금 펼친다
+  for s in HUP:129 INT:130 TERM:143; do trap "trap '' HUP INT TERM; shards_kill; exit ${s#*:}" "${s%:*}"; done
   for ((i = 0; i < JOBS_N; i++)); do
     mkdir "$ROOT/shard_$i"
     env -u JOBS HARNESS_SHARD="$$ $i $JOBS_N $ROOT/shard_$i.tally" TMPDIR="$ROOT/shard_$i" perl -e 'setpgrp(0, 0); $SIG{INT}="DEFAULT"; $SIG{QUIT}="DEFAULT"; exec @ARGV' \
