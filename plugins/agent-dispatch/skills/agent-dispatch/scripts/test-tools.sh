@@ -1559,16 +1559,18 @@ t_mut_restore_second_signal() { # 되돌리는 cp 가 대상을 비운 순간 �
     mut_no_leftover
   done
 }
-t_mut_hup_during_test() { # 변이가 걸린 시험이 도는 동안 mutate.sh 에만 온 HUP
-  local MUTL_BIN=''
-  mut_setup
-  echo 'echo started >> started; i=0; while [ ! -e go ]; do i=$((i + 1)); [ $i -lt 200 ] || exit 124; sleep 0.05; done
+t_mut_hup_during_test() { # 변이가 걸린 시험이 도는 동안 mutate.sh 에만 온 HUP, TERM
+  local s MUTL_BIN='' base=$CASE CASE=$CASE
+  for s in HUP:129 TERM:143; do
+    CASE="$base ${s%:*}"; mut_setup
+    echo 'echo started >> started; i=0; while [ ! -e go ]; do i=$((i + 1)); [ $i -lt 200 ] || exit 124; sleep 0.05; done
 i=0; while grep -q limit=4 f && [ $i -lt 40 ]; do i=$((i + 1)); sleep 0.05; done; head -n 1 f > seen' > "$T/u.sh"
-  mut_spawn --no-baseline --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh u.sh
-  mutl_await "$T/started" 1; kill -HUP "$MUTL_PID"; : > "$T/go"; mutl_wait 2>/dev/null; mutl_await "$T/seen" 1
-  [ "$(cat "$T/seen")" = 'limit=4' ] || bad "시험이 도는데 대상을 되돌렸다: $(cat "$T/seen")"
-  expect_rc 129; expect_out ''; [ "$(cat "$T/f")" = "$MUT_ORIG" ] || bad "대상이 원본이 아니다: $(cat "$T/f")"
-  mut_no_leftover
+    mut_spawn --no-baseline --file "$T/f" --from 'limit=3' --to 'limit=4' -- sh u.sh
+    mutl_await "$T/started" 1; kill -"${s%:*}" "$MUTL_PID"; : > "$T/go"; mutl_wait 2>/dev/null; mutl_await "$T/seen" 1
+    [ "$(cat "$T/seen")" = 'limit=4' ] || bad "$CASE: 시험이 도는데 대상을 되돌렸다: $(cat "$T/seen")"
+    expect_rc "${s#*:}"; expect_out ''; [ "$(cat "$T/f")" = "$MUT_ORIG" ] || bad "$CASE: 대상이 원본이 아니다: $(cat "$T/f")"
+    mut_no_leftover
+  done
 }
 t_mut_readonly() { # 쓸 수 없는 대상은 시험을 돌리기 전에 멈춘다
   [ "$(id -u)" != 0 ] || { echo "SKIP root 는 쓰기 권한에 막히지 않는다: $CASE"; return 0; }
