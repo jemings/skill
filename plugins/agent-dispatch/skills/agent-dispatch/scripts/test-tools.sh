@@ -1916,6 +1916,29 @@ t_mutl_stdin() { # 부모의 stdin 에 글이 있어도 시험은 읽지 않는�
   mutl --dir "$T/d1" -- sh t.sh <<<'부모의 글'; expect_rc 0
   [ -z "$(cat "$T/in")" ] || bad "시험이 부모의 stdin 을 읽었다: $(cat "$T/in")"
 }
+t_mut_no_hires() { # Time::HiRes 가 없는 perl(Debian 의 perl-base)에서도 두 꼴이 판정하고, mtime 은 앞서 쓰인 파일보다 뒤 초다
+  mut_setup; mkdir -p "$T/lib/Time"; printf 'die "no Time::HiRes\\n";\n' > "$T/lib/Time/HiRes.pm"
+  PERL5LIB=$T/lib RUN_DIR=$T run mutate.sh --file "$T/f" --from limit=3 --to limit=4 -- sh -c "grep -q limit=3 '$T/f'; rc=\$?; : > '$T/stamp'; exit \$rc"; RUN_DIR=''
+  expect_rc 0; expect_out 'KILLED rc=1'
+  perl -e 'exit !((stat shift)[9] > (stat shift)[9])' "$T/f" "$T/stamp" || bad "되돌린 파일이 시험이 쓴 파일보다 다음 초가 아니다"
+  mutl_setup; mutl_add a f limit=3 limit=4; export PERL5LIB=$T/lib; mkdir -p "$T/lib/Time"; echo 'die;' > "$T/lib/Time/HiRes.pm"
+  mutl --dir "$T/d1" -- sh t.sh; unset PERL5LIB; expect_rc 0; expect_stderr ''; expect_out $'a\tKILLED rc=1\nkilled=1 survived=0 error=0'
+}
+t_mutl_path_guards() { # pwd -L 과 준 글자의 겹친 '/' 도 보고, 상대로 준 --dir 는 글자가 아니라 풀어서 견준다
+  local why='시험 명령에 --dir 의 경로가 있다(명령은 사본마다 그 안에서 돈다)'; mutl_setup; mutl_add ok f limit=3 limit=4; mkdir "$T/x"; ln -s d1 "$T/link"
+  mutl_refuses "$why: '$T/link/t.sh'" --list "$T/l" --dir "$T/x/../link" -- sh "$T/link/t.sh"
+  mutl_refuses "$why: '$T/x/../d1/t.sh'" --list "$T/l" --dir "$T//x/../d1" -- sh "$T/x/../d1/t.sh"
+  mutl --dir d1 -- sh t.sh other/d1; expect_rc 0
+}
+t_mutl_signal_in_args() { # 인자를 보는 자식(grep, ps)을 기다리는 동안 부모에만 온 INT 를 버리지 않는다
+  local tool when
+  for tool in grep:-E ps:-A; do
+    mutl_setup; mutl_add a f limit=3 limit=4; mkdir "$T/bin"; CASE_NOTE=${tool%:*} when=${tool#*:}
+    printf '#!/bin/sh\n[ "$1" != "%s" ] || [ -e "%s/sent" ] || { : > "%s/sent"; kill -INT "$(cat "%s/pid")"; }\nexec %s "$@"\n' "$when" "$T" "$T" "$T" "$(type -P "${tool%:*}")" > "$T/bin/${tool%:*}"; chmod +x "$T/bin/${tool%:*}"
+    MUTL_BIN=$T/bin; mutl_start --dir "$T/d1"; MUTL_BIN=''; mutl_aborted 130; expect_ran ''
+    [ -e "$T/sent" ] || bad "${tool%:*} 이 불리지 않았다"
+  done
+}
 t_mutl_path_aliases() { # 명령에 든 T 의 경로는 // 와 /./ 를 줄여, 준 글자, pwd -L, pwd -P 와 견준다
   local why='시험 명령에 --dir 의 경로가 있다(명령은 사본마다 그 안에서 돈다)' p; mutl_setup; mutl_dirs 2; mutl_add ok f limit=3 limit=4; ln -s d1 "$T/link"; mkdir "$T/x"
   local l=(--list "$T/l")
@@ -1930,8 +1953,9 @@ t_mutl_logs_inside() { # 로그와 떠 둔 원본이 T 안이면 시험이 지�
   mutl_refuses "$why: '$T/d1/muts.logs'" --list "$T/d1/muts" --dir "$T/d1" -- sh t.sh
   mutl_refuses "$why: 'd2'" --list "$T/l" --dir "$T/d1" --dir "$T/d2" --logs d2 -- sh t.sh
   mutl_refuses "$why: '$T/link/a/b'" --list "$T/l" --dir "$T/d1" --dir "$T/d2" --logs "$T/link/a/b" -- sh t.sh
+  mutl_refuses "--logs 가 없는 디렉터리를 '..' 로 지난다: 'new/../d1/logs'" --list "$T/l" --dir "$T/d1" --logs new/../d1/logs -- sh t.sh
+  [ ! -e "$T/new" ] || bad "거절하기 전에 디렉터리를 만들었다"
   [ "$(find "$T/d1" "$T/d2")" = "$before" ] || bad "사본에 무언가를 만들었다: $(find "$T/d1" "$T/d2")"
-  mutl_refuses "$why: 'new/../d1/logs'" --list "$T/l" --dir "$T/d1" --logs new/../d1/logs -- sh t.sh
   mutl --dir "$T/d1" --logs "$T/d1-logs" -- sh t.sh; expect_rc 0
 }
 t_mutl_work_gone() { # 시험이 작업 디렉터리나 판정 파일을 지워도 빈 판정을 내지 않고, 그 사본을 알린다
@@ -2775,7 +2799,7 @@ tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_or
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path
 mutl_verdicts mutl_logs mutl_literal mutl_bad_list mutl_symlink mutl_bad_args mutl_log_unwritable mutl_baseline_red mutl_after_red mutl_undecided mut_undecided mutl_fail_lines mutl_parallel mutl_signals mutl_signal_baseline mutl_signal_early mutl_signal_late_child mutl_signal_orphan mutl_signal_slow_restore mutl_signal_in_cp mutl_signal_stubborn mutl_restore_hangs mutl_restore_fails mutl_worker_killed mutl_signal_leftover mutl_target_state mutl_signal_before_test mutl_signal_rest
-mutl_mtime mutl_mtime_newest mut_mtime mut_mtime_newest mutl_pyc mutl_stdin mutl_path_aliases mutl_logs_inside mutl_work_gone mutl_hardlink mutl_nul mutl_reports mutl_signal_detached mutl_signal_stopped mutl_parent_killed mutl_signal_any_time mutl_signal_at_mkdir
+mutl_mtime mutl_mtime_newest mut_mtime mut_mtime_newest mut_no_hires mutl_signal_in_args mutl_path_guards mutl_pyc mutl_stdin mutl_path_aliases mutl_logs_inside mutl_work_gone mutl_hardlink mutl_nul mutl_reports mutl_signal_detached mutl_signal_stopped mutl_parent_killed mutl_signal_any_time mutl_signal_at_mkdir
 frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_label_read_failure preflight_unreadable_repo preflight_named_labels preflight_query_boundaries preflight_map_fails_before_pipeline
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_resolved frontier_body_fail value_missing value_empty missing_case_fn

@@ -55,12 +55,13 @@ need_arg() { [ $# -ge 2 ] || die "$1 에 값을 줘라"; }
 
 export PYTHONDONTWRITEBYTECODE=1
 renew() { # <파일> -- mtime 을 그때까지 쓰인 어떤 파일보다도 뒤로 한다. 파일 시각의 눈금은 거칠어(약 4ms) 한 번 찍으면 앞 산출물과 같을 수 있고, 같으면 make 는 다시 짓지 않는다
-  perl -MTime::HiRes=stat,sleep -e '
-    my ($file) = @ARGV; my $first;
+  # Time::HiRes 가 없는 perl(Debian 의 perl-base)이면 초가 바뀔 때까지 찍는다(1초까지)
+  perl -e '
+    my ($file) = @ARGV; my $first; my $fine = eval { require Time::HiRes; 1 };
     while (1) {
       utime undef, undef, $file or die "mutate: $file: $!\n";
-      my $now = (stat $file)[9]; $first = $now unless defined $first;
-      last if $now > $first; sleep 0.001;
+      my $now = ($fine ? Time::HiRes::stat($file) : stat $file)[9]; $first = $now unless defined $first;
+      last if $now != $first; select undef, undef, undef, 0.001;
     }' -- "$1"
 }
 undecided() { [ "$1" -ge 124 ]; } # <exit code> -- 끊김(124), 건너뜀(125), 못 돌림(126, 127), 신호(128 이상)는 시험이 진 것이 아니다
@@ -237,7 +238,10 @@ refuse_logs_inside() { # <실제 경로>
 open_work() { # --logs 를 실제 경로로 풀고 그 안에 작업 디렉터리를 만든다. 사본 안이면 만들기 전에 멈춘다
   local at=$logs logical physical
   case $at in /*) ;; *) at=$PWD/$at ;; esac
-  while [ ! -d "${at:-/}" ]; do at=${at%/*}; done
+  while [ ! -d "${at:-/}" ]; do
+    [ "${at##*/}" != .. ] || die "--logs 가 없는 디렉터리를 '..' 로 지난다: '$logs'"
+    at=${at%/*}
+  done
   resolve "${at:-/}" && refuse_logs_inside "$physical"
   mkdir -p -- "$logs" && resolve "$logs" || die "--logs 를 쓸 수 없다: '$logs'"
   refuse_logs_inside "$physical"
@@ -306,6 +310,9 @@ run_list() { # <시험 명령...>
     # shellcheck disable=SC2064  # exit code 를 지금 펼친다
     trap "interrupted ${k#*:}" "${k%:*}"
   done
+  # trap 을 걸기 전에 자식을 띄우지 않는다: 그 자식을 기다리는 동안 이 셸에만 온 INT 를 bash 가 버린다
+  grep -E -e "$fail" /dev/null 2>/dev/null
+  [ $? -lt 2 ] || die "--fail 이 올바른 ERE 가 아니다: '$fail'"
   ps -A -o pid=,ppid=,pgid=,stat= >/dev/null 2>&1 || die "ps 를 쓸 수 없다(중단할 때 자손을 찾는다)"
   check_dirs
   check_command
@@ -365,8 +372,6 @@ done
 if [ "$have_list" = 1 ]; then
   [ -z "$single_opt" ] || die "$single_opt 는 --list 와 함께 쓸 수 없다"
   [ -f "$list" ] || die "--list 가 없다: '$list'"
-  grep -E -e "$fail" /dev/null 2>/dev/null
-  [ $? -lt 2 ] || die "--fail 이 올바른 ERE 가 아니다: '$fail'"
   [ $# -gt 0 ] || die "-- 뒤에 시험 명령을 줘라"
   : "${logs:=$list.logs}"
   run_list "$@"
