@@ -1741,9 +1741,8 @@ mutl_none_left() { # 남은 것은 $T 로 가려 끝내고 진 것으로 센다
     ! kill -KILL "$left" 2>/dev/null || bad "$CASE_NOTE: 자손 $left 이 남았다"
   done
 }
-mutl_aborted() { # <exit code> -- 판정도 합계도 없고, 자손도 임시 파일도 없고, 파일은 원래대로다
-  mutl_wait; expect_rc "$1"; expect_out ''; expect_stderr ''; mutl_none_left; mutl_restored
-}
+mutl_ended() { mutl_wait; expect_rc "$1"; expect_out ''; mutl_none_left; mutl_restored; } # <exit code> -- 판정도 합계도 없고, 자손도 임시 파일도 없고, 파일은 원래대로다
+mutl_aborted() { mutl_ended "$1"; expect_stderr ''; } # <exit code>
 mutl_sig_setup() { # <변이가 걸렸을 때 도는 글> -- 사본 둘에 변이가 하나씩 걸린다
   mutl_setup; mutl_test "[ -n \"\$MUTANT_NAME\" ] || exit 0; $1"; mutl_dirs 2; mutl_add a f limit=3 limit=4; mutl_add b f other=1 other=2; mutl_add c f limit=3 limit=5
 }
@@ -1768,7 +1767,7 @@ t_mutl_signal_early() { # 첫 사본의 일꾼을 띄운 직후, 그 pid 를 적
   local phase s=$SECONDS; CASE_NOTE=early
   for phase in 1 2; do
     mutl_sig_setup "$MUTL_SLEEP"; [ $phase = 2 ] || { mutl_test "$MUTL_SLEEP"; cp "$T/d1/t.sh" "$T/d2/t.sh"; }
-    sed 's/^    workers\[k\]=\$!$/    [ $k != 0 ] || [ $((launched = ${launched:-0} + 1)) != '$phase' ] || { sleep 0.5; kill -TERM $$; }\n&/' "$SCRIPTS/mutate.sh" > "$T/early.sh"
+    sed 's/^    workers\[k\]=\$!$/    [ $k != 0 ] || [ $((nth_start = ${nth_start:-0} + 1)) != '$phase' ] || { sleep 0.5; kill -TERM $$; }\n&/' "$SCRIPTS/mutate.sh" > "$T/early.sh"
     ! cmp -s "$SCRIPTS/mutate.sh" "$T/early.sh" || bad "신호를 끼울 자리를 찾지 못했다"
     MUTL_SCRIPT=$T/early.sh; mutl_start --dir "$T/d1" --dir "$T/d2"; MUTL_SCRIPT=''; mutl_aborted 143
     [ "$(cat "$T/pids" | wc -l)" = 1 ] || bad "$phase: 시험이 하나만 떠 있어야 한다: $(cat "$T/pids" | wc -l)"
@@ -1783,10 +1782,10 @@ t_mutl_signal_late_child() { # 신호 뒤에 뜬 자손(시험의 정리)에는 
 t_mutl_signal_orphan() { # 부모가 먼저 죽은 자손도 끝낸다
   mutl_sig_setup "( sh -c 'echo \$\$ >> ../pids; exec sleep 30' & ); sleep 30"; mutl_signal TERM parent 143
 }
-# 대상을 반쯤 쓰고 <초> 를 잔 뒤 진짜 cp 를 하는 cp. $T/cp_n 에 부른 횟수를 적고, $T/cp_kill 의 번째면 mutate.sh 에 TERM 을 보낸다
+# 받는 쪽에 원본의 앞 3바이트만 쓰고 <초> 를 잔 뒤 진짜 cp 를 하는 cp. $T/cp_n 에 부른 횟수를 적고, $T/cp_kill 의 번째면 mutate.sh 에 TERM 을 보낸다
 mutl_slow_cp() { # <초>
   mkdir -p "$T/bin"; MUTL_BIN=$T/bin
-  printf '#!/bin/sh\nfor to; do :; done\necho x >> %s/cp_n\nhead -c 3 "$to" > "$to.half" 2>/dev/null && cat "$to.half" > "$to"; rm -f "$to.half"\n[ "$(cat %s/cp_kill 2>/dev/null)" != "$(($(wc -l < %s/cp_n)))" ] || kill -TERM "$(cat %s/pid)"\nsleep %s\nexec %s "$@"\n' "$T" "$T" "$T" "$T" "$1" "$(command -v cp)" > "$T/bin/cp"
+  printf '#!/bin/sh\nfor to; do from=$last; last=$to; done\necho x >> %s/cp_n\nhead -c 3 "$from" > "$to"\n[ "$(cat %s/cp_kill 2>/dev/null)" != "$(($(wc -l < %s/cp_n)))" ] || kill -TERM "$(cat %s/pid)"\nsleep %s\nexec %s "$@"\n' "$T" "$T" "$T" "$T" "$1" "$(command -v cp)" > "$T/bin/cp"
   chmod +x "$T/bin/cp"
 }
 t_mutl_signal_slow_restore() { # 되돌리는 cp 가 느려도 끝까지 기다린다. 버티는 시험을 KILL 한 뒤에 시작한 되돌리기도 그렇다
@@ -1859,6 +1858,128 @@ t_mutl_signal_rest() { # 신호가 온 뒤에는 남은 변이를 걸지 않는�
   mutl_slow_cp 1; mutl_start --dir "$T/d1"; MUTL_BIN=''; mutl_await "$T/pids" 1; kill -TERM "$MUTL_PID"; mutl_aborted 143
   [ "$(wc -l < "$T/cp_n")" -le 3 ] || bad "신호 뒤에 변이를 더 걸었다: cp $(wc -l < "$T/cp_n") 번"
 }
+# 시각으로 다시 짓는 빌드: <원본>.src 의 mtime 이 <원본>.o 보다 확실히 뒤일 때만 .o 를 다시 쓴다(make 의 규칙). 마지막 일이 .o 를 새로 찍는 것이라 되돌리기와 눈금이 자주 겹친다
+MUT_BUILD='perl -MTime::HiRes=stat -e '\''for my $n (qw(a b)) { my ($s, $o) = map { (stat "$n.$_")[9] } qw(src o); next if defined $o && $s <= $o; open my $i, "<", "$n.src" or exit 125; my $x = <$i>; open my $w, ">", "$n.o"; print $w $x; close $w; $x{$n} = 1 }
+my $bad = 0; for ("a.o:A=1", "b.o:B=1") { my ($f, $want) = split /:/; open my $i, "<", $f or exit 125; $bad = 1 if index(<$i>, $want) }
+for (keys %x) { utime undef, undef, "$_.o" } exit $bad'\'
+mut_build_setup() { printf 'A=1\n' > "$1/a.src"; printf 'B=1 # note\n' > "$1/b.src"; } # <디렉터리>
+t_mutl_mtime() { # 앞 변이의 산출물이 다음 변이를 지게 하지 않는다. 눈금이 겹치도록 30번 되풀이한다
+  local i want=''; mutl_setup; mut_build_setup "$T/d1"; mutl_test "$MUT_BUILD"
+  for ((i = 0; i < 30; i++)); do
+    mutl_add "kill$i" a.src A=1 "A=2$i"; mutl_add "equiv$i" b.src note "NOTE$i"; want="${want}kill$i"$'\tKILLED rc=1\n'"equiv$i"$'\tSURVIVED\n'
+  done
+  mutl --dir "$T/d1" -- sh t.sh; expect_rc 1; expect_out "${want}killed=30 survived=30 error=0"
+}
+t_mutl_mtime_newest() { # 변이를 건 대상은 그때까지 쓰인 어떤 파일보다도 확실히 뒤다
+  local i; mutl_setup
+  printf '%s\n' 'use File::Find; use Time::HiRes; my $t = (Time::HiRes::stat("f"))[9]; my $bad = 0;' \
+    'find(sub { return if !-f $_ || $_ eq "ran" || $_ eq "so" || $_ eq "se" || $_ eq "$ENV{MUTANT_NAME}.log" || $File::Find::name eq "../d1/f"; if ((Time::HiRes::stat($_))[9] >= $t) { print "$File::Find::name\n"; $bad = 1 } }, ".."); exit $bad;' > "$T/newest.pl"
+  mutl_test '[ -z "$MUTANT_NAME" ] || perl ../newest.pl'
+  for ((i = 0; i < 25; i++)); do mutl_add "m$i" f limit=3 "limit=4$i"; done
+  mutl --dir "$T/d1" -- sh t.sh; expect_rc 1; [ "$(printf '%s\n' "$OUT" | tail -n 1)" = 'killed=0 survived=25 error=0' ] || bad "대상보다 늦지 않은 파일이 없어야 한다: $(cat "$T"/l.logs/m*.log | sort | uniq -c | tr '\n' ' ')"
+}
+t_mut_mtime() { # 하나짜리 꼴도 되돌린 파일이 산출물보다 뒤라 다음 변이가 앞 변이의 산출물로 지지 않는다
+  local i; mut_setup; mkdir "$T/d"; mut_build_setup "$T/d"; printf '%s\n' "$MUT_BUILD" > "$T/d/t.sh"
+  for ((i = 0; i < 30; i++)); do
+    RUN_DIR=$T/d run mutate.sh --no-baseline --file a.src --from A=1 --to A=2 -- sh t.sh; expect_rc 0; expect_out 'KILLED rc=1'
+    RUN_DIR=$T/d run mutate.sh --no-baseline --file b.src --from note --to NOTE -- sh t.sh; expect_rc 1; expect_out SURVIVED
+  done
+  RUN_DIR=''
+}
+t_mutl_pyc() { # 소스와 견주지 않는 .pyc 도 변이를 쓴 뒤(m), 되돌린 뒤(n)에 남아 판정을 바꾸지 않는다
+  mut_py_setup || return 0; mutl_setup
+  echo 'A=1' > "$T/d1/a.py"; echo 'B=1 # x' > "$T/d1/b.py"
+  local compile='import py_compile as p; p.compile("a.py", invalidation_mode=p.PycInvalidationMode.UNCHECKED_HASH)'
+  ( cd "$T/d1" && python3 -c "$compile" ) || bad ".pyc 를 만들지 못했다"
+  mutl_test "[ \"\$MUTANT_NAME\" != compile ] || python3 -c '$compile' || exit 125
+python3 -c 'import sys; sys.path.insert(0, \".\"); import a; sys.exit(a.A != 1)'"
+  mutl_add m a.py A=1 A=2; mutl_add compile a.py A=1 A=3; mutl_add n b.py '# x' '# y'
+  mutl --dir "$T/d1" -- sh t.sh; expect_rc 1; expect_stderr ''; expect_out $'m\tKILLED rc=1\ncompile\tKILLED rc=1\nn\tSURVIVED\nkilled=2 survived=1 error=0'
+}
+t_mutl_stdin() { # 부모의 stdin 에 글이 있어도 시험은 읽지 않는다
+  mutl_setup; mutl_test 'cat > ../in.${MUTANT_NAME:-none}; [ -z "$MUTANT_NAME" ]'; mutl_add a f limit=3 limit=4
+  mutl --dir "$T/d1" -- sh t.sh <<<'부모의 글'; expect_rc 0
+  [ -z "$(cat "$T/in.none" "$T/in.a")" ] || bad "시험이 부모의 stdin 을 읽었다: $(cat "$T/in.none" "$T/in.a")"
+}
+t_mutl_path_aliases() { # 명령에 든 T 의 경로는 // 와 /./ 를 줄여, 준 글자, pwd -L, pwd -P 와 견준다
+  local why='시험 명령에 --dir 의 경로가 있다(명령은 사본마다 그 안에서 돈다)' p; mutl_setup; mutl_dirs 2; mutl_add ok f limit=3 limit=4; ln -s d1 "$T/link"; mkdir "$T/x"
+  local l=(--list "$T/l")
+  mutl_refuses "$why: '$T//d1/t.sh'" "${l[@]}" --dir "$T//d1" --dir "$T//d2" -- sh "$T//d1/t.sh"
+  for p in "$T///d1/t.sh" "$T/././d1/t.sh" "$T/.//./d1"; do mutl_refuses "$why: '$p'" "${l[@]}" --dir "$T/d1" -- sh t.sh "$p"; done
+  mutl_refuses "$why: '$T/d1/t.sh'" "${l[@]}" --dir "$T/.//d1/." -- sh "$T/d1/t.sh"
+  mutl_refuses "$why: '$T/x/../d1/t.sh'" "${l[@]}" --dir "$T/x/../d1" -- sh "$T/x/../d1/t.sh"
+  mutl_refuses "$why: '$T/link/t.sh'" "${l[@]}" --dir link -- sh "$T/link/t.sh"
+}
+t_mutl_logs_inside() { # 로그와 떠 둔 원본이 T 안이면 시험이 지울 수 있다. 기본값, 준 값, symlink 모두 걸리고 T 에 아무것도 만들지 않는다
+  local why="--logs 가 --dir 안이다(사본 밖의 자리를 --logs 로 줘라)" before; mutl_setup; mutl_dirs 2; mutl_add ok f limit=3 limit=4; ln -s d2 "$T/link"; cp "$T/l" "$T/d1/muts"; before=$(find "$T/d1" "$T/d2")
+  mutl_refuses "$why: '$T/d1/muts.logs'" --list "$T/d1/muts" --dir "$T/d1" -- sh t.sh
+  mutl_refuses "$why: 'd2'" --list "$T/l" --dir "$T/d1" --dir "$T/d2" --logs d2 -- sh t.sh
+  mutl_refuses "$why: '$T/link/a/b'" --list "$T/l" --dir "$T/d1" --dir "$T/d2" --logs "$T/link/a/b" -- sh t.sh
+  [ "$(find "$T/d1" "$T/d2")" = "$before" ] || bad "사본에 무언가를 만들었다: $(find "$T/d1" "$T/d2")"
+  mutl_refuses "$why: 'new/../d1/logs'" --list "$T/l" --dir "$T/d1" --logs new/../d1/logs -- sh t.sh
+  mutl --dir "$T/d1" --logs "$T/d1-logs" -- sh t.sh; expect_rc 0
+}
+t_mutl_work_gone() { # 시험이 작업 디렉터리나 판정 파일을 지워도 빈 판정을 내지 않고, 그 사본을 알린다
+  mutl_setup; mutl_test '[ "$MUTANT_NAME" != b ] || rm -rf ../l.logs/.work.*; [ -z "$MUTANT_NAME" ]'; mutl_add a f limit=3 limit=4; mutl_add b f limit=3 limit=4; mutl_add c f limit=3 limit=4
+  mutl --dir "$T/d1" -- sh t.sh; expect_rc 2
+  expect_out $'a\tERROR 이 사본을 끝까지 돌리지 못했다(exit 1)\nb\tERROR 이 사본을 끝까지 돌리지 못했다(exit 1)\nc\tERROR 이 사본을 끝까지 돌리지 못했다(exit 1)\nkilled=0 survived=0 error=3'
+  [ "$(tail -n 1 "$T/se")" = "mutate: 작업 디렉터리가 사라졌다. 변이된 채 남았을 수 있다: '$T/d1'" ] || bad "사본을 알리지 않았다: $ERR"
+  mutl_setup; mutl_test '[ "$MUTANT_NAME" != b ] || rm -f ../l.logs/.work.*/0.verdict; [ -z "$MUTANT_NAME" ]'; mutl_add a f limit=3 limit=4; mutl_add b f limit=3 limit=4
+  mutl --dir "$T/d1" -- sh t.sh; expect_rc 2; mutl_restored
+  expect_out $'a\tERROR 판정 파일이 사라졌다\nb\tKILLED rc=1\nkilled=1 survived=0 error=1'; expect_stderr "mutate: 판정 파일이 사라졌다: '$T/d1'"
+}
+t_mutl_hardlink() { # 링크 수가 2 이상인 대상에 제자리에 쓰면 다른 곳의 파일까지 바뀐다
+  mutl_setup; mutl_dirs 2; echo a > "$T/orig"; ln "$T/orig" "$T/d2/g"; echo a > "$T/d1/g"; mutl_add x g a b
+  mutl_refuses "대상이 hardlink 다(다른 곳의 파일까지 바뀐다): '$T/d2/g'" --list "$T/l" --dir "$T/d1" --dir "$T/d2" -- sh t.sh; [ "$(cat "$T/orig")" = a ] || bad "사본 밖을 고쳤다"
+}
+t_mutl_nul() { # bash 는 NUL 을 버린다: 이름과 경로의 다른 검사를 비켜 간다
+  local ok='@@mutant n\n@@file f\n@@from\nlimit=3\n@@to\nlimit=4\n@@end\n'; mutl_setup; mkdir "$T/out"; echo limit=3 > "$T/out/a"
+  printf "$ok"'@@mutant n\0\n@@file f\n@@from\nlimit=3\n@@to\nlimit=4\n@@end\n' > "$T/l"; mutl_refuses "목록 8행: 이름에 NUL 이 있다" --list "$T/l" --dir "$T/d1" -- sh t.sh
+  printf "$ok"'@@mutant x\n@@file .\0./out/a\n@@from\nlimit=3\n@@to\nlimit=4\n@@end\n' > "$T/l"; mutl_refuses "목록 9행: 파일에 NUL 이 있다" --list "$T/l" --dir "$T/d1" -- sh t.sh
+}
+t_mutl_reports() { # CR 은 판정 줄에 들지 않고, 일꾼의 오류는 stderr 에 나고, 돌지 않은 변이의 로그에 앞 실행의 것이 남지 않는다
+  mutl_setup; mutl_test 'printf "FAIL a\r\nFAIL b\rc\n"; echo out; [ -z "$MUTANT_NAME" ]'; mutl_add a f limit=3 limit=4
+  mutl --dir "$T/d1" --fail '^FAIL' -- sh t.sh; expect_rc 0; expect_out $'a\tKILLED rc=1\tFAIL a  | FAIL b c\nkilled=1 survived=0 error=0'
+  : > "$T/l"; mutl_add a f zz y; mutl --dir "$T/d1" -- sh t.sh; expect_rc 2; [ ! -s "$T/l.logs/a.log" ] || bad "앞 실행의 로그가 남았다: $(cat "$T/l.logs/a.log")"
+  mutl_setup; mutl_test '[ -n "$MUTANT_NAME" ] || exit 0; printf "#!/bin/sh\necho \"cp 의 까닭\" >&2; exit 1\n" > ../bin/cp; exit 1'; mutl_add a f limit=3 limit=4
+  mutl_slow_cp 0; mutl_start --dir "$T/d1"; MUTL_BIN=''; mutl_wait; expect_rc 2; expect_err 'cp 의 까닭'; mutl_unrestored
+}
+t_mutl_signal_detached() { # TERM 을 버티고 제 세션으로 떨어져 나간 자손: 부모가 살아 있을 때 보아 두고 끝낸다
+  mutl_sig_setup "setsid sh -c 'trap : TERM; echo \$\$ >> ../pids; while :; do sleep 1; done' & wait"; mutl_signal TERM parent 143
+}
+t_mutl_signal_stopped() { # 제 그룹을 멈춘(STOP) 시험을 깨워 끝낸다. KILL 할 때까지 기다리지 않는다
+  local p i s; CASE_NOTE=STOP; mutl_setup; mutl_test '[ -n "$MUTANT_NAME" ] || exit 0; echo $$ >> ../pids; kill -STOP 0; sleep 30'; mutl_add a f limit=3 limit=4
+  mutl_start --dir "$T/d1"; mutl_await "$T/pids" 1; p=$(cat "$T/pids")
+  for ((i = 0; i < 400; i++)); do case $(ps -A -o pid=,stat= | awk -v p="$p" '$1 == p { print $2 }') in T*) break ;; esac; sleep 0.05; done
+  s=$SECONDS; kill -TERM "$MUTL_PID"; mutl_aborted 143; [ $((SECONDS - s)) -lt 4 ] || bad "깨우지 않고 $((SECONDS - s))초를 기다렸다"
+}
+t_mutl_parent_killed() { # 부모만 KILL: 걸려 있던 변이를 되돌리고 다음 변이로 가지 않는다
+  local i; CASE_NOTE='부모 KILL'; mutl_setup; mutl_test '[ -n "$MUTANT_NAME" ] || exit 0; echo $$ >> ../pids; while [ ! -e ../go ]; do sleep 0.05; done; exit 1'
+  for i in a b c d; do mutl_add $i f limit=3 limit=4; done
+  mutl_start --dir "$T/d1"; mutl_await "$T/pids" 1; kill -KILL "$MUTL_PID"; wait "$MUTL_PID" 2>/dev/null; : > "$T/go"
+  for ((i = 0; i < 400; i++)); do ps -A -o args= | T=$T awk 'index($0, "--list " ENVIRON["T"] "/l") { found = 1 } END { exit !found }' || break; sleep 0.05; done
+  mutl_none_left; expect_ran $'||d1\na|f|d1'; [ "$(cat "$T/d1/f")" = $'limit=3\nother=1\ntwice\ntwice' ] || bad "되돌리지 않았다: $(cat "$T/d1/f")"
+}
+t_mutl_signal_any_time() { # 인자를 보고 작업 디렉터리를 만드는 동안의 어느 때 와도 exit code 는 신호의 것이고 아무것도 남지 않는다
+  local ms s; CASE_NOTE='아무 때'
+  mutl_sig_setup "$MUTL_SLEEP"; mutl_test "$MUTL_SLEEP"; mutl_dirs 2; cp "$T/d1/t.sh" "$T/d2/t.sh"
+  for ((ms = 0; ms < 120; ms++)); do
+    for s in "TERM $((ms % 2))" "INT $((ms % 2))"; do
+      mutl_start --dir "$T/d1" --dir "$T/d2"; mutl_await_pid; sleep "0.$(printf '%03d' $((ms / 2)))"
+      if [ "${s#* }" = 1 ]; then kill -"${s% *}" -- -"$MUTL_PID"; else kill -"${s% *}" "$MUTL_PID"; fi 2>/dev/null
+      case $s in TERM*) mutl_ended 143 ;; *) mutl_ended 130 ;; esac
+      case $ERR in *mutate:*|*trap*) bad "$ERR" ;; esac   # 그룹에 온 신호로 죽은 자식을 bash 가 알리는 줄은 괜찮다
+      [ $BAD = 0 ] || { echo "신호 $s, ${ms}번째" >&2; return; }
+      rm -f "$T/pid" "$T/pids"
+    done
+  done
+}
+t_mutl_signal_at_mkdir() { # 작업 디렉터리가 생기자마자 온 신호: 디렉터리가 남지 않는다
+  mutl_setup; mutl_add a f limit=3 limit=4; mkdir "$T/bin"; CASE_NOTE=mkdir
+  printf '#!/bin/sh\n%s "$@" || exit\nfor last; do :; done\ncase $last in */.work.*) kill -TERM "$(cat %s/pid)" ;; esac\n' "$(command -v mkdir)" "$T" > "$T/bin/mkdir"; chmod +x "$T/bin/mkdir"
+  MUTL_BIN=$T/bin; mutl_start --dir "$T/d1"; MUTL_BIN=''; mutl_aborted 143; expect_ran ''
+}
+mutl_await_pid() { local i; for ((i = 0; i < 2000; i++)); do [ ! -s "$T/pid" ] || return; sleep 0.005; done; bad "mutate.sh 가 뜨지 않았다"; }
 
 # ---- frontier.sh
 t_frontier_map() {
@@ -2639,6 +2760,7 @@ tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_or
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path
 mutl_verdicts mutl_logs mutl_literal mutl_bad_list mutl_symlink mutl_bad_args mutl_log_unwritable mutl_baseline_red mutl_after_red mutl_undecided mut_undecided mutl_fail_lines mutl_parallel mutl_signals mutl_signal_baseline mutl_signal_early mutl_signal_late_child mutl_signal_orphan mutl_signal_slow_restore mutl_signal_in_cp mutl_signal_stubborn mutl_restore_hangs mutl_restore_fails mutl_worker_killed mutl_signal_leftover mutl_target_state mutl_signal_before_test mutl_signal_rest
+mutl_mtime mutl_mtime_newest mut_mtime mutl_pyc mutl_stdin mutl_path_aliases mutl_logs_inside mutl_work_gone mutl_hardlink mutl_nul mutl_reports mutl_signal_detached mutl_signal_stopped mutl_parent_killed mutl_signal_any_time mutl_signal_at_mkdir
 frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_label_read_failure preflight_unreadable_repo preflight_named_labels preflight_query_boundaries preflight_map_fails_before_pipeline
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_resolved frontier_body_fail value_missing value_empty missing_case_fn
