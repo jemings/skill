@@ -1870,13 +1870,28 @@ t_mutl_mtime() { # 앞 변이의 산출물이 다음 변이를 지게 하지 않
   done
   mutl --dir "$T/d1" -- sh t.sh; expect_rc 1; expect_out "${want}killed=30 survived=30 error=0"
 }
+# 눈금 겹침을 만든다: mutate.sh 가 띄우는 perl 과 cat 이 제 일을 시작하기 직전에 $T/stamp 를 새로 찍게 한다. $T/newest.pl 은 대상보다 앞서지 않은 파일이 하나라도 있으면 진다
+mut_stamp_setup() { # <대상> <보지 않을 파일 이름...>
+  local target=$1; shift; mkdir "$T/lib"; printf '#!/bin/sh\n: > "$STAMP"\nexec %s "$@"\n' "$(command -v cat)" > "$T/lib/cat"; chmod +x "$T/lib/cat"
+  printf 'package Stamp; if (open my $f, ">", $ENV{STAMP}) { close $f; utime undef, undef, $ENV{STAMP} } 1;\n' > "$T/lib/Stamp.pm"
+  printf '%s\n' 'use File::Find; use Time::HiRes; my ($target, %skip) = ($ARGV[0], map { $_ => 1 } @ARGV); my $t = (Time::HiRes::stat($target))[9]; my $bad = 0;' \
+    'find({ no_chdir => 1, wanted => sub { my ($name) = m{([^/]*)\z}; return if !-f $_ || $skip{$name} || $_ eq $target; if ((Time::HiRes::stat($_))[9] >= $t) { print "$name\n"; $bad = 1 } } }, $ENV{T}); exit $bad;' > "$T/newest.pl"
+  printf 'unset PERL5OPT; exec perl "%s" "%s"' "$T/newest.pl" "$target" > "$T/newest.sh"; [ $# = 0 ] || printf ' "%s"' "$@" >> "$T/newest.sh"; echo >> "$T/newest.sh"
+}
+mut_stamped() { T=$T PATH=$T/lib:$PATH STAMP=$T/stamp PERL5LIB=$T/lib PERL5OPT=-MStamp "$@"; } # <명령...>
 t_mutl_mtime_newest() { # 변이를 건 대상은 그때까지 쓰인 어떤 파일보다도 확실히 뒤다
-  local i; mutl_setup
-  printf '%s\n' 'use File::Find; use Time::HiRes; my $t = (Time::HiRes::stat("f"))[9]; my $bad = 0;' \
-    'find(sub { return if !-f $_ || $_ eq "ran" || $_ eq "so" || $_ eq "se" || $_ eq "$ENV{MUTANT_NAME}.log" || $File::Find::name eq "../d1/f"; if ((Time::HiRes::stat($_))[9] >= $t) { print "$File::Find::name\n"; $bad = 1 } }, ".."); exit $bad;' > "$T/newest.pl"
-  mutl_test '[ -z "$MUTANT_NAME" ] || perl ../newest.pl'
-  for ((i = 0; i < 25; i++)); do mutl_add "m$i" f limit=3 "limit=4$i"; done
-  mutl --dir "$T/d1" -- sh t.sh; expect_rc 1; [ "$(printf '%s\n' "$OUT" | tail -n 1)" = 'killed=0 survived=25 error=0' ] || bad "대상보다 늦지 않은 파일이 없어야 한다: $(cat "$T"/l.logs/m*.log | sort | uniq -c | tr '\n' ' ')"
+  local i; mutl_setup; mut_stamp_setup "$T/d1/f" ran so se '$MUTANT_NAME.log'
+  mutl_test '[ -z "$MUTANT_NAME" ] || . ../newest.sh'
+  for ((i = 0; i < 15; i++)); do mutl_add "m$i" f limit=3 "limit=4$i"; done
+  mut_stamped mutl --dir "$T/d1" -- sh t.sh; [ -e "$T/stamp" ] || bad "perl 이 stamp 를 찍지 않았다"
+  [ "$(printf '%s\n' "$OUT" | tail -n 1)" = 'killed=0 survived=15 error=0' ] || bad "대상보다 앞서지 않은 파일이 있다: $(cat "$T"/l.logs/m*.log | sort | uniq -c | tr '\n' ' ')"
+}
+t_mut_mtime_newest() { # 하나짜리 꼴도 그렇다
+  local i; mut_setup; mut_stamp_setup "$T/f" so se
+  for ((i = 0; i < 15; i++)); do
+    RUN_DIR=$T mut_stamped run mutate.sh --no-baseline --file "$T/f" --from limit=3 --to limit=4 -- sh "$T/newest.sh"; expect_rc 1; expect_out SURVIVED
+  done
+  RUN_DIR=''
 }
 t_mut_mtime() { # 하나짜리 꼴도 되돌린 파일이 산출물보다 뒤라 다음 변이가 앞 변이의 산출물로 지지 않는다
   local i; mut_setup; mkdir "$T/d"; mut_build_setup "$T/d"; printf '%s\n' "$MUT_BUILD" > "$T/d/t.sh"
@@ -1897,9 +1912,9 @@ python3 -c 'import sys; sys.path.insert(0, \".\"); import a; sys.exit(a.A != 1)'
   mutl --dir "$T/d1" -- sh t.sh; expect_rc 1; expect_stderr ''; expect_out $'m\tKILLED rc=1\ncompile\tKILLED rc=1\nn\tSURVIVED\nkilled=2 survived=1 error=0'
 }
 t_mutl_stdin() { # 부모의 stdin 에 글이 있어도 시험은 읽지 않는다
-  mutl_setup; mutl_test 'cat > ../in.${MUTANT_NAME:-none}; [ -z "$MUTANT_NAME" ]'; mutl_add a f limit=3 limit=4
+  mutl_setup; mutl_test 'cat >> ../in; [ -z "$MUTANT_NAME" ]'; mutl_add a f limit=3 limit=4
   mutl --dir "$T/d1" -- sh t.sh <<<'부모의 글'; expect_rc 0
-  [ -z "$(cat "$T/in.none" "$T/in.a")" ] || bad "시험이 부모의 stdin 을 읽었다: $(cat "$T/in.none" "$T/in.a")"
+  [ -z "$(cat "$T/in")" ] || bad "시험이 부모의 stdin 을 읽었다: $(cat "$T/in")"
 }
 t_mutl_path_aliases() { # 명령에 든 T 의 경로는 // 와 /./ 를 줄여, 준 글자, pwd -L, pwd -P 와 견준다
   local why='시험 명령에 --dir 의 경로가 있다(명령은 사본마다 그 안에서 돈다)' p; mutl_setup; mutl_dirs 2; mutl_add ok f limit=3 limit=4; ln -s d1 "$T/link"; mkdir "$T/x"
@@ -2760,7 +2775,7 @@ tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_or
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path
 mutl_verdicts mutl_logs mutl_literal mutl_bad_list mutl_symlink mutl_bad_args mutl_log_unwritable mutl_baseline_red mutl_after_red mutl_undecided mut_undecided mutl_fail_lines mutl_parallel mutl_signals mutl_signal_baseline mutl_signal_early mutl_signal_late_child mutl_signal_orphan mutl_signal_slow_restore mutl_signal_in_cp mutl_signal_stubborn mutl_restore_hangs mutl_restore_fails mutl_worker_killed mutl_signal_leftover mutl_target_state mutl_signal_before_test mutl_signal_rest
-mutl_mtime mutl_mtime_newest mut_mtime mutl_pyc mutl_stdin mutl_path_aliases mutl_logs_inside mutl_work_gone mutl_hardlink mutl_nul mutl_reports mutl_signal_detached mutl_signal_stopped mutl_parent_killed mutl_signal_any_time mutl_signal_at_mkdir
+mutl_mtime mutl_mtime_newest mut_mtime mut_mtime_newest mutl_pyc mutl_stdin mutl_path_aliases mutl_logs_inside mutl_work_gone mutl_hardlink mutl_nul mutl_reports mutl_signal_detached mutl_signal_stopped mutl_parent_killed mutl_signal_any_time mutl_signal_at_mkdir
 frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_label_read_failure preflight_unreadable_repo preflight_named_labels preflight_query_boundaries preflight_map_fails_before_pipeline
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_resolved frontier_body_fail value_missing value_empty missing_case_fn
