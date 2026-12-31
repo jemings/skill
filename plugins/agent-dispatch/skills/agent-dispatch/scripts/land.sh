@@ -154,9 +154,23 @@ same_patches() { # <로컬 끝> <PR HEAD> -- 로컬 끝에만 있는 커밋마�
   [ "$n" = "$(comm -12 <(patch_ids "$2..$1" | sort) <(patch_ids "$1..$2" | sort) | grep -c .)" ]
 }
 tree_status() { git -C "$1" status --porcelain --untracked-files=normal --ignore-submodules=none; }   # <worktree> -- 설정이 숨기는 submodule, 추적되지 않는 파일까지 본다
-submodules_pushed() { # <worktree> -- submodule 마다 브랜치, stash, HEAD 의 커밋이 모두 원격 브랜치나 태그에 있나. worktree 를 지우면 그 submodule 의 저장소도 지워진다
-  local left
-  left=$(git -C "$1" submodule --quiet foreach --recursive 'git rev-list --max-count=1 --branches HEAD $(git rev-parse -q --verify refs/stash) --not --remotes --tags' 2>/dev/null) && [ -z "$left" ]
+pushed() { # <git 디렉터리> -- 브랜치, stash, HEAD 의 커밋이 모두 원격 브랜치에 있나. 태그는 받은 것인지 여기서 만든 것인지 가를 수 없어 근거로 삼지 않는다
+  local stash left   # --work-tree: 지운 submodule 의 core.worktree 는 없는 디렉터리를 가리켜 git 이 진다
+  stash=$(git --git-dir="$1" --work-tree="$1" rev-parse -q --verify refs/stash)
+  left=$(git --git-dir="$1" --work-tree="$1" rev-list --max-count=1 --branches HEAD ${stash:+"$stash"} --not --remotes 2>/dev/null) && [ -z "$left" ]
+}
+submodules_safe() { # <트리> -- 지워도 submodule 에서 잃는 것이 없나. submodule 저장소는 이 트리의 git 디렉터리 안(deinit 했거나 지운 것도 남아 있다)이나 submodule 디렉터리 안에 있어 함께 지워진다
+  local d p
+  d=$(git -C "$1" rev-parse --absolute-git-dir) || return 1
+  if [ -d "$d/modules" ]; then
+    while IFS= read -r p; do pushed "${p%/objects}" || return 1; done < <(find "$d/modules" -type d -name objects -prune)
+  fi
+  while IFS= read -r p; do
+    p=${p#*$'\t'}; case $p in \"*) return 1 ;; esac   # git 이 따옴표로 감싼 이름은 풀지 않는다
+    if [ -e "$1/$p/.git" ]; then pushed "$(git -C "$1/$p" rev-parse --absolute-git-dir)" && submodules_safe "$1/$p" || return 1
+    elif [ -d "$1/$p" ] && [ -n "$(ls -A "$1/$p")" ]; then return 1   # 받지 않은 submodule 자리에 쓴 파일은 git status 에 나오지 않는다
+    fi
+  done < <(git -C "$1" -c core.quotePath=false ls-files -s | grep '^160000 ')
 }
 save_dirty() ( # <worktree> <PR> -- 커밋하지 않은 변경(추적되지 않는 파일까지)을 커밋 하나로 떠 refs/land/<PR>/ 아래에 두고 그 ref 를 낸다. 다 담지 못하면 exit 1
   wt=$1 index=''
@@ -202,7 +216,7 @@ cleanup_branch() { # <PR> <브랜치> <PR HEAD> <fork 에서 온 PR 이면 true>
     elif [ "$wt" = "$(git rev-parse --show-toplevel)" ]; then echo "land: $b 이 지금 트리에 체크아웃돼 있어 남긴다: $wt" >&2; wt=''
     elif [ -d "$wt" ]; then
       if ! dirty=$(tree_status "$wt" 2>/dev/null); then why="worktree 의 상태를 읽지 못했다. 손으로 본 뒤 지운다"
-      elif ! submodules_pushed "$wt"; then why="submodule 에 올리지 않은 커밋이 있거나 submodule 을 읽지 못했다. submodule 을 올린 뒤 land.sh --cleanup 으로 다시 부른다"
+      elif ! submodules_safe "$wt"; then why="submodule 에 올리지 않은 커밋이나 git status 에 나오지 않는 파일이 있다. 올리거나 옮긴 뒤 land.sh --cleanup 으로 다시 부른다"
       elif [ -n "$dirty" ] && ! saved=$(save_dirty "$wt" "$p"); then why="커밋하지 않은 변경을 다 떠 두지 못했다(안쪽 저장소, submodule, 읽을 수 없는 파일, 풀지 않은 충돌). 손으로 옮긴 뒤 지운다"
       elif [ -n "$saved" ]; then note="worktree $wt 의 커밋하지 않은 변경을"; ! git rev-parse -q --verify "$saved^2" >/dev/null || staged=". 스테이지에만 있던 내용은 $saved^2 에 있다"
       fi

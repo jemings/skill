@@ -583,13 +583,34 @@ t_land_tidy_clean_submodule() { hidden_submodule; run $TIDY; expect_tidied L:fea
 t_land_tidy_unpushed_submodule() { # submodule 안에서 커밋하고 PR 에 그 gitlink 까지 넣었지만 submodule 은 올리지 않았다: 상태는 깨끗해도 그 커밋은 worktree 와 함께 사라진다
   hidden_submodule; quietly git -C "$T/wt/lib" switch --detach; commit_in "$T/wt/lib" more; quietly git -C "$T/wt" add -f lib; quietly git -C "$T/wt" commit -m bump; quietly git -C "$T/wt" push origin feat; local h; h=$(git -C "$T/wt" rev-parse HEAD)
   pr 7 state=MERGED headRefOid="$h"; run $TIDY; expect_kept L:feat "$T/wt/lib/more"; expect_tidied R:feat
-  expect_land_lines "land: #7 로컬 브랜치 feat(${h:0:12}), worktree $T/wt 를 남긴다: submodule 에 올리지 않은 커밋이 있거나 submodule 을 읽지 못했다. submodule 을 올린 뒤 land.sh --cleanup 으로 다시 부른다"
+  expect_land_lines "land: #7 로컬 브랜치 feat(${h:0:12}), worktree $T/wt 를 남긴다: submodule 에 올리지 않은 커밋이나 git status 에 나오지 않는 파일이 있다. 올리거나 옮긴 뒤 land.sh --cleanup 으로 다시 부른다"
 }
-t_land_tidy_submodule_side_commits() { # submodule 의 다른 브랜치나 stash 에만 있는 커밋도 센다. 태그에 있는 커밋은 원본에 있는 것이다
+bump_submodule() { # <메시지> -- submodule 의 지금 HEAD 를 gitlink 로 커밋해 PR 에 올린다
+  quietly git -C "$T/wt" add -f lib; quietly git -C "$T/wt" commit -m "$1"; publish_wt
+}
+publish_wt() { quietly git -C "$T/wt" push origin feat; pr 7 state=MERGED headRefOid="$(git -C "$T/wt" rev-parse HEAD)"; }
+t_land_tidy_submodule_side_commits() { # submodule 의 다른 브랜치나 stash 에만 있는 커밋도 센다
   hidden_submodule; local L=$T/wt/lib; quietly git -C "$L" switch -c side; commit_in "$L" s; quietly git -C "$L" switch --detach HEAD~; run $TIDY; expect_kept "$L/v" L:feat
   hidden_submodule; L=$T/wt/lib; echo st > "$L/v"; quietly git -C "$L" stash; run $TIDY; expect_kept "$L/v" L:feat
-  hidden_submodule; L=$T/wt/lib; quietly git -C "$T/lib" switch --detach; commit_in "$T/lib" rel; quietly git -C "$T/lib" tag v1; quietly git -C "$L" fetch --tags; quietly git -C "$L" switch --detach v1
-  quietly git -C "$T/wt" add -f lib; quietly git -C "$T/wt" commit -m pin; quietly git -C "$T/wt" push origin feat; pr 7 state=MERGED headRefOid="$(git -C "$T/wt" rev-parse HEAD)"; run $TIDY; expect_tidied L:feat "$T/wt"
+}
+t_land_tidy_submodule_local_tag() { # 여기서 단 태그는 올렸다는 근거가 아니다
+  hidden_submodule; quietly git -C "$T/wt/lib" switch --detach; commit_in "$T/wt/lib" more; quietly git -C "$T/wt/lib" tag here; bump_submodule tag; run $TIDY; expect_kept "$T/wt/lib/more" L:feat
+}
+t_land_tidy_submodule_gone() { # deinit 하거나 지운 submodule 의 저장소도 worktree 의 git 디렉터리에 남아 있다
+  local how; for how in deinit rm; do
+    hidden_submodule; quietly git -C "$T/wt/lib" switch --detach; commit_in "$T/wt/lib" more; bump_submodule more; drop_submodule $how; run $TIDY; expect_kept "$T/wt" L:feat
+    hidden_submodule; drop_submodule $how; run $TIDY; expect_tidied L:feat "$T/wt"; expect_land_lines
+  done
+}
+drop_submodule() { if [ "$1" = rm ]; then quietly git -C "$T/wt" rm -f lib; quietly git -C "$T/wt" commit -m rm; publish_wt; else quietly git -C "$T/wt" submodule deinit -f lib; fi; }
+t_land_tidy_submodule_unpopulated() { # 받지 않은 submodule 자리에 쓴 파일은 git status 에 나오지 않는다
+  hidden_submodule; drop_submodule deinit; echo w > "$T/wt/lib/w"; [ -z "$(git -C "$T/wt" status --porcelain --ignore-submodules=none)" ] || bad "git status 가 보여 준다"; run $TIDY; expect_kept "$T/wt/lib/w" L:feat
+}
+t_land_tidy_submodule_in_place() { # submodule 디렉터리 안에 .git 이 통째로 있는 옛 꼴, 그 안쪽 submodule
+  setup_repo; git init -q "$T/lib"; commit_in "$T/lib" v; quietly git clone "$T/lib" "$T/wt/lib"; quietly git -C "$T/wt" submodule add "$T/lib" lib; bump_submodule add; quietly git clone "$T/lib" "$T/wt/lib/in"
+  [ -d "$T/wt/lib/.git" ] || bad ".git 이 디렉터리가 아니다"
+  quietly git -C "$T/wt/lib" submodule add "$T/lib" in; quietly git -C "$T/wt/lib" commit -m in; quietly git -C "$T/wt/lib" push origin HEAD:refs/heads/in; bump_submodule in
+  commit_in "$T/wt/lib/in" deep; quietly git -C "$T/wt/lib" commit -am deep; quietly git -C "$T/wt/lib" push origin HEAD:refs/heads/in; bump_submodule deep; run $TIDY; expect_kept "$T/wt/lib/in/deep" L:feat
 }
 t_land_tidy_hidden_untracked() { setup_repo; pr 7 state=MERGED; git -C "$T/repo" config status.showUntrackedFiles no; echo w > "$T/wt/w"; run $TIDY; expect_tidied L:feat "$T/wt"; [ "$(git -C "$T/repo" show "$(saved_ref):w")" = w ] || bad "추적되지 않는 파일이 사라졌다"; }
 
@@ -2138,7 +2159,7 @@ t_value_empty() { # 명시한 빈 값은 값이다: mutate --to '' 는 지우는
   setup_repo; run frontier.sh --repo o/r --map '' --query '' --me ''; expect_rc 2; expect_err "--map 과 --query"
 }
 CASES='land_gh land_head_moved land_conflict land_unknown_then_ok land_needs_human land_needs_human_base_policy land_not_mergeable_conflict land_merge_fail land_gh_transient land_gh_transient_limit land_gh_retry_mergeable land_gh_rounds_arg land_gh_head_modified land_loop_head_modified land_method_squash land_method_explicit land_method_disallowed land_method_merge land_method_unreadable
-land_tidy_fork_unrelated land_tidy_fork_same_tip land_tidy_fork_base_name land_tidy_fork_behind land_tidy_late_commits land_tidy_local_merge land_tidy_empty_commit land_tidy_pushurl land_tidy_loop_rebase land_tidy_loop_squash land_tidy_human_then_cleanup land_tidy_via_rewrites land_tidy_push_in_merge land_tidy_behind_missing land_tidy_head_unfetchable land_tidy_remote_gone land_tidy_suffix_ref land_tidy_reused_name land_tidy_stack_low_ahead land_tidy_dirty_saved land_tidy_dirty_ignored land_tidy_dirty_nested_repo land_tidy_dirty_submodule land_tidy_dirty_unreadable land_tidy_dirty_broken_index land_tidy_gone_dir land_tidy_dirty_keep land_tidy_same_patch_indent land_tidy_same_patch_moved land_tidy_same_patch_twice land_tidy_same_patch_unsaved land_tidy_same_patch_dirty land_tidy_dirty_racy land_tidy_dirty_staged_only land_tidy_dirty_all_staged land_tidy_dirty_conflict land_tidy_hidden_submodule land_tidy_hidden_submodule_dirty land_tidy_hidden_submodule_commit land_tidy_clean_submodule land_tidy_unpushed_submodule land_tidy_submodule_side_commits land_tidy_hidden_untracked
+land_tidy_fork_unrelated land_tidy_fork_same_tip land_tidy_fork_base_name land_tidy_fork_behind land_tidy_late_commits land_tidy_local_merge land_tidy_empty_commit land_tidy_pushurl land_tidy_loop_rebase land_tidy_loop_squash land_tidy_human_then_cleanup land_tidy_via_rewrites land_tidy_push_in_merge land_tidy_behind_missing land_tidy_head_unfetchable land_tidy_remote_gone land_tidy_suffix_ref land_tidy_reused_name land_tidy_stack_low_ahead land_tidy_dirty_saved land_tidy_dirty_ignored land_tidy_dirty_nested_repo land_tidy_dirty_submodule land_tidy_dirty_unreadable land_tidy_dirty_broken_index land_tidy_gone_dir land_tidy_dirty_keep land_tidy_same_patch_indent land_tidy_same_patch_moved land_tidy_same_patch_twice land_tidy_same_patch_unsaved land_tidy_same_patch_dirty land_tidy_dirty_racy land_tidy_dirty_staged_only land_tidy_dirty_all_staged land_tidy_dirty_conflict land_tidy_hidden_submodule land_tidy_hidden_submodule_dirty land_tidy_hidden_submodule_commit land_tidy_clean_submodule land_tidy_unpushed_submodule land_tidy_submodule_side_commits land_tidy_submodule_local_tag land_tidy_submodule_gone land_tidy_submodule_unpopulated land_tidy_submodule_in_place land_tidy_hidden_untracked
 land_via land_via_fails land_via_not_merged land_stack land_keep land_cleanup land_args
 land_repo_mismatch_cleanup land_repo_mismatch_landing land_repo_mismatch_renamed land_repo_mismatch_upstream land_repo_mismatch_fork_renamed land_repo_mismatch_gh_fails land_repo_mismatch_remote_gh_fails land_repo_mismatch_upper_host
 land_loop_retry land_loop_transient land_loop_check_fails land_loop_conflict land_loop_rebase_fails land_loop_base_fail_hook_error land_loop_base_fail_first_error land_loop_base_fail_no_cause land_loop_patch land_loop_rounds land_loop_push_env land_loop_needs_human land_loop_args land_loop_lease land_loop_merged_keeps_tip land_loop_transient_counts land_loop_delete_no_env land_loop_merge_commit land_loop_premerge_bad land_loop_rounds_arg land_loop_env land_loop_conflicting land_loop_term_on_push land_loop_term_on_poll land_loop_term_in_merge
