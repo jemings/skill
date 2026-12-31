@@ -1545,9 +1545,10 @@ mutl_restored() { # 사본마다 대상이 원래대로이고 임시 파일이 �
 t_mutl_verdicts() { # 이름마다 한 줄, 합계, exit code: ERROR 가 있으면 2, SURVIVED 만 있으면 1, 모두 KILLED 면 0
   mutl_setup
   mutl_add dies f limit=3 limit=4; mutl_add 'two times' f twice once; mutl_add lives f other=1 other=2; mutl_add never f zz y; mutl_add 'no file' g a b
+  printf 'abababa\n' > "$T/d1/o"; mutl_add overlap o aba x
   mutl --dir "$T/d1" -- sh t.sh
   expect_rc 2; expect_stderr ''
-  expect_out $'dies\tKILLED rc=1\ntwo times\tERROR from 2번\nlives\tSURVIVED\nnever\tERROR from 0번\nno file\tERROR 대상 파일이 없다\nkilled=1 survived=1 error=3'
+  expect_out $'dies\tKILLED rc=1\ntwo times\tERROR from 2번\nlives\tSURVIVED\nnever\tERROR from 0번\nno file\tERROR 대상 파일이 없다\noverlap\tERROR from 3번\nkilled=1 survived=1 error=4'
   expect_ran $'||d1\ndies|f|d1\nlives|f|d1\n||d1'; mutl_restored
   : > "$T/l"; mutl_add dies f limit=3 limit=4; mutl_add lives f other=1 other=2; mutl --dir "$T/d1" -- sh t.sh
   expect_rc 1; expect_out $'dies\tKILLED rc=1\nlives\tSURVIVED\nkilled=1 survived=1 error=0'
@@ -1843,6 +1844,14 @@ t_mutl_target_state() { # 쓸 수 없는 대상은 그 변이만 ERROR 다. 시�
   expect_has $'gone\tKILLED rc=1\nlast\tKILLED rc=1\nkilled=2 survived=0'
   : > "$T/l"; mutl_add dir f limit=3 limit=4; mutl --dir "$T/d1" -- sh t.sh
   expect_rc 2; mutl_unrestored; expect_out $'dir\tERROR 이 사본을 끝까지 돌리지 못했다(exit 1)\nkilled=0 survived=0 error=1'
+}
+t_mutl_signal_before_test() { # 신호가 온 뒤에는 시험을 새로 띄우지 않는다: 일꾼이 변이를 걸고 시험을 띄우기 직전에 신호가 온다
+  CASE_NOTE='시험 직전'
+  mutl_sig_setup "$MUTL_SLEEP"
+  sed 's/^    run_test "\$1" "\$log"/    kill -TERM $$; while ! stopping; do :; done; s=$SECONDS; while [ $((SECONDS - s)) -lt 2 ]; do :; done\n&/' "$SCRIPTS/mutate.sh" > "$T/before.sh"
+  ! cmp -s "$SCRIPTS/mutate.sh" "$T/before.sh" || bad "신호를 끼울 자리를 찾지 못했다"
+  MUTL_SCRIPT=$T/before.sh; mutl_start --dir "$T/d1" --dir "$T/d2"; MUTL_SCRIPT=''; mutl_aborted 143
+  expect_gone "$T/pids"
 }
 
 # ---- frontier.sh
@@ -2623,7 +2632,7 @@ check_history_kept check_history_rewritten check_history_args check_trailer_ok c
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path
-mutl_verdicts mutl_logs mutl_literal mutl_bad_list mutl_symlink mutl_bad_args mutl_log_unwritable mutl_baseline_red mutl_after_red mutl_undecided mut_undecided mutl_fail_lines mutl_parallel mutl_signals mutl_signal_baseline mutl_signal_early mutl_signal_late_child mutl_signal_orphan mutl_signal_slow_restore mutl_signal_in_cp mutl_signal_stubborn mutl_restore_hangs mutl_restore_fails mutl_worker_killed mutl_signal_leftover mutl_target_state
+mutl_verdicts mutl_logs mutl_literal mutl_bad_list mutl_symlink mutl_bad_args mutl_log_unwritable mutl_baseline_red mutl_after_red mutl_undecided mut_undecided mutl_fail_lines mutl_parallel mutl_signals mutl_signal_baseline mutl_signal_early mutl_signal_late_child mutl_signal_orphan mutl_signal_slow_restore mutl_signal_in_cp mutl_signal_stubborn mutl_restore_hangs mutl_restore_fails mutl_worker_killed mutl_signal_leftover mutl_target_state mutl_signal_before_test
 frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_label_read_failure preflight_unreadable_repo preflight_named_labels preflight_query_boundaries preflight_map_fails_before_pipeline
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_resolved frontier_body_fail value_missing value_empty missing_case_fn
