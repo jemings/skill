@@ -12,7 +12,7 @@
 #   출력(마지막 줄): "KILLED rc=<시험의 exit>" exit 0 / "SURVIVED" exit 1 / 오류는 stderr 에 내고 exit 2.
 #   변이를 건 뒤 INT 나 TERM 으로 중단되면 되돌리고 판정 줄 없이 exit 130(INT) / 143(TERM) 으로 끝난다(중단된 실행의 판정은 증거가 아니다).
 #   대상을 쓸 수 없거나 원본을 떠 두지 못하면 쓰기 전에, 되돌리지 못하면 판정 없이 exit 2 다(후자는 원본을 남기고 그 자리를 알린다. 신호로 끝나는 중이면 exit code 는 신호의 것).
-#   시험이 대상이나 그 윗 디렉터리를 링크로 바꿔 거기 쓰면 다른 곳의 파일이 바뀌게 되면 쓰지 않고, 되돌리지 못한 것으로 다룬다(목록 모드도 같다).
+#   대상이 변이를 쓴 그 파일이 아니면서 실제 자리가 바뀌었거나(대상이나 윗 디렉터리를 링크로 바꿈 등) 다른 링크가 있는 새 파일이면 쓰지 않고, 되돌리지 못한 것으로 다룬다(목록 모드도 같다).
 #   변이 없는 실행 동안 온 INT 는 그 실행이 끝난 뒤 exit 130 이다. 변이가 걸린 동안의 HUP 은 TERM 처럼 다룬다(exit 129).
 #   시험 출력은 stderr 로 흘린다.
 #
@@ -67,12 +67,13 @@ renew() { # <파일> -- mtime 을 그때까지 쓰인 어떤 파일보다도 뒤
       last if $now != $first; select undef, undef, undef, 0.001;
     }' -- "$1"
 }
-file_id() { perl -MCwd -e 'my ($file) = @ARGV; print join ":", (stat $file)[0, 1], Cwd::realpath($file)' -- "$1"; } # <대상> -> 어느 파일인지(장치:inode:실제 경로)
-in_place() { # <대상> <변이를 쓴 뒤의 file_id> -- 대상에 써도 다른 곳의 파일이 바뀌지 않는다: 변이를 쓴 그 파일이거나, 같은 자리에 있고 다른 링크가 없다
+file_id() { perl -MCwd -e 'my ($file) = @ARGV; print join ":", (stat $file)[0, 1], unpack "H*", Cwd::realpath($file)' -- "$1"; } # <대상> -> 어느 파일인지(장치:inode:실제 경로의 hex. PERL_UNICODE 가 글자를 바꾸지 못한다)
+pin() { exec 99<"$1"; } # <대상> -- 열어 둔 파일의 inode 는 시험이 지워도 새 파일이 이어받지 못한다. 시험에는 넘기지 않는다
+in_place() { # <대상> <변이를 쓴 뒤의 file_id, 쓰지 못했으면 빈 값> -- 대상에 써도 다른 곳의 파일이 바뀌지 않는다: 변이를 쓴 그 파일이거나, 같은 자리에 있고 다른 링크가 없다
   perl -MCwd -e '
-    my ($file, $was) = @ARGV; my ($id, $path) = $was =~ /^(\d+:\d+):(.*)\z/s or exit 0; my @now = stat $file;
+    my ($file, $was) = @ARGV; exit 0 if $was eq ""; my ($id, $path) = $was =~ /^(\d+:\d+):([0-9a-f]+)\z/ or exit 1; my @now = stat $file;
     exit 0 if @now && "$now[0]:$now[1]" eq $id;
-    my $at = Cwd::realpath($file); exit !(defined $at && $at eq $path && (!@now || $now[3] < 2))' -- "$1" "$2"
+    my $at = Cwd::realpath($file); exit !(defined $at && unpack("H*", $at) eq $path && (!@now || $now[3] < 2))' -- "$1" "$2"
 }
 undecided() { [ "$1" -ge 124 ]; } # <exit code> -- 끊김(124), 건너뜀(125), 못 돌림(126, 127), 신호(128 이상)는 시험이 진 것이 아니다
 drop_bytecode() { # <대상>
@@ -124,7 +125,7 @@ run_test() { # <k> <로그> <변이 이름> <변이 파일>
     cd "${dirs[$1]}" || exit
     export MUTANT_NAME=$3 MUTANT_FILE=$4
     exec "${cmd[@]}"
-  ) } </dev/null >"$2" 2>&1
+  ) } </dev/null >"$2" 2>&1 99<&-
 }
 
 mutated_text() { # <원본> <변이 i> <쓸 곳> -> from 이 나온 횟수. 한 번일 때만 쓴다
@@ -165,7 +166,7 @@ judge() { # <k> <i> -> 판정. 파일을 되돌리지 못했으면 1
   [ "$n" = 1 ] || { echo "ERROR from ${n}번"; return; }
   echo "$target" > "$work/$1.target"
   cp -p "$target" "$work/$1.copy" && mv "$work/$1.copy" "$backup" || { echo "ERROR 원본을 떠 두지 못했다"; return; }
-  if cat "$work/$1.mutated" > "$target" && id=$(file_id "$target") && renew "$target"; then
+  if cat "$work/$1.mutated" > "$target" && pin "$target" && id=$(file_id "$target") && renew "$target"; then
     drop_bytecode "$target"
     run_test "$1" "$log" "${names[$2]}" "${files[$2]}"
     rc=$?
@@ -422,10 +423,10 @@ trap 'leave 129' HUP # trap 이 없으면 시험이 도는 동안 되돌리고, 
 backup=$saved
 FROM=$from TO=$to perl -0777 -pe 's/\Q$ENV{FROM}\E/$ENV{TO}/' "$backup" > "$file" || die "변이를 쓰지 못했다"
 cmp -s "$backup" "$file" && die "변이가 파일을 바꾸지 않았다"
-id=$(file_id "$file") && renew "$file" || die "변이를 쓰지 못했다"
+pin "$file" && id=$(file_id "$file") && renew "$file" || die "변이를 쓰지 못했다"
 drop_bytecode "$file"
 
-"$@" >&2
+"$@" >&2 99<&-
 rc=$?
 restore || exit 2
 undecided "$rc" && die "시험이 진 것이 아니라 판정하지 못했다(exit $rc)"
