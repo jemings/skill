@@ -160,8 +160,8 @@ pushed() { # <git 디렉터리> -- 태그 말고 어느 ref 나 worktree 의 HEA
   left=$(git --git-dir="$1" --work-tree="$1" rev-list --max-count=1 --exclude='refs/tags/*' --all --not --remotes 2>/dev/null) && [ -z "$left" ]
 }
 idle() { # <git 디렉터리> -- 끝내지 않은 merge 따위, 그 worktree 만의 ref, 잠금이 없나. 거기에만 있는 커밋과 git 이 치워 둔 변경(autostash)은 git status 에 나오지 않는다
-  local r
-  for r in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG rebase-apply sequencer locked; do [ ! -e "$1/$r" ] || return 1; done
+  local r   # git 이 worktree 마다 따로 두는 상태 가운데 커밋이나 변경을 쥐는 것 모두다. merge --squash 는 MERGE_HEAD 없이 MERGE_AUTOSTASH 만 남긴다
+  for r in MERGE_HEAD MERGE_AUTOSTASH CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG NOTES_MERGE_PARTIAL rebase-merge rebase-apply sequencer locked; do [ ! -e "$1/$r" ] || return 1; done
   r=$(git --git-dir="$1" --work-tree="$1" for-each-ref refs/worktree refs/bisect refs/rewritten 2>/dev/null) && [ -z "$r" ]
 }
 repos_safe() { # <worktree> <그 git 디렉터리> -- worktree 와 함께 지워지는 다른 저장소(submodule, 안쪽 저장소)에서 잃는 것이 없나. 목록을 믿지 않고 저장소를 찾아 하나씩 묻는다
