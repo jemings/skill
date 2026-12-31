@@ -3007,7 +3007,25 @@ case_test_scope_static() { # implement-brief Then 2, 3, Follow-up, Report 블록
     '- **출처**: pstack `principle-sequence-verifiable-units`.'
   )
   local mutate_para=(
-    '`mutate.sh` checks the text occurs exactly once, runs the test green first, applies the mutant, runs it again and restores the file: `KILLED rc=N` (exit 0) or `SURVIVED` (exit 1). Keep each mutant syntactically valid, or a syntax error kills it for the wrong reason. Confirm a test runner actually ran tests (count passes), since a runner missing its dependencies can exit quietly. The test command of a mutation may be narrowed to the tests that guard that decision; if you narrow it, name those tests in your report. Write any counterexample test out as text in your report; the implementer runs it.'
+    '`mutate.sh` checks the text occurs exactly once, runs the test green first, applies the mutant, runs it again and restores the file: `KILLED rc=N` (exit 0) or `SURVIVED` (exit 1). A test exit code of 124 to 127, or 128 and up, is no verdict (exit 2). Keep each mutant syntactically valid, or a syntax error kills it for the wrong reason. Confirm a test runner actually ran tests (count passes), since a runner missing its dependencies can exit quietly. The test command of a mutation may be narrowed to the tests that guard that decision; if you narrow it, name those tests in your report. Write any counterexample test out as text in your report; the implementer runs it.'
+    ''
+    'With two or more mutants, write them to one file and run them in one call. Each mutant is a block; the text between the marker lines is literal, with no escaping, and an empty `@@to` deletes:'
+    ''
+    '```'
+    '@@mutant <name, unique, no slash>'
+    '@@file <path relative to the copy>'
+    '@@from'
+    '<exact text>'
+    '@@to'
+    '<mutant>'
+    '@@end'
+    '```'
+    ''
+    '```sh'
+    'bash <scripts>/mutate.sh --list <scratch>/mutants --dir <scratch>/rv<N> --dir <scratch>/rv<N>b --fail '"'"'<ERE of a failed-test line>'"'"' -- <test command>'
+    '```'
+    ''
+    'The mutants are shared out over the `--dir` copies, which run at the same time: make several with `temp-tree.sh add` unless the tests share a port, a name or another machine-wide resource, then give one. The command runs inside each copy, so write its paths relative to the copy. The output is one line per mutant, `<name><TAB>KILLED rc=N`, `SURVIVED` or `ERROR <reason>` (no verdict: fix the mutant and run it again), then `killed=K survived=S error=E`; each test log is in `<scratch>/mutants.logs/`.'
   )
   # (a) implement-brief: Then 2(커밋 보존의 싼 검사, 합침의 없음)와 Then 3(내부 고리, 최종 실행, 강제 전체 목록)
   exact_block '(a) implement-brief Then 2, 3' "$(awk '/^2\. <커밋 보존/ { f = 1 } /^4\. Push/ { f = 0 } f' "$ib")" "${then_block[@]}"
