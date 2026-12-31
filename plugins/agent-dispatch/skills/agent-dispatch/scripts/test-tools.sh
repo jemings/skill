@@ -1853,6 +1853,12 @@ t_mutl_signal_before_test() { # 신호가 온 뒤에는 시험을 새로 띄우�
   MUTL_SCRIPT=$T/before.sh; mutl_start --dir "$T/d1" --dir "$T/d2"; MUTL_SCRIPT=''; mutl_aborted 143
   expect_gone "$T/pids"
 }
+t_mutl_signal_rest() { # 신호가 온 뒤에는 남은 변이를 걸지 않는다: cp 가 느린데 변이가 많이 남아 있어도 곧 끝난다
+  local i; CASE_NOTE='남은 변이'
+  mutl_setup; mutl_test "[ -n \"\$MUTANT_NAME\" ] || exit 0; $MUTL_SLEEP"; for ((i = 0; i < 12; i++)); do mutl_add "m$i" f limit=3 limit=4; done
+  mutl_slow_cp 1; mutl_start --dir "$T/d1"; MUTL_BIN=''; mutl_await "$T/pids" 1; kill -TERM "$MUTL_PID"; mutl_aborted 143
+  [ "$(wc -l < "$T/cp_n")" -le 3 ] || bad "신호 뒤에 변이를 더 걸었다: cp $(wc -l < "$T/cp_n") 번"
+}
 
 # ---- frontier.sh
 t_frontier_map() {
@@ -2632,7 +2638,7 @@ check_history_kept check_history_rewritten check_history_args check_trailer_ok c
 tree_link_editable tree_link_uv_venv tree_link_plain_venv tree_venv tree_venv_order tree_venv_no_uv tree_venv_sync_fails tree_venv_linked_venv tree_venv_linked_venv_subdir tree_venv_root tree_venv_sibling tree_venv_missing_dir tree_venv_linked_dir tree_rollback
 tree_relocate_moves tree_relocate_old tree_relocate_k tree_relocate_refuses tree_relocate_rollback tree_relocate_submodule tree_relocate_tag tree_relocate_config tree_relocate_staged tree_relocate_overlap
 mut_killed mut_survived mut_baseline_red mut_not_unique mut_literal mut_pyc_stale mut_pyc_false_killed mut_pyc_env mut_pyc_stem mut_term mut_int mut_dash_path
-mutl_verdicts mutl_logs mutl_literal mutl_bad_list mutl_symlink mutl_bad_args mutl_log_unwritable mutl_baseline_red mutl_after_red mutl_undecided mut_undecided mutl_fail_lines mutl_parallel mutl_signals mutl_signal_baseline mutl_signal_early mutl_signal_late_child mutl_signal_orphan mutl_signal_slow_restore mutl_signal_in_cp mutl_signal_stubborn mutl_restore_hangs mutl_restore_fails mutl_worker_killed mutl_signal_leftover mutl_target_state mutl_signal_before_test
+mutl_verdicts mutl_logs mutl_literal mutl_bad_list mutl_symlink mutl_bad_args mutl_log_unwritable mutl_baseline_red mutl_after_red mutl_undecided mut_undecided mutl_fail_lines mutl_parallel mutl_signals mutl_signal_baseline mutl_signal_early mutl_signal_late_child mutl_signal_orphan mutl_signal_slow_restore mutl_signal_in_cp mutl_signal_stubborn mutl_restore_hangs mutl_restore_fails mutl_worker_killed mutl_signal_leftover mutl_target_state mutl_signal_before_test mutl_signal_rest
 frontier_map frontier_query frontier_incomplete_search frontier_no_dependency_field frontier_numeric preflight_ok preflight_missing_label preflight_label_read_failure preflight_unreadable_repo preflight_named_labels preflight_query_boundaries preflight_map_fails_before_pipeline
 frontier_body_open frontier_body_closed frontier_body_mid frontier_body_linked frontier_body_union frontier_body_refs frontier_body_repo_case frontier_body_cross_repo frontier_body_prefix frontier_body_none
 frontier_body_others_skip frontier_body_resolved frontier_body_fail value_missing value_empty missing_case_fn
