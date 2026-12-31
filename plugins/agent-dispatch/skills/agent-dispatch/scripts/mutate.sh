@@ -11,6 +11,8 @@
 #   그다음 변이를 걸어 돌리고, 끝나면(중단돼도) 원래 파일로 되돌린다. mtime 은 되돌리지 않고 지금으로 한다(시각으로 다시 짓는 빌드가 변이의 산출물을 쓰지 않게).
 #   출력(마지막 줄): "KILLED rc=<시험의 exit>" exit 0 / "SURVIVED" exit 1 / 오류는 stderr 에 내고 exit 2.
 #   변이를 건 뒤 INT 나 TERM 으로 중단되면 되돌리고 판정 줄 없이 exit 130(INT) / 143(TERM) 으로 끝난다(중단된 실행의 판정은 증거가 아니다).
+#   원본을 떠 두지 못하면 쓰기 전에, 되돌리지 못하면 판정 없이 exit 2 다(후자는 원본을 남기고 그 자리를 알린다. 신호로 끝나는 중이면 exit code 는 신호의 것).
+#   변이 없는 실행 동안 온 INT 는 그 실행이 끝난 뒤 exit 130 이다.
 #   시험 출력은 stderr 로 흘린다.
 #
 # 변이 목록(--list):
@@ -386,6 +388,7 @@ case $file in -*) file=./$file ;; esac
 [ "$from" != "$to" ] || die "--from 과 --to 가 같다"
 [ $# -gt 0 ] || die "-- 뒤에 시험 명령을 줘라"
 
+trap 'exit 130' INT # 변이 없는 실행을 기다리는 동안 이 셸에만 온 INT 도 버리지 않는다
 n=$(FROM=$from perl -0777 -ne '$c = () = /\Q$ENV{FROM}\E/g; print $c' "$file") || die "perl 이 실패했다"
 [ "$n" = 1 ] || die "$file 에서 --from 이 $n 번 나온다(정확히 한 번이어야 한다)"
 
@@ -393,17 +396,19 @@ if [ "$baseline" = 1 ]; then
   "$@" >&2 || die "변이 전 시험이 이미 빨갛다(exit $?) -- 변이가 아무것도 증명하지 못한다"
 fi
 
-restore() {
-  cp -p "$backup" "$file"
-  renew "$file"
-  drop_bytecode "$file"
-  rm -f "$backup"
+backup=''
+restore() { # 되돌리지 못하면 원본을 남기고 알린다
+  [ -n "$backup" ] || return 0
+  if cp -p "$backup" "$file" && renew "$file" && cmp -s "$backup" "$file"; then
+    drop_bytecode "$file"; local saved=$backup; backup=''; rm -f "$saved"; return 0
+  fi
+  echo "mutate: 변이된 채 남았을 수 있다: '$file' (원본 '$backup')" >&2; backup=''; return 1
 }
-backup=$(mktemp)
-cp -p "$file" "$backup"
+saved=$(mktemp) || die "원본을 떠 두지 못했다"
+cp -p "$file" "$saved" || { rm -f "$saved"; die "원본을 떠 두지 못했다"; }
 trap restore EXIT
-trap 'exit 130' INT
 trap 'exit 143' TERM
+backup=$saved
 FROM=$from TO=$to perl -0777 -pe 's/\Q$ENV{FROM}\E/$ENV{TO}/' "$backup" > "$file" || die "변이를 쓰지 못했다"
 cmp -s "$backup" "$file" && die "변이가 파일을 바꾸지 않았다"
 renew "$file" || die "변이를 쓰지 못했다"
@@ -411,6 +416,7 @@ drop_bytecode "$file"
 
 "$@" >&2
 rc=$?
+restore || exit 2
 undecided "$rc" && die "시험이 진 것이 아니라 판정하지 못했다(exit $rc)"
 if [ "$rc" != 0 ]; then echo "KILLED rc=$rc"; exit 0; fi
 echo "SURVIVED"; exit 1
