@@ -62,10 +62,16 @@
 #   인자가 틀리거나 --repo 를 가리키는 remote 가 이 체크아웃에 없으면 exit 2.
 # 뒷정리: PR 의 head 브랜치를 체크아웃한 worktree 를 지우고(git worktree remove --force), 로컬 브랜치를 지우고,
 # 원격 브랜치가 남아 있으면 지운다. 병합을 gh 로 확인한 뒤에만 지운다(rebase merge 는 SHA 를 바꾸므로 is-ancestor 로 보지 않는다).
+# 이름만 같은 것은 지우지 않는다: 로컬은 PR HEAD 에 없는 커밋, 끝내지 않은 merge, 안쪽 저장소나 submodule 에 올리지 않은 것이 있으면 worktree 와 함께 남기고, 원격은 끝이 PR HEAD 일 때만 지운다.
+# fork 에서 온 PR 이면 로컬은 끝이 PR HEAD 일 때만 지우고 원격은 남긴다. 다음 둘은 refs/land/<PR>/ 아래에 커밋으로 떠 두고 지운다(필요 없으면 git update-ref -d <ref>):
+# worktree 에 커밋하지 않은 변경이 있다(스테이지에만 있던 내용은 그 커밋의 두 번째 부모. 줄 끝과 filter 는 보통 커밋과 같다. 다 담지 못하면 남긴다) |
+# PR HEAD 에 없지만 같은 패치가 있는 커밋이다(고리가 rebase 해 올린 뒤 --cleanup 으로 부를 때의 검수한 SHA).
+# 남기거나 떠 둔 것은 stderr 에 "land: #P ..." 한 줄로 낸다. 마지막 줄과 exit code 는 그대로다.
 # 헤더 규칙: 도움말(-h)은 2행부터 첫 비주석 줄 직전까지 낸다.
 # 필요한 것: bash, git, gh, jq.
 [ "$$" -lt 1073741824 ] || exec /usr/bin/env bash "$0" "$@"
 set -uo pipefail
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX   # git alias 나 hook 에서 부르면 부른 쪽 worktree 의 값이 들어 있어 다른 worktree 를 잘못 읽는다
 
 die() { echo "land: $*" >&2; exit 2; }
 usage() { awk 'NR >= 2 { if ($0 !~ /^#/) exit; print }' "$0" | sed 's/^# \{0,1\}//'; }
@@ -142,30 +148,132 @@ repo_remote() {
 }
 remote=$(repo_remote) || die "--repo $repo 를 가리키는 remote 가 이 체크아웃($PWD)에 없다. $repo 의 체크아웃에서 다시 돌려라(맞는 체크아웃이면 git remote add 로 더한다)"
 
-cleanup_branch() { # <브랜치> -- 그 브랜치를 체크아웃한 worktree, 로컬 브랜치, 원격 브랜치를 지운다
-  local b=$1 wt
+within() { git merge-base --is-ancestor "$1" "$2" 2>/dev/null; } # <커밋> <커밋> -- 앞의 것이 뒤의 것에 그대로 들어 있나
+same_patches() { # <로컬 끝> <PR HEAD> -- 로컬 끝에만 있는 커밋마다 같은 패치가 PR HEAD 쪽에 하나씩 있나. 공백과 줄 위치만 다른 것도 같다고 하므로 지울 근거는 못 된다
+  local n
+  n=$(git rev-list --count "$2..$1" 2>/dev/null) || return 1
+  [ "$n" = "$(comm -12 <(patch_ids "$2..$1" | sort) <(patch_ids "$1..$2" | sort) | grep -c .)" ]
+}
+tree_status() { git -C "$1" status --porcelain --untracked-files=normal --ignore-submodules=none; }   # <worktree> -- 설정이 숨기는 submodule, 추적되지 않는 파일까지 본다
+pushed() { # <git 디렉터리> -- 태그 말고 어느 ref 나 worktree 의 HEAD 에서 닿는 커밋이 모두 원격 브랜치에 있나. 태그는 받은 것인지 여기서 만든 것인지 가를 수 없어 어느 쪽 근거로도 삼지 않는다
+  local left   # --work-tree: 지운 submodule 의 core.worktree 는 없는 디렉터리를 가리켜 git 이 진다
+  left=$(git --git-dir="$1" --work-tree="$1" rev-list --max-count=1 --exclude='refs/tags/*' --all --not --remotes 2>/dev/null) && [ -z "$left" ]
+}
+idle() { # <git 디렉터리> -- 끝내지 않은 merge 따위, 그 worktree 만의 ref, 잠금이 없나. 거기에만 있는 커밋과 git 이 치워 둔 변경(autostash)은 git status 에 나오지 않는다
+  local r   # git 이 worktree 마다 따로 두는 상태 가운데 커밋이나 변경을 쥐는 것 모두다. merge --squash 는 MERGE_HEAD 없이 MERGE_AUTOSTASH 만 남긴다
+  for r in MERGE_HEAD MERGE_AUTOSTASH CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG NOTES_MERGE_PARTIAL rebase-merge rebase-apply sequencer locked; do [ ! -e "$1/$r" ] || return 1; done
+  r=$(git --git-dir="$1" --work-tree="$1" for-each-ref refs/worktree refs/bisect refs/rewritten 2>/dev/null) && [ -z "$r" ]
+}
+repos_safe() { # <worktree> <그 git 디렉터리> -- worktree 와 함께 지워지는 다른 저장소(submodule, 안쪽 저장소)에서 잃는 것이 없나. 목록을 믿지 않고 저장소를 찾아 하나씩 묻는다
+  local p s
+  while IFS= read -r -d '' p; do   # deinit 했거나 지운 submodule 의 저장소도 modules/ 에 남아 있다
+    p=${p%/objects}; [ ! -f "$p/HEAD" ] || { idle "$p" && pushed "$p"; } || return 1
+  done < <([ ! -d "$2/modules" ] || find "$2/modules" -type d -name objects -print0)
+  [ -d "$1" ] || return 0
+  slots_empty "$1" || return 1
+  while IFS= read -r -d '' p; do
+    p=${p%/.git}; ! git -C "$1" check-ignore -q "$p" 2>/dev/null || continue
+    # 상위에서 묻는 git status 는 submodule 의 설정과 안쪽 submodule 의 ignore 를 따르므로 안에서 묻는다
+    s=$(tree_status "$p" 2>/dev/null) && [ -z "$s" ] && slots_empty "$p" && s=$(git -C "$p" rev-parse --absolute-git-dir) && idle "$s" && pushed "$s" || return 1
+  done < <(find "$1" -mindepth 2 -name .git -prune -print0)
+}
+slots_empty() { # <트리> -- 받지 않은 submodule 자리가 비어 있나. 거기에 쓴 파일은 git status 에 나오지 않는다
+  local e
+  while IFS= read -r -d '' e; do
+    case $e in 160000\ *) e=$1/${e#*$'\t'}; [ -e "$e/.git" ] || [ ! -d "$e" ] || [ -z "$(ls -A "$e")" ] || return 1 ;; esac
+  done < <(git -C "$1" ls-files -s -z)
+}
+admin_dir() { # <worktree> -- 그 worktree 의 git 디렉터리. worktree 디렉터리가 이미 없으면 등록에서 찾는다
+  local d
+  ! git -C "$1" rev-parse --absolute-git-dir 2>/dev/null || return 0
+  d=$(grep -lxF "$1/.git" "$(cd "$(git rev-parse --git-common-dir)" && pwd)"/worktrees/*/gitdir 2>/dev/null) && echo "${d%/gitdir}"
+}
+save_dirty() ( # <worktree> <PR> -- 커밋하지 않은 변경(추적되지 않는 파일까지)을 커밋 하나로 떠 refs/land/<PR>/ 아래에 두고 그 ref 를 낸다. 다 담지 못하면 exit 1
+  wt=$1 index=''
+  g() { git -C "$wt" -c user.name=land.sh -c user.email=land.sh@localhost -c advice.addEmbeddedRepo=false "$@"; }
+  idx=$(mktemp) || exit 1
+  trap 'rm -f "$idx"' EXIT
+  # cp -p: index 의 mtime 이 새로워지면 git 이 같은 크기, 같은 mtime 으로 고친 파일을 다시 읽지 않는다
+  head=$(g rev-parse 'HEAD^{tree}') && ( cd "$1" && cp -p "$(git rev-parse --git-path index)" "$idx" ) || exit 1
+  export GIT_INDEX_FILE=$idx
+  staged=$(g write-tree) && g add -A 2>/dev/null && tree=$(g write-tree) || exit 1
+  # 커밋에 담기지 않는 것: 안쪽 저장소와 submodule(gitlink), add 뒤에도 남은 변경
+  seen=$(g diff-tree -r --ignore-submodules=none "$head" "$tree") && ! grep '^:[0-7]* 160000 ' <<<"$seen" >/dev/null || exit 1
+  seen=$(tree_status "$1") && ! grep '^.[^ ]' <<<"$seen" >/dev/null || exit 1
+  if [ "$staged" != "$head" ] && [ "$staged" != "$tree" ]; then # 스테이지에만 있는 내용은 git stash 처럼 두 번째 부모에 담는다
+    index=$(g commit-tree -p HEAD -m "land.sh: #$2 의 worktree $1 의 스테이지" "$staged") || exit 1
+  fi
+  c=$(g commit-tree -p HEAD ${index:+-p "$index"} -m "land.sh: #$2 의 worktree $1 에 커밋하지 않고 남은 변경" "$tree") || exit 1
+  g update-ref "refs/land/$2/${c:0:12}" "$c" && echo "refs/land/$2/${c:0:12}"
+)
+push_elsewhere() { # remote 의 push URL 이 fetch URL 과 다른 저장소면 exit 0
+  git remote -v | awk -v r="$remote" '$1 == r {
+    u = tolower($2); sub(/\/+$/, "", u); sub(/\.git$/, "", u); n = split(u, p, /[\/:]/); k = p[n - 1] "/" p[n]
+    if (first == "") first = k; else if (k != first) bad = 1 } END { exit !bad }'
+}
+local_tip() { git rev-parse -q --verify "refs/heads/$1"; }
+remote_tip() { git ls-remote "$remote" "refs/heads/$1" 2>/dev/null | cut -f1; }
+# PR 의 브랜치를 체크아웃한 worktree, 로컬 브랜치, 원격 브랜치를 지운다. 이름만 같고 그 PR 의 것이 아니거나 PR HEAD 에 없는 커밋이 있으면 남기고 이유를 낸다
+cleanup_branch() { # <PR> <브랜치> <PR HEAD> <fork 에서 온 PR 이면 true>
+  local p=$1 b=$2 oid=$3 fork=$4 at tip wt admin err dirty why='' saved='' note='' staged=''
   [ -n "$b" ] || return 0
-  if [ "$keep" = 0 ]; then
+  [ "$fork" != true ] || [ "$b" != "$prbase" ] || return 0   # fork 의 main 에서 main 으로 온 PR: 여기의 그 이름은 base 다
+  [ -n "$oid" ] || { echo "land: #$p 의 PR HEAD 를 읽지 못해 $b 의 worktree, 로컬 브랜치, 원격 브랜치를 남긴다. land.sh --cleanup 으로 다시 부른다" >&2; return 0; }
+  if [ "$keep" = 0 ] && at=$(local_tip "$b"); then
     wt=$(git worktree list --porcelain | awk -v ref="refs/heads/$b" '/^worktree /{w=substr($0,10)} $0=="branch " ref {print w; exit}')
-    if [ -n "$wt" ]; then
-      [ "$wt" != "$(git rev-parse --show-toplevel)" ] || { echo "land: $b 이 지금 트리에 체크아웃돼 있어 남긴다: $wt" >&2; wt=''; }
-      [ -z "$wt" ] || git worktree remove --force "$wt" >&2 || echo "land: worktree 를 지우지 못했다: $wt" >&2
+    if [ "$at" = "$oid" ]; then :
+    elif [ "$fork" = true ]; then why="fork 에서 온 PR 이고 이 브랜치의 끝은 PR HEAD ${oid:0:12} 이 아니다"
+    elif within "$at" "$head"; then :   # 검수한 PR HEAD 에 든 커밋이다. 고리와 --via 가 PR HEAD 를 고쳐 올렸어도 넣은 것이다
+    elif ! git cat-file -e "$oid^{commit}" 2>/dev/null && ! git fetch -q "$remote" "$oid" 2>/dev/null; then why="PR HEAD ${oid:0:12} 을 받지 못해 견주지 못했다. land.sh --cleanup 으로 다시 부른다"
+    elif within "$at" "$oid"; then :
+    elif same_patches "$at" "$oid"; then note="로컬 브랜치 $b(${at:0:12}) 의 커밋을(PR HEAD ${oid:0:12} 에는 패치만 같은 것이 있다)"
+    else why="PR HEAD ${oid:0:12} 에 없는 커밋이 있다. 쓸 커밋이면 새 브랜치로 옮기고, 버릴 것이면 손으로 지운다"
     fi
-    if git show-ref --verify --quiet "refs/heads/$b"; then git branch -D "$b" >&2 || echo "land: 로컬 브랜치를 지우지 못했다: $b" >&2; fi
+    if [ -n "$why" ] || [ -z "$wt" ]; then :
+    elif [ "$wt" = "$(git rev-parse --show-toplevel)" ]; then echo "land: $b 이 지금 트리에 체크아웃돼 있어 남긴다: $wt" >&2; wt=''
+    elif [ -d "$wt/.git" ]; then why="주 worktree 라 지울 수 없다. 다른 브랜치로 옮긴 뒤 land.sh --cleanup 으로 다시 부른다"
+    elif [ "$(local_tip "$b")" != "$at" ]; then why="견주는 사이에 끝이 움직였다. land.sh --cleanup 으로 다시 부른다"
+    elif ! admin=$(admin_dir "$wt"); then why="worktree 의 git 디렉터리를 찾지 못했다. 손으로 본 뒤 지운다"
+    elif ! idle "$admin"; then why="끝내지 않은 merge 따위나 이 worktree 만의 ref 가 있거나 잠겨 있다. 끝내거나 푼 뒤 land.sh --cleanup 으로 다시 부른다"
+    elif [ ! -d "$wt" ]; then
+      GIT_INDEX_FILE=$admin/index git diff-index --cached --quiet --ignore-submodules=none "$at" 2>/dev/null && repos_safe "$wt" "$admin" \
+        || why="디렉터리는 없지만 $admin 에 커밋하지 않은 스테이지나 올리지 않은 submodule 커밋이 있다. 버릴 것이면 git worktree prune 뒤 land.sh --cleanup 으로 다시 부른다"
+    elif ! dirty=$(tree_status "$wt" 2>/dev/null); then why="worktree 의 상태를 읽지 못했다. 손으로 본 뒤 지운다"
+    elif ! repos_safe "$wt" "$admin"; then why="안쪽 저장소나 submodule 에 올리지 않은 커밋이나 남은 변경이 있다. 올리거나 옮긴 뒤 land.sh --cleanup 으로 다시 부른다"
+    elif [ -n "$dirty" ] && ! saved=$(save_dirty "$wt" "$p"); then why="커밋하지 않은 변경을 다 떠 두지 못했다(안쪽 저장소, 고친 gitlink, 읽을 수 없는 파일, 풀지 않은 충돌). 손으로 옮긴 뒤 지운다"
+    elif [ -n "$saved" ]; then note="worktree $wt 의 커밋하지 않은 변경을"; ! git rev-parse -q --verify "$saved^2" >/dev/null || staged=". 스테이지에만 있던 내용은 $saved^2 에 있다"
+    fi
+    if [ -z "$why" ] && [ -n "$note" ] && [ -z "$saved" ]; then
+      saved=refs/land/$p/${at:0:12}; git update-ref "$saved" "$at" || why="PR HEAD ${oid:0:12} 에 없는 커밋을 떠 두지 못했다. 손으로 옮긴 뒤 지운다"
+    fi
+    if [ -n "$why" ]; then echo "land: #$p 로컬 브랜치 $b(${at:0:12})${wt:+, worktree $wt} 를 남긴다: $why" >&2
+    else
+      [ -z "$saved" ] || echo "land: #$p $note $saved 에 떠 두었다. 쓸 것이면 git switch -c <새 브랜치> $saved 로 되살린다$staged" >&2
+      [ -z "$wt" ] || git worktree remove --force "$wt" >&2 || echo "land: worktree 를 지우지 못했다: $wt" >&2
+      if [ "$(local_tip "$b")" = "$at" ]; then git branch -D "$b" >&2 || echo "land: 로컬 브랜치를 지우지 못했다: $b" >&2
+      else echo "land: #$p 로컬 브랜치 $b 를 남긴다: 지우는 사이에 끝이 움직였다" >&2; fi
+    fi
   fi
-  if [ -n "$(git ls-remote --heads "$remote" "$b" 2>/dev/null)" ]; then
-    git push -q "$remote" --delete "$b" >&2 || echo "land: 원격 브랜치를 지우지 못했다: $b" >&2
+  tip=$(remote_tip "$b"); [ -n "$tip" ] || return 0
+  if [ "$fork" = true ]; then why="fork 에서 온 PR 이라 그 PR 의 브랜치가 아니다"
+  elif push_elsewhere; then why="$remote 의 push URL 이 fetch URL 과 다른 저장소 이름이다. 맞는 저장소에서 손으로 지운다"
+  elif err=$(git push -q --force-with-lease="refs/heads/$b:$oid" "$remote" ":refs/heads/$b" 2>&1); then return 0
+  else # 끝이 움직인 것과 이미 없는 것은 같은 오류라 다시 읽어 가른다
+    tip=$(remote_tip "$b"); [ -n "$tip" ] || return 0
+    [ "$tip" != "$oid" ] || { printf '%s\n' "$err" >&2; echo "land: 원격 브랜치를 지우지 못했다: $b" >&2; return 0; }
+    why="끝이 PR HEAD ${oid:0:12} 이 아니다. 병합 뒤 올라온 커밋이면 새 PR 로 넣고, 버릴 것이면 손으로 지운다"
   fi
+  echo "land: #$p 원격 브랜치 $b(${tip:0:12}) 를 남긴다: $why" >&2
 }
 
 close_stack() {
-  local p b st
+  local p b st oid fork
   [ -n "$stack" ] || return 0
   for p in ${stack//,/ }; do
-    st=$(view "$p" state,headRefName '.state + " " + .headRefName') || { echo "land: 스택 PR #$p 를 읽지 못했다" >&2; continue; }
-    b=${st#* }
-    [ "${st%% *}" != OPEN ] || gh pr close "$p" --repo "$repo" --comment "#$pr 로 들어갔다(스택의 앞 층)." >&2 || echo "land: #$p 를 닫지 못했다" >&2
-    cleanup_branch "$b"
+    st=$(view "$p" state,headRefOid,isCrossRepository,headRefName '[.state, .headRefOid, (.isCrossRepository|tostring), .headRefName] | join(" ")') || { echo "land: 스택 PR #$p 를 읽지 못했다" >&2; continue; }
+    read -r st oid fork b <<<"$st"
+    [ "$st" != OPEN ] || gh pr close "$p" --repo "$repo" --comment "#$pr 로 들어갔다(스택의 앞 층)." >&2 || echo "land: #$p 를 닫지 못했다" >&2
+    cleanup_branch "$p" "$b" "$oid" "$fork"
   done
 }
 
@@ -354,14 +462,14 @@ warn_off_base() { # <병합 커밋>
     || echo "land: 경고: #$pr 이 round 의 base ${base_sha:0:12} 가 아닌 ${parent:-?} 위에 들어갔다(병합 직전 확인 뒤 base 가 움직였다)" >&2
 }
 
-info=$(view "$pr" state,isDraft,headRefOid,headRefName,baseRefName,mergeable \
-  '[.state, (.isDraft|tostring), .headRefOid, .headRefName, .baseRefName, .mergeable] | join(" ")') \
+info=$(view "$pr" state,isDraft,headRefOid,headRefName,baseRefName,mergeable,isCrossRepository \
+  '[.state, (.isDraft|tostring), .headRefOid, .headRefName, .baseRefName, .mergeable, (.isCrossRepository|tostring)] | join(" ")') \
   || { out "BLOCKED #$pr PR 을 읽지 못했다"; exit 1; }
-read -r state draft head branch prbase mergeable <<<"$info"
+read -r state draft head branch prbase mergeable fork <<<"$info"
 
 if [ "$cleanup" = 1 ]; then
   [ "$state" = MERGED ] || { out "BLOCKED #$pr 병합되지 않았다($state) -- 정리하지 않는다"; exit 1; }
-  cleanup_branch "$branch"; close_stack
+  cleanup_branch "$pr" "$branch" "$head" "$fork"; close_stack
   out "CLEANED #$pr$(issue_state)"; exit 0
 fi
 
@@ -397,8 +505,9 @@ if [ "$mode" != via ]; then
   [ "$state" = MERGED ] || { out "BLOCKED #$pr gh pr merge 뒤에도 $state 다"; exit 1; }
 fi
 
-merged=$(view "$pr" mergeCommit '.mergeCommit.oid // ""' 2>/dev/null)
+# 고리와 --via 는 PR 브랜치를 고쳐 올리므로 병합 뒤의 PR HEAD 를 다시 읽는다
+read -r landed merged <<<"$(view "$pr" headRefOid,mergeCommit '.headRefOid + " " + (.mergeCommit.oid // "")' 2>/dev/null)"
 [ "$mode" != loop ] || warn_off_base "$merged"
-cleanup_branch "$branch"; close_stack
+cleanup_branch "$pr" "$branch" "$landed" "$fork"; close_stack
 git fetch -q "$remote" 2>/dev/null || true
 out "LANDED #$pr ${merged:0:12}$(issue_state)"
